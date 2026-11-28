@@ -199,6 +199,7 @@ e2e("on a desktop the pull request's Review button opens the same three-choice s
   const { page, close } = await open("/prs/eduline-ai-shop/231", { width: 1440, height: 900 });
   const rail = page.locator("hares-pr-detail-page .aside");
   await rail.getByRole("button", { name: "Review", exact: true }).waitFor();
+  await settle(page); // taps right after load are dropped on purpose
   assert.equal(await rail.getByRole("button", { name: "Request changes" }).count(), 0, "Request changes is a choice in the sheet, not a button of its own");
   await rail.getByRole("button", { name: "Review", exact: true }).click();
   const sheet = page.locator("dialog[open]");
@@ -206,7 +207,8 @@ e2e("on a desktop the pull request's Review button opens the same three-choice s
   const choices = await sheet.getByRole("radio").allTextContents();
   assert.deepEqual(choices.map((choice) => choice.trim()), ["Comment", "Request changes", "Approve"]);
   await sheet.getByRole("radio", { name: "Request changes" }).click();
-  assert.equal(await sheet.getByRole("checkbox", { name: /Start a session/ }).isChecked(), true, "asking for changes offers a session, ticked");
+  // Ticked once the choice lands; waits rather than reading once, and times out if it never does.
+  await sheet.getByRole("checkbox", { name: /Start a session/, checked: true }).waitFor({ timeout: 5000 });
   await close();
 });
 
@@ -215,8 +217,10 @@ e2e("the Comments tab counts review threads and general comments together and li
   const jev = await open("/prs/eduline-ai-shop/231");
   const tab = jev.page.getByRole("tab", { name: /^Comments/ });
   await tab.waitFor();
+  await settle(jev.page);
   assert.equal((await tab.textContent()).replace(/\s+/g, " ").trim(), "Comments, 3", "one thread and two general comments");
   await tab.click();
+  await jev.page.locator("#panel-comments .threads > *").nth(2).waitFor({ timeout: 5000 });
   const order = await jev.page.locator("#panel-comments .threads > *").allTextContents();
   assert.equal(order.length, 3);
   assert.match(order[0], /view-picker\.ts, line 84/, "the thread's first comment is a day old, so it comes first");
@@ -227,9 +231,11 @@ e2e("the Comments tab counts review threads and general comments together and li
   const dupes = await open("/prs/thats-fair/148");
   const dupesTab = dupes.page.getByRole("tab", { name: /^Comments/ });
   await dupesTab.waitFor();
+  await settle(dupes.page);
   assert.equal((await dupesTab.textContent()).replace(/\s+/g, " ").trim(), "Comments, 3");
   assert.match(await dupes.page.locator(".status").textContent(), /2 comments to address/);
   await dupesTab.click();
+  await dupes.page.locator("#panel-comments").getByRole("button", { name: /^Reply/ }).nth(1).waitFor({ timeout: 5000 });
   const middle = await dupes.page.locator("#panel-comments .threads > *").nth(1).textContent();
   assert.match(middle, /keep the check cheap/, "a general comment sits between the two threads by time");
   assert.equal(await dupes.page.locator("#panel-comments").getByRole("button", { name: /^Reply/ }).count(), 2, "two threads are still open");
