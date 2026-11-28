@@ -1,0 +1,54 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "reviewThreads": {
+          "pageInfo": {
+            "hasNextPage": false
+          },
+          "nodes": [
+            {
+              "isResolved": true,
+              "isOutdated": false,
+              "path": "src/search.mjs",
+              "line": 12,
+              "comments": {
+                "nodes": [
+                  {
+                    "databaseId": 100
+                  }
+                ]
+              }
+            },
+            {
+              "isResolved": false,
+              "isOutdated": false,
+              "path": "src/b.mjs",
+              "line": 3,
+              "comments": {
+                "nodes": [
+                  {
+                    "databaseId": 200
+                  }
+                ]
+              }
+            },
+            {
+              "isResolved": false,
+              "isOutdated": true,
+              "path": "src/search.mjs",
+              "line": null,
+              "comments": {
+                "nodes": [
+                  {
+                    "databaseId": 300
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

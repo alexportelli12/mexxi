@@ -1,0 +1,18 @@
+[
+  {
+    "sha": "a1",
+    "filename": "src/search.ts",
+    "status": "added",
+    "additions": 120,
+    "deletions": 0,
+    "changes": 120
+  },
+  {
+    "sha": "b2",
+    "filename": "src/app.ts",
+    "status": "modified",
+    "additions": 4,
+    "deletions": 40,
+    "changes": 44
+  }
+]
