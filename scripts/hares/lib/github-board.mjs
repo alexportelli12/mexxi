@@ -1,7 +1,7 @@
 // The cross-repository board (read-only): per configured repository, open pull
 // requests grouped for the person, open issues, recent Actions runs with "main
-// red", and one pull request's detail. Every call is a GET with the read-only
-// token (github.mjs); writes are in github-write.mjs and never here. Answers are
+// red", and one pull request's detail. Every call is a GET or a read-only GraphQL
+// query (for review-thread resolved state) with the read-only token (github.mjs); writes are in github-write.mjs and never here. Answers are
 // cached for about 30 s so a phone polling the board doesn't spend the rate limit.
 import { HttpError } from "./errors.mjs";
 import { GithubUnavailable, githubClient, readGithubToken, slugForRepository } from "./github.mjs";
@@ -14,6 +14,21 @@ const HTML = "application/vnd.github.html+json";
 const BOT_AUTHORS = /^(?:dependabot(?:\[bot\])?|renovate(?:\[bot\])?|app\/(?:dependabot|renovate))$/i;
 // Verdicts a rerun on the same commit can turn green (cancelled is not one: a newer push cancels). "error" is a commit status's.
 const RED = new Set(["failure", "error", "timed_out", "startup_failure", "action_required"]);
+const THREAD_FIELDS = "isResolved isOutdated path line comments(first: 1) { nodes { databaseId } }";
+const LIST_THREADS_QUERY = `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: ${LIST_PAGE}, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      nodes { number reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } } }
+    }
+  }
+}`;
+const DETAIL_THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { ${THREAD_FIELDS} } }
+    }
+  }
+}`;
 const CLOSES = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+(?:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#|#)(\d{1,7})\b/gi;
 
 const person = (user) => (user ? { login: user.login, url: user.html_url ?? null } : null);
@@ -50,11 +65,11 @@ export function summarizeChecks(runs, statuses = []) {
  *   readiness?: { forPr(target: { repo: string, number: number, sessionId?: string|null }): Promise<{ ready: boolean }> },
  *   linkedSession?: (target: { repo: string, number: number, branch: string }) => string|null|Promise<string|null>,
  *   readToken?: (stateDir: string) => string }} options
- *   fetch, now, readiness, linkedSession and readToken are injected by tests. Without readiness no pull request a
+ *   fetch, now, readiness, linkedSession, readToken and log are injected by tests. Without readiness no pull request a
  *   session made is "ready". With linkedSession, a pull request no session made is ready on GitHub's facts alone:
  *   not a draft, mergeable and every check green; one a session made keeps the readiness gate.
  */
-export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch, now = () => Date.now(), readiness = null, linkedSession = null, readToken = readGithubToken }) {
+export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch, now = () => Date.now(), readiness = null, linkedSession = null, readToken = readGithubToken, log = (message) => console.error(message) }) {
   const cache = new Map();
   const repositories = () => settings.hares.repositories;
   const repositoryNamed = (name) => {
@@ -95,8 +110,41 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
     return summarizeChecks(runs, statuses);
   }
 
+  /** Unresolved review threads per open pull request number, or null when GraphQL can't say: never an invented zero. */
+  async function unresolvedByPull(client) {
+    try {
+      const [owner, name] = client.slug.split("/");
+      const data = await client.graphql(LIST_THREADS_QUERY, { owner, name });
+      const counts = new Map();
+      for (const pull of data.repository.pullRequests.nodes) {
+        // More threads than one page holds would make the count a floor, so it is "can't tell".
+        counts.set(pull.number, pull.reviewThreads.pageInfo?.hasNextPage ? null : pull.reviewThreads.nodes.filter((thread) => thread.isResolved === false).length);
+      }
+      return counts;
+    } catch (error) {
+      log(`hares: review threads of ${client.slug} unavailable, showing unresolved as unknown: ${error.message}`);
+      return new Map();
+    }
+  }
+
+  /** The thread states of one pull request from GraphQL, or null (logged) when unavailable. */
+  async function threadStates(client, number) {
+    try {
+      const [owner, name] = client.slug.split("/");
+      const data = await client.graphql(DETAIL_THREADS_QUERY, { owner, name, number });
+      const { nodes, pageInfo } = data.repository.pullRequest.reviewThreads;
+      return { nodes, complete: !pageInfo?.hasNextPage };
+    } catch (error) {
+      log(`hares: review threads of ${client.slug}#${number} unavailable, showing them as unresolved: ${error.message}`);
+      return null;
+    }
+  }
+
   async function groupPulls(repository, client) {
-    const raw = await client.get(`pulls?state=open&sort=updated&direction=desc&per_page=${LIST_PAGE}`);
+    const [raw, unresolved] = await Promise.all([
+      client.get(`pulls?state=open&sort=updated&direction=desc&per_page=${LIST_PAGE}`),
+      unresolvedByPull(client),
+    ]);
     const items = await Promise.all(raw.map(async (pull) => {
       const [checks, reviews, detail] = await Promise.all([
         checksFor(client, pull.head.sha).catch(() => ({ state: "unknown", checks: [], failing: [], pending: [] })),
@@ -114,7 +162,7 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
         ciRunId: failedWorkflowRun(checks.checks),
         createdAt: pull.created_at ?? null, mergeable: typeof detail?.mergeable === "boolean" ? detail.mergeable : null,
         additions: detail?.additions ?? 0, deletions: detail?.deletions ?? 0, commits: detail?.commits ?? 0, changedFiles: detail?.changed_files ?? 0,
-        needsReview, ready: false, sessionId: null, groups: [],
+        unresolvedThreads: unresolved.get(pull.number) ?? null, needsReview, ready: false, sessionId: null, groups: [],
       };
     }));
     if (linkedSession) {
@@ -248,11 +296,14 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
           }
         };
         const pull = await read(client.get(`pulls/${number}`, { accept: HTML }));
-        const [issueComments, reviewComments, reviews, checks] = await Promise.all([
+        const [issueComments, reviewComments, reviews, checks, states, files] = await Promise.all([
           read(client.getAll(`issues/${number}/comments?per_page=100`, null, { accept: HTML })),
           read(client.getAll(`pulls/${number}/comments?per_page=100`, null, { accept: HTML })),
           read(client.getAll(`pulls/${number}/reviews?per_page=100`, null, { accept: HTML })),
           checksFor(client, pull.head.sha).catch((error) => ({ state: "unknown", checks: [], failing: [], pending: [], error: `${error.message}.` })),
+          threadStates(client, number),
+          // The files list is a convenience beside the link to GitHub's own view, so it never fails the detail.
+          client.getAll(`pulls/${number}/files?per_page=100`).catch(() => null),
         ]);
         let ready = null;
         if (readiness) {
@@ -262,18 +313,23 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
             ready = { ready: false, checks: [], error: error.message };
           }
         }
-        const threads = groupThreads(reviewComments);
+        const threads = applyThreadStates(groupThreads(reviewComments), states?.nodes ?? null);
+        // Counted from every GraphQL thread, which includes any REST didn't group; null when GraphQL can't say.
+        const unresolvedThreads = states && states.complete ? states.nodes.filter((node) => node.isResolved === false).length : null;
         const closes = closingIssues(pull.body, client.slug);
         return {
           repo, number, slug: client.slug, title: pull.title, url: pull.html_url, state: pull.state, merged: pull.merged === true, draft: pull.draft === true,
           author: person(pull.user), branch: pull.head.ref, baseRef: pull.base.ref, headSha: pull.head.sha, mergeable: pull.mergeable ?? null,
           bodyHtml: sanitizeHtml(pull.body_html), bodyIsEmpty: !String(pull.body ?? pull.body_html ?? "").trim(),
           comments: issueComments.map((comment) => ({ id: comment.id, author: person(comment.user), createdAt: comment.created_at, url: comment.html_url, bodyHtml: sanitizeHtml(comment.body_html) })),
-          threads,
+          threads, unresolvedThreads,
           reviews: reviews.map((review) => ({ id: review.id, author: person(review.user), state: review.state, submittedAt: review.submitted_at ?? null, url: review.html_url, bodyHtml: sanitizeHtml(review.body_html) })),
           checks, readiness: ready,
           closes: closes.map((issue) => ({ number: issue, url: `https://github.com/${client.slug}/issues/${issue}` })),
           filesUrl: `https://github.com/${client.slug}/pull/${number}/files`,
+          files: (files ?? []).map((file) => ({ path: file.filename, additions: file.additions ?? 0, deletions: file.deletions ?? 0 })),
+          changedFiles: pull.changed_files ?? (files ?? []).length,
+          additions: pull.additions ?? null, deletions: pull.deletions ?? null,
         };
       });
     },
@@ -308,6 +364,16 @@ export function failedWorkflowRun(checks) {
   return null;
 }
 
+/** Puts GraphQL's resolved and outdated state on each thread, matched by the first comment's REST id; without it a thread is unresolved. */
+export function applyThreadStates(threads, nodes) {
+  if (!nodes) return threads;
+  const byFirstComment = new Map(nodes.map((node) => [node.comments?.nodes?.[0]?.databaseId, node]));
+  return threads.map((thread) => {
+    const node = byFirstComment.get(thread.id);
+    return node ? { ...thread, resolved: node.isResolved === true, outdated: node.isOutdated === true } : thread;
+  });
+}
+
 /** Review comments as threads: a root (no in_reply_to_id) and its replies in time order. */
 export function groupThreads(comments) {
   const byId = new Map(comments.map((comment) => [comment.id, comment]));
@@ -319,7 +385,7 @@ export function groupThreads(comments) {
   const threads = new Map();
   for (const comment of [...comments].sort((a, b) => a.id - b.id)) {
     const root = rootOf(comment);
-    if (!threads.has(root.id)) threads.set(root.id, { id: root.id, path: root.path ?? null, line: root.line ?? root.original_line ?? null, outdated: root.position === null, comments: [] });
+    if (!threads.has(root.id)) threads.set(root.id, { id: root.id, path: root.path ?? null, line: root.line ?? root.original_line ?? null, resolved: false, outdated: root.position === null, comments: [] });
     threads.get(root.id).comments.push({ id: comment.id, author: person(comment.user), createdAt: comment.created_at, url: comment.html_url, bodyHtml: sanitizeHtml(comment.body_html) });
   }
   return [...threads.values()];

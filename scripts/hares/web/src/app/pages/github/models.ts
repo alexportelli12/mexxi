@@ -33,8 +33,8 @@ export interface PrSummary {
   failureNote: string | null;
   /** A workflow run whose failed jobs can be rerun; null when there is none. */
   ciRunId: number | null;
-  /** Review threads still open. */
-  unresolvedThreads: number;
+  /** Review threads still open (GitHub's isResolved is false); null when the server could not tell. */
+  unresolvedThreads: number | null;
   bump: BumpKind | null;
   docsOnly: boolean;
   headSha: string;
@@ -64,19 +64,24 @@ export interface ThreadComment {
   id: number;
   author: string;
   /** Written by you. */
-  mine: boolean;
+  mine?: boolean;
   createdAt: string;
+  /** The comment on github.com. */
+  url?: string;
   /** Sanitised on the server, and rendered through Angular's sanitiser again. */
   bodyHtml: string;
 }
 
-/** A line-comment thread (path and line set) or a conversation comment (both null). */
+/** A review thread: comments on a line of the diff, resolved or not. General conversation comments are ThreadComments in PrDetail.comments. */
 export interface Thread {
   /** The first comment's id: replies go to it. */
   id: number;
   path: string | null;
+  /** Null when the line is gone (an outdated thread). */
   line: number | null;
   resolved: boolean;
+  /** The code the thread was written against has changed. */
+  outdated?: boolean;
   comments: ThreadComment[];
 }
 
@@ -94,7 +99,10 @@ export interface PrDetail extends PrSummary {
   bodyHtml: string;
   checkRuns: CheckRun[];
   files: ChangedFile[];
+  /** Review threads only. */
   threads: Thread[];
+  /** The general conversation on the pull request, in time order. */
+  comments: ThreadComment[];
   readiness: PrReadiness;
   /** A preview deployment, when the pull request has one. */
   previewUrl: string | null;

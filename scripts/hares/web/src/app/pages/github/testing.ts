@@ -12,7 +12,7 @@ export const prDetail = (over: Partial<PrDetail> = {}): PrDetail => ({
   ...prSummary(), state: 'open', changedFiles: 2, issue: 28, bodyHtml: '<h1>What this does</h1><p>Adds a spike.</p>',
   checkRuns: [{ name: 'verify:ci', state: 'pass', duration: '4m 12s', url: null }],
   files: [{ path: 'src/jev/view-picker.ts', additions: 188, deletions: 0 }, { path: 'package.json', additions: 2, deletions: 1 }],
-  threads: [], readiness: { ready: true, checks: [{ name: 'ci-green', pass: true, detail: 'All checks passed' }] }, previewUrl: null, ...over,
+  threads: [], comments: [], readiness: { ready: true, checks: [{ name: 'ci-green', pass: true, detail: 'All checks passed' }] }, previewUrl: null, ...over,
 });
 
 export const issue = (over: Partial<Issue> = {}): Issue => ({

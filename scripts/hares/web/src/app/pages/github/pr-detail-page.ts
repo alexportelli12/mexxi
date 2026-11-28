@@ -4,8 +4,9 @@ import { now } from '../../core/clock';
 import { relativeTime } from '../../core/time';
 import { GithubApi } from './github-api';
 import type { PrDetail, ReviewEvent } from './models';
-import { awaitingReply, fixAsk, openedLine, statusOf } from './pr-logic';
+import { awaitingReply, conversation, fixAsk, openedLine, statusOf } from './pr-logic';
 import { CheckSquares } from './ui/check-squares';
+import { CommentCard } from './ui/comment-card';
 import { GhTabs } from './ui/gh-tabs';
 import { MergeSheet } from './ui/merge-sheet';
 import { Prose } from './ui/prose';
@@ -17,7 +18,7 @@ type TabKey = 'description' | 'comments' | 'files' | 'checks';
 /** One pull request: description, conversation, checks, readiness and files, with merge and review. */
 @Component({
   selector: 'hares-pr-detail-page',
-  imports: [RouterLink, CheckSquares, GhTabs, MergeSheet, Prose, ReviewSheet, ThreadCard],
+  imports: [RouterLink, CheckSquares, CommentCard, GhTabs, MergeSheet, Prose, ReviewSheet, ThreadCard],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="gh-page">
@@ -63,8 +64,14 @@ type TabKey = 'description' | 'comments' | 'files' | 'checks';
                 @if (waiting() > 0) { <span class="gh-faint tone-warn">{{ waiting() }} waiting for a reply</span> }
               </div>
               <div class="threads">
-                @for (thread of p.threads; track thread.id) { <hares-thread-card [repo]="p.repo" [number]="p.number" [thread]="thread" (replied)="reload()" /> }
-                @if (p.threads.length === 0) { <p class="gh-empty none">No comments yet.</p> }
+                @for (item of items(); track item.kind === 'thread' ? 't' + item.thread.id : 'c' + item.comment.id) {
+                  @if (item.kind === 'thread') {
+                    <hares-thread-card [repo]="p.repo" [number]="p.number" [thread]="item.thread" (replied)="reload()" />
+                  } @else {
+                    <hares-comment-card [comment]="item.comment" />
+                  }
+                }
+                @if (items().length === 0) { <p class="gh-empty none">No comments yet.</p> }
               </div>
               <form class="compose" (submit)="postComment($event)">
                 <label class="gh-sr" for="new-comment">Write a comment</label>
@@ -79,7 +86,7 @@ type TabKey = 'description' | 'comments' | 'files' | 'checks';
               @if (canMerge()) { <button type="button" class="gh-btn primary merge" [disabled]="!p.readiness.ready" (click)="merging.set(true)">Squash and merge</button> }
               @if (!p.readiness.ready && canMerge()) { <p class="gh-faint">{{ notReady() }}</p> }
               <div class="pair">
-                <button type="button" class="gh-btn" (click)="openReview('REQUEST_CHANGES')">Request changes</button>
+                <button type="button" class="gh-btn" (click)="openReview('COMMENT')">Review</button>
                 <button type="button" class="gh-btn" [disabled]="starting()" (click)="fix()">Fix in a session</button>
               </div>
               @if (p.previewUrl) { <a class="out" [href]="p.previewUrl" target="_blank" rel="noopener noreferrer">Open the preview deploy</a> }
@@ -159,11 +166,13 @@ export class PrDetailPage {
     return p ? openedLine(p, relativeTime(p.createdAt, now())) : '';
   });
   protected readonly waiting = computed(() => awaitingReply(this.pr()?.threads ?? []));
+  /** Review threads and general comments in one list, by time. */
+  protected readonly items = computed(() => conversation(this.pr()?.threads ?? [], this.pr()?.comments ?? []));
   protected readonly tabs = computed(() => {
     const p = this.pr();
     return [
       { key: 'description', label: 'Description' },
-      { key: 'comments', label: 'Comments', count: p?.threads.length ?? 0 },
+      { key: 'comments', label: 'Comments', count: this.items().length },
       { key: 'files', label: 'Files', count: p?.changedFiles ?? 0 },
       { key: 'checks', label: 'Checks', count: p?.checkRuns.length ?? 0 },
     ];

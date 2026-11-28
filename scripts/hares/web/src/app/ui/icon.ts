@@ -15,7 +15,8 @@ type Shape = {
 const SHAPES: Record<string, Shape> = {
   back: { d: ['M12.5 4.5L7 10l5.5 5.5'] },
   chevron: { d: ['M7.5 4.5L13 10l-5.5 5.5'] },
-  gear: { c: [[10, 10, 2.6]], d: ['M10 2.8v2M10 15.2v2M2.8 10h2M15.2 10h2M4.9 4.9l1.4 1.4M13.7 13.7l1.4 1.4M4.9 15.1l1.4-1.4M13.7 6.3l1.4-1.4'] },
+  // A cog: eight teeth round a hub. The old spokes-round-a-circle read as a sun, that is, a theme toggle.
+  gear: { c: [[10, 10, 2.6]], d: ['M8.52 4.08 L8.76 1.69 L11.24 1.69 L11.48 4.08 A6.1 6.1 0 0 1 13.14 4.77 L15 3.25 L16.75 5 L15.23 6.86 A6.1 6.1 0 0 1 15.92 8.52 L18.31 8.76 L18.31 11.24 L15.92 11.48 A6.1 6.1 0 0 1 15.23 13.14 L16.75 15 L15 16.75 L13.14 15.23 A6.1 6.1 0 0 1 11.48 15.92 L11.24 18.31 L8.76 18.31 L8.52 15.92 A6.1 6.1 0 0 1 6.86 15.23 L5 16.75 L3.25 15 L4.77 13.14 A6.1 6.1 0 0 1 4.08 11.48 L1.69 11.24 L1.69 8.76 L4.08 8.52 A6.1 6.1 0 0 1 4.77 6.86 L3.25 5 L5 3.25 L6.86 4.77 A6.1 6.1 0 0 1 8.52 4.08Z'] },
   plus: { d: ['M10 4v12M4 10h12'] },
   x: { d: ['M6 6l8 8M14 6l-8 8'] },
   terminal: { r: [[3, 4, 14, 12, 2.5]], d: ['M6.5 8.5L9 10.5l-2.5 2M11 12.5h3'] },
@@ -42,7 +43,7 @@ export type IconName = keyof typeof SHAPES;
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'inline-flex shrink-0' },
   template: `
-    <svg [attr.width]="size()" [attr.height]="size()" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg [attr.width]="size()" [attr.height]="size()" viewBox="0 0 20 20" [attr.data-icon]="name()" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       @for (d of shape().d ?? []; track $index) { <path [attr.d]="d" /> }
       @for (c of shape().c ?? []; track $index) { <circle [attr.cx]="c[0]" [attr.cy]="c[1]" [attr.r]="c[2]" /> }
       @for (r of shape().r ?? []; track $index) { <rect [attr.x]="r[0]" [attr.y]="r[1]" [attr.width]="r[2]" [attr.height]="r[3]" [attr.rx]="r[4]" /> }

@@ -208,7 +208,7 @@ Every check but `run-completed` and `no-pending-approval` needs facts from GitHu
 
 ħares keeps it in `~/.local/share/mexxi/state/segwi-github-token`, readable only by you. It reads the file on each check, so a new token needs no restart. `hares github-token remove` deletes it.
 
-ħares refuses a classic token, because a classic token can't be limited to some repositories. It also refuses the file if other users can read it. Its own requests are read-only calls to `api.github.com`, for the repository that a listed checkout's `origin` remote names. A pull request in any other repository isn't read. Each check makes a handful of requests, and ħares caches the answer for 30 seconds. Only github.com is read, so a repository elsewhere is never ready.
+ħares refuses a classic token, because a classic token can't be limited to some repositories. It also refuses the file if other users can read it. Its own requests are GETs plus read-only GraphQL queries (for whether a review thread is resolved) to `api.github.com`, and a GraphQL mutation is refused before it is sent, for the repository that a listed checkout's `origin` remote names. A pull request in any other repository isn't read. Each check makes a handful of requests, and ħares caches the answer for 30 seconds. Only github.com is read, so a repository elsewhere is never ready.
 
 ## Get push notifications
 

@@ -1,5 +1,5 @@
-import type { PrSummary, Thread } from './models';
-import { actionsFor, awaitingReply, checksAria, countFor, effectiveFilter, filterPrs, fixAsk, mergeNote, openedLine, statusOf, visibleFilters } from './pr-logic';
+import type { PrSummary, Thread, ThreadComment } from './models';
+import { actionsFor, awaitingReply, checksAria, conversation, countFor, effectiveFilter, filterPrs, fixAsk, mergeNote, openedLine, statusOf, visibleFilters } from './pr-logic';
 
 const pr = (over: Partial<PrSummary>): PrSummary => ({
   repo: 'thats-fair', number: 1, title: 't', url: 'https://github.com/x/y/pull/1', author: 'alex', bot: false, draft: false,
@@ -70,6 +70,12 @@ describe('the status line under a title', () => {
     expect(statusOf(pr({ checks: ['pass', 'pending'] }))).toEqual({ text: 'Checks running', tone: 'neutral' });
   });
 
+  it('says nothing about comments, not "0 comments", when the server could not count the open threads', () => {
+    expect(statusOf(pr({ unresolvedThreads: null }))).toEqual({ text: 'Checks passed', tone: 'good' });
+    expect(fixAsk(pr({ unresolvedThreads: null }))).toBeUndefined();
+    expect(actionsFor(pr({ unresolvedThreads: null })).second).toBeNull();
+  });
+
   it('says docs only when nothing else needs saying', () => {
     expect(statusOf(pr({ docsOnly: true })).text).toBe('Docs only');
   });
@@ -129,6 +135,15 @@ describe('conversation summaries', () => {
   it('counts only open threads you spoke last in, since a resolved or answered thread waits for nobody', () => {
     expect(awaitingReply([thread({}, true), thread({ resolved: true }, true), thread({}, false)])).toBe(1);
     expect(awaitingReply([])).toBe(0);
+  });
+
+  const at = (createdAt: string, id: number): ThreadComment => ({ id, author: 'a', createdAt, url: 'https://github.com/x/y/pull/1#issuecomment-' + id, bodyHtml: '' });
+
+  it('lists review threads and general comments together by time, a thread by its first comment, so a long thread keeps its place', () => {
+    const early = thread({ id: 10, comments: [at('2026-01-01T10:00:00Z', 10), at('2026-01-03T10:00:00Z', 11)] }, false);
+    const late = thread({ id: 20, comments: [at('2026-01-02T12:00:00Z', 20)] }, false);
+    const items = conversation([late, early], [at('2026-01-02T08:00:00Z', 30), at('2026-01-04T08:00:00Z', 31)]);
+    expect(items.map((item) => (item.kind === 'thread' ? 't' + item.thread.id : 'c' + item.comment.id))).toEqual(['t10', 'c30', 't20', 'c31']);
   });
 
   it('says a session opened the pull request only when a session is linked, and names the issue when known', () => {

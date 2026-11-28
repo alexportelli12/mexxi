@@ -14,7 +14,7 @@
 //   POST /__demo/scenario {name}   switch scenario; open pages reload
 //   POST /__demo/stale             the next change to a session is refused as stale (409)
 //   GET  /__demo/calls             every change the app sent, in order, with its JSON body
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { IMAGE_HOSTS } from "../lib/html-sanitize.mjs";
 import http from "node:http";
 import path from "node:path";
@@ -80,6 +80,20 @@ function transcriptFor(key) {
   return entries[key].map((entry, index) => ({ seq: index + 1, at: minutesAgo(40 - index * 3), ...entry }));
 }
 
+// Pull request details (review threads and general comments) come from the shared demo fixture, so the list's
+// unresolved count and the detail page's threads can never disagree: the count is derived from the threads.
+const FIXTURE_DETAILS = JSON.parse(readFileSync(new URL("./fixtures/demo-github.json", import.meta.url), "utf8")).details;
+const agoFixture = (value) => {
+  if (Array.isArray(value)) return value.map(agoFixture);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, agoFixture(inner)]));
+  const ago = typeof value === "string" ? /^now-(\d+)([mhd])$/.exec(value) : null;
+  return ago ? minutesAgo(Number(ago[1]) * { m: 1, h: 60, d: 1440 }[ago[2]]) : value;
+};
+const fixtureDetail = (repo, number) => FIXTURE_DETAILS[`${repo}/${number}`];
+// Only the detail-only fields come from the fixture; the summary fields stay the list's, so the two cannot disagree.
+const DETAIL_FIELDS = ["state", "changedFiles", "issue", "bodyHtml", "checkRuns", "files", "threads", "comments", "readiness", "previewUrl"];
+const detailOf = ({ repo, number }) => agoFixture(Object.fromEntries(DETAIL_FIELDS.filter((key) => fixtureDetail(repo, number)?.[key] !== undefined).map((key) => [key, fixtureDetail(repo, number)[key]])));
+const unresolvedIn = (repo, number) => (fixtureDetail(repo, number)?.threads ?? []).filter((thread) => !thread.resolved).length;
 const link = (repo, kind, n) => `https://github.com/example/${repo}/${kind}/${n}`;
 
 function buildState(scenario) {
@@ -155,11 +169,11 @@ const AUDIT = () => [
 
 const pr = (repo, number, title, groups, extra = {}) => ({
   repo, number, title, url: link(repo, "pull", number), author: "alex", bot: false, draft: false, createdAt: minutesAgo(60 * number % 900 + 30), additions: 120, deletions: 40, groups,
-  checks: ["pass", "pass", "pass", "pass"], failureNote: null, ciRunId: null, unresolvedThreads: 0, bump: null, docsOnly: false, headSha: `abc${number}def`, headRef: `agent/pr-${number}`, baseRef: "main", commits: 3, deployWorkflow: null, session: null, ...extra,
+  checks: ["pass", "pass", "pass", "pass"], failureNote: null, ciRunId: null, unresolvedThreads: unresolvedIn(repo, number), bump: null, docsOnly: false, headSha: `abc${number}def`, headRef: `agent/pr-${number}`, baseRef: "main", commits: 3, deployWorkflow: null, session: null, ...extra,
 });
 const PRS = () => [
   pr("eduline-ai-shop", 231, "Jev view-picker spike", ["review", "ready"], { session: { id: SESSION_IDS.jev, title: "Jev view-picker in shadow mode", state: "working" } }),
-  pr("thats-fair", 148, "Listing duplicate detection", ["review"], { unresolvedThreads: 2 }),
+  pr("thats-fair", 148, "Listing duplicate detection", ["review"]),
   pr("verifika", 41, "Polish the human TUI", ["review", "failing"], { checks: ["pass", "fail", "pass", "pass"], failureNote: "verify:ci failed at lint", ciRunId: 9001 }),
   pr("thats-fair", 150, "Map pins that overlap on phones", ["review"]),
   pr("mexxi", 77, "Review the finding format", ["review"]),
@@ -254,7 +268,7 @@ export async function startDemoServer({ port = 0, scenario = "waiting" } = {}) {
       const found = PRS().find((entry) => entry.repo === id && entry.number === Number(action));
       if (!found) return send(res, 404, { error: "No such pull request." });
       if (method !== "GET") return send(res, 200, { ok: true });
-      return send(res, 200, { pr: { ...found, state: "open", changedFiles: 4, issue: 147, bodyHtml: "<p>Moves lint to oxlint. Closes #147.</p>", checkRuns: found.checks.map((check, index) => ({ name: `check ${index + 1}`, state: check, duration: "1m 2s", url: null })), files: [{ path: "package.json", additions: 4, deletions: 2 }], threads: [], readiness: { ready: found.groups.includes("ready"), checks: [] }, previewUrl: null } });
+      return send(res, 200, { pr: { ...found, state: "open", changedFiles: 4, issue: 147, bodyHtml: "<p>Moves lint to oxlint. Closes #147.</p>", checkRuns: found.checks.map((check, index) => ({ name: `check ${index + 1}`, state: check, duration: "1m 2s", url: null })), files: [{ path: "package.json", additions: 4, deletions: 2 }], threads: [], comments: [], readiness: { ready: found.groups.includes("ready"), checks: [] }, previewUrl: null, ...detailOf(found) } });
     }
     if (head === "issues") return send(res, 200, { issues: ISSUES() });
     if (head === "ci") return send(res, method === "GET" ? 200 : 200, method === "GET" ? { repos: CI() } : { ok: true });

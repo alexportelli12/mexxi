@@ -1,7 +1,7 @@
 // hares's read door to GitHub (decision 0027): for the repositories hares lists,
 // with a fine-grained token the person stores in the state directory. Every
-// request here is a GET; nothing in this file can merge, approve, comment or
-// change a pull request. The web app's writes live in github-write.mjs, which
+// REST request here is a GET, and the one POST is a GraphQL document that must be a
+// query; nothing in this file can merge, approve, comment or change a pull request. The web app's writes live in github-write.mjs, which
 // goes through the person's own gh login instead and which MCP never imports.
 import { execFile } from "node:child_process";
 import { chmodSync, mkdirSync, rmSync, statSync, readFileSync, writeFileSync } from "node:fs";
@@ -114,10 +114,19 @@ export async function slugForRepository(repository) {
   return checkoutSlug(repository.path);
 }
 
+/** GraphQL is POST-only, so "read-only" is enforced on the document: a mutation or subscription is refused before any request. */
+export function assertReadOnlyQuery(document) {
+  // Comments and string literals can't start an operation, so drop them before looking at keywords.
+  const code = String(document ?? "").replace(/#[^\n]*/g, " ").replace(/"""[\s\S]*?"""|"(?:[^"\\\n]|\\.)*"/g, '""').trim();
+  if (!/^(?:query\b|\{)/.test(code) || /\b(?:mutation|subscription)\b/.test(code)) {
+    throw new Error("hares only sends read-only GraphQL queries");
+  }
+}
+
 const nextLink = (header) => /<([^>]+)>;\s*rel="next"/.exec(header ?? "")?.[1] ?? null;
 
 /**
- * A GET-only GitHub client for one repository. `fetch` is injected by tests; hares uses the global one.
+ * A read-only GitHub client for one repository: GETs, and GraphQL queries only. `fetch` is injected by tests; hares uses the global one.
  * @param {{ token: string, slug: string, fetch?: typeof globalThis.fetch }} options
  */
 export function githubClient({ token, slug, fetch = globalThis.fetch }) {
@@ -148,6 +157,26 @@ export function githubClient({ token, slug, fetch = globalThis.fetch }) {
     /** One GET; `accept` asks for another media type, such as application/vnd.github.html+json for body_html. */
     async get(pathAndQuery, { accept } = {}) {
       return (await request(urlFor(pathAndQuery), accept)).body;
+    },
+    /** One read-only GraphQL query with the same token; resolves its `data`, and throws on transport or GraphQL errors. */
+    async graphql(query, variables = {}) {
+      assertReadOnlyQuery(query);
+      let response;
+      try {
+        response = await fetch(`${API}/graphql`, {
+          method: "POST",
+          headers: { Accept: "application/json", "Content-Type": "application/json", Authorization: `Bearer ${token}`, "User-Agent": "hares" },
+          body: JSON.stringify({ query, variables }),
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+          redirect: "error",
+        });
+      } catch (error) {
+        throw new Error(`GitHub didn't answer (${error.name === "TimeoutError" ? "timed out" : "network error"})`);
+      }
+      if (!response.ok) throw new Error(`GitHub answered ${response.status} for /graphql`);
+      const body = await response.json();
+      if (body?.errors?.length || !body?.data) throw new Error(`GitHub's GraphQL answer had errors: ${body?.errors?.[0]?.message ?? "no data"}`);
+      return body.data;
     },
     /** Every page of a list, following GitHub's next links; `key` picks the list out of an object body. */
     async getAll(pathAndQuery, key = null, { accept } = {}) {

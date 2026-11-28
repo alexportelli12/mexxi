@@ -5,10 +5,12 @@ import type { PrDetail } from './models';
 import { PrDetailPage } from './pr-detail-page';
 import { prDetail } from './testing';
 
-const thread = { id: 501, path: 'src/a.ts', line: 84, resolved: false, comments: [
+const thread = { id: 501, path: 'src/a.ts', line: 84, resolved: false, outdated: false, comments: [
   { id: 501, author: 'alex', mine: true, createdAt: '2026-06-10T10:00:00Z', bodyHtml: '<p>Should the log rotate?</p>' },
   { id: 777, author: 'bot', mine: false, createdAt: '2026-06-10T11:00:00Z', bodyHtml: '<p>Done.</p>' },
 ] };
+// A general conversation comment as the server sends it: no path or line, a link, and written between the thread's two comments.
+const general = { id: 880, author: 'a session', createdAt: '2026-06-10T10:30:00Z', url: 'https://github.com/alex/eduline-ai-shop/pull/231#issuecomment-880', bodyHtml: '<p>Shadow mode is on.</p>' };
 
 describe('PrDetailPage', () => {
   const api = { pr: vi.fn(), reply: vi.fn(async () => ({})), comment: vi.fn(async () => ({})), review: vi.fn(async () => ({ session: { id: 'sess-2' } })), startFromPr: vi.fn(async () => 'sess-3'), merge: vi.fn(async () => ({})) };
@@ -73,6 +75,22 @@ describe('PrDetailPage', () => {
     const merged = await render({ state: 'merged' });
     expect(merged.button('Merge')).toBeUndefined();
     expect(merged.element.textContent).toContain('This pull request is merged.');
+  });
+
+  it('counts review threads and general comments together on the Comments tab and shows both', async () => {
+    const { element } = await render({ threads: [thread], comments: [general] });
+    expect(element.querySelector('[role="tab"][aria-controls="panel-comments"]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Comments, 2');
+    expect(element.querySelectorAll('#panel-comments hares-thread-card')).toHaveLength(1);
+    expect(element.querySelector('#panel-comments hares-comment-card')?.textContent).toContain('Shadow mode is on.');
+  });
+
+  it('opens the three-choice review sheet from the desktop rail instead of offering a lone Request changes button', async () => {
+    const { element, settle, button } = await render();
+    const rail = element.querySelector('.aside') as HTMLElement;
+    expect([...rail.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Request changes')).toBe(false);
+    button('Review', rail).click();
+    await settle();
+    expect([...element.querySelectorAll('dialog[open] [role="radio"]')].map((radio) => radio.textContent?.trim())).toEqual(['Comment', 'Request changes', 'Approve']);
   });
 
   it('replies to the thread by its first comment id, not the latest comment', async () => {

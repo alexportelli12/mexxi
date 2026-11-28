@@ -112,6 +112,9 @@ hares-prs-page .bot{display:inline-flex}
 }
 
 /* hares-pr-detail-page */
+/* The page fills its column, so a short description can't shrink it and push the rail underneath. */
+hares-pr-detail-page{display:block;width:100%}
+hares-pr-detail-page .gh-page{width:100%;box-sizing:border-box}
 hares-pr-detail-page .topbar{display:flex;align-items:center;justify-content:space-between;margin:-4px -6px 0}
 hares-pr-detail-page .back{min-height:44px;display:inline-flex;align-items:center;gap:4px;padding:0 8px 0 2px;color:var(--muted);text-decoration:none;font-size:16px}
 hares-pr-detail-page .out{min-height:44px;display:inline-flex;align-items:center;padding:0 6px;color:var(--muted);text-decoration:none;font-size:15px}
@@ -160,10 +163,10 @@ hares-pr-detail-page .grow2{flex:1.2}
   hares-pr-detail-page .intro{padding-top:8px;gap:8px}
   hares-pr-detail-page .intro h1{margin:0;font-size:34px;line-height:1.08;letter-spacing:-.03em}
   hares-pr-detail-page .session{margin-top:8px}
-  hares-pr-detail-page .grid{flex-direction:row;flex-wrap:wrap;gap:56px;align-items:flex-start;border-top:1px solid var(--line);margin-top:28px;padding-top:32px}
-  hares-pr-detail-page .main{flex:1 1 560px;display:flex;flex-direction:column;gap:40px}
+  /* Two columns, as P_DeskPRDetail: the description and conversation, then the merge rail. */
+  hares-pr-detail-page .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,340px);gap:56px;align-items:start;border-top:1px solid var(--line);margin-top:28px;padding-top:32px}
+  hares-pr-detail-page .main{display:flex;flex-direction:column;gap:40px}
   hares-pr-detail-page .main section{max-width:680px}
-  hares-pr-detail-page .aside{flex:0 1 340px;min-width:300px}
   hares-pr-detail-page .actions{display:flex;flex-direction:column;gap:8px}
   hares-pr-detail-page .merge{min-height:52px;border-radius:16px;font-size:16px;box-shadow:0 10px 30px -16px var(--amber)}
   hares-pr-detail-page .actions .gh-faint{margin:0}
@@ -284,11 +287,14 @@ hares-gh-review-sheet .check input:checked::before{background:var(--amber);borde
 hares-gh-review-sheet .check input:checked::after{content:'';position:absolute;left:20px;top:15px;width:4px;height:9px;border:solid var(--on-amber);border-width:0 2px 2px 0;transform:rotate(45deg)}
 hares-gh-review-sheet .go{width:100%;margin-top:16px;min-height:56px;border-radius:16px;font-size:16.5px}
 
-/* hares-thread-card */
-hares-thread-card .card{border-radius:18px;background:var(--surface);padding:16px;display:flex;flex-direction:column;gap:12px}
+/* hares-thread-card and hares-comment-card */
+hares-thread-card .card,
+hares-comment-card .card{border-radius:18px;background:var(--surface);padding:16px;display:flex;flex-direction:column;gap:12px}
 hares-thread-card .path{align-self:flex-start;color:var(--muted);overflow-wrap:anywhere}
-hares-thread-card .comment{display:flex;flex-direction:column;gap:4px}
-hares-thread-card .comment b{color:var(--text);font-weight:600}
+hares-thread-card .comment,
+hares-comment-card .comment{display:flex;flex-direction:column;gap:4px}
+hares-thread-card .comment b,
+hares-comment-card .comment b{color:var(--text);font-weight:600}
 hares-thread-card .reply{padding-left:12px;border-left:2px solid var(--line)}
 hares-thread-card .state{font-size:13.5px}
 hares-thread-card .open{align-self:flex-start;margin-left:-14px}

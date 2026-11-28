@@ -23,7 +23,7 @@ function fakeGithub() {
   const bySha = (sha) => Object.entries(checks).find(([number]) => pulls.find((entry) => entry.number === Number(number)).head.sha === sha)?.[1] ?? [];
   const fetch = async (input, init) => {
     const url = new URL(input);
-    calls.push({ path: url.pathname, method: init?.method ?? "GET" });
+    calls.push({ path: url.pathname, method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : null });
     const p = url.pathname.replace("/repos/example/my-app", "");
     let match;
     if (p === "/") return json({ default_branch: "main" });
@@ -82,7 +82,9 @@ test("list_prs puts a failing bump in both failing and bumps, filters by group, 
   assert.ok(!byNumber[6].groups.includes("review"), "a bump is not a review request");
   const failing = untrusted(await call(box.client, "list_prs", { group: "failing" }), "segwi pull requests").prs.map((pr) => pr.number).sort();
   assert.deepEqual(failing, [2, 6]);
-  assert.ok(box.github.calls.every((entry) => entry.method === "GET"), "the board never writes");
+  // Reads are GETs, plus GraphQL queries for review-thread state; nothing else, and never a mutation.
+  const readOnly = (entry) => entry.method === "GET" || (entry.method === "POST" && entry.path === "/graphql" && /^\s*(query\b|\{)/.test(JSON.parse(entry.body ?? "{}").query ?? ""));
+  assert.ok(box.github.calls.every(readOnly), "the board never writes");
 });
 
 test("get_pr returns the description and comments as redacted text inside the untrusted wrapper, with threads, checks and readiness", async (t) => {

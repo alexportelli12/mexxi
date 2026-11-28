@@ -168,6 +168,102 @@ e2e("the desktop header's links are each 44 pixels wide and tall, including CI w
   await close();
 });
 
+e2e("on a desktop the pull request puts description and conversation in the main column, and merge, checks, readiness and files in a right rail", async () => {
+  await scenario("waiting");
+  const { page, close } = await open("/prs/eduline-ai-shop/231", { width: 1440, height: 900 });
+  await page.getByRole("heading", { name: "Checks" }).waitFor();
+  const layout = await page.evaluate(() => {
+    const visible = (el) => { const box = el.getBoundingClientRect(); return box.width > 0 && box.height > 0; };
+    const main = document.querySelector("hares-pr-detail-page .main");
+    const rail = document.querySelector("hares-pr-detail-page .aside");
+    const mainBox = main.getBoundingClientRect();
+    const railBox = rail.getBoundingClientRect();
+    const names = (el, selector) => [...el.querySelectorAll(selector)].filter(visible).map((node) => node.textContent.trim());
+    return {
+      railIsRight: railBox.left >= mainBox.right, railWidth: Math.round(railBox.width), topGap: Math.abs(railBox.top - mainBox.top),
+      mainHeadings: names(main, "h2"), railHeadings: names(rail, "h2"), railButtons: names(rail, "button"),
+    };
+  });
+  assert.equal(layout.railIsRight, true, "the rail sits to the right of the main column");
+  assert.ok(layout.railWidth >= 300 && layout.railWidth <= 340, `the rail is ${layout.railWidth}px wide`);
+  assert.ok(layout.topGap <= 2, "the rail starts level with the description");
+  assert.deepEqual(layout.railHeadings, ["Checks", "Merge readiness", "Files"]);
+  assert.ok(layout.railButtons.includes("Squash and merge"), "merge is in the rail");
+  assert.ok(layout.mainHeadings.includes("What this does") && layout.mainHeadings.includes("Comments"), `the main column holds the description and the conversation: ${layout.mainHeadings}`);
+  assert.equal(layout.mainHeadings.includes("Checks") || layout.mainHeadings.includes("Files"), false, "checks and files are not in the main column");
+  await close();
+});
+
+e2e("on a desktop the pull request's Review button opens the same three-choice sheet as the phone, and there is no lone Request changes button", async () => {
+  await scenario("waiting");
+  const { page, close } = await open("/prs/eduline-ai-shop/231", { width: 1440, height: 900 });
+  const rail = page.locator("hares-pr-detail-page .aside");
+  await rail.getByRole("button", { name: "Review", exact: true }).waitFor();
+  assert.equal(await rail.getByRole("button", { name: "Request changes" }).count(), 0, "Request changes is a choice in the sheet, not a button of its own");
+  await rail.getByRole("button", { name: "Review", exact: true }).click();
+  const sheet = page.locator("dialog[open]");
+  await sheet.waitFor();
+  const choices = await sheet.getByRole("radio").allTextContents();
+  assert.deepEqual(choices.map((choice) => choice.trim()), ["Comment", "Request changes", "Approve"]);
+  await sheet.getByRole("radio", { name: "Request changes" }).click();
+  assert.equal(await sheet.getByRole("checkbox", { name: /Start a session/ }).isChecked(), true, "asking for changes offers a session, ticked");
+  await close();
+});
+
+e2e("the Comments tab counts review threads and general comments together and lists them by time, and the unresolved count agrees with the open threads", async () => {
+  await scenario("waiting");
+  const jev = await open("/prs/eduline-ai-shop/231");
+  const tab = jev.page.getByRole("tab", { name: /^Comments/ });
+  await tab.waitFor();
+  assert.equal((await tab.textContent()).replace(/\s+/g, " ").trim(), "Comments, 3", "one thread and two general comments");
+  await tab.click();
+  const order = await jev.page.locator("#panel-comments .threads > *").allTextContents();
+  assert.equal(order.length, 3);
+  assert.match(order[0], /view-picker\.ts, line 84/, "the thread's first comment is a day old, so it comes first");
+  assert.match(order[1], /Shadow mode is on/, "then the general comment from two hours ago");
+  assert.match(order[2], /service requests/, "then the general comment from 40 minutes ago");
+  await jev.close();
+
+  const dupes = await open("/prs/thats-fair/148");
+  const dupesTab = dupes.page.getByRole("tab", { name: /^Comments/ });
+  await dupesTab.waitFor();
+  assert.equal((await dupesTab.textContent()).replace(/\s+/g, " ").trim(), "Comments, 3");
+  assert.match(await dupes.page.locator(".status").textContent(), /2 comments to address/);
+  await dupesTab.click();
+  const middle = await dupes.page.locator("#panel-comments .threads > *").nth(1).textContent();
+  assert.match(middle, /keep the check cheap/, "a general comment sits between the two threads by time");
+  assert.equal(await dupes.page.locator("#panel-comments").getByRole("button", { name: /^Reply/ }).count(), 2, "two threads are still open");
+  await dupes.close();
+
+  const list = await open("/prs", { width: 1440, height: 900 });
+  await list.page.locator("hares-prs-page .row").first().waitFor();
+  assert.match(await list.page.locator("hares-prs-page .row", { hasText: "Listing duplicate detection" }).textContent(), /2 comments to address/);
+  assert.doesNotMatch(await list.page.locator("hares-prs-page .row", { hasText: "Jev view-picker spike" }).textContent(), /to address/);
+  await list.close();
+});
+
+e2e("the Settings link shows a gear, on the desktop header and on a phone's Now screen", async () => {
+  await scenario("waiting");
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const { page, close } = await open("/", { width, height });
+    const icon = page.getByRole("link", { name: "Settings" }).locator("svg");
+    await icon.waitFor();
+    assert.equal(await icon.getAttribute("data-icon"), "gear");
+    await close();
+  }
+});
+
+e2e("on a desktop, the merge rail sits beside the description even when the description is one line", async () => {
+  await scenario("waiting");
+  const { page, close } = await open("/prs/thats-fair/150", { width: 1440, height: 900 });
+  const merge = page.getByRole("button", { name: /merge/i }).first();
+  await merge.waitFor();
+  const [rail, main] = await Promise.all([merge.boundingBox(), page.locator("hares-pr-detail-page .main").boundingBox()]);
+  assert.ok(rail.x > main.x + main.width - 1, `the rail starts right of the main column (rail x ${Math.round(rail.x)}, main ends ${Math.round(main.x + main.width)})`);
+  assert.ok(rail.y < main.y + 200, "the rail starts at the top of the page body, not under the comments");
+  await close();
+});
+
 e2e("on a phone, a pull request's own Review and Merge bar is not covered by the bottom bar", async () => {
   await scenario("waiting");
   const { page, close } = await open("/prs/thats-fair/148");

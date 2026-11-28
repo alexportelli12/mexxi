@@ -65,7 +65,7 @@
       "exclude": ["scripts/hares/web/**"]
     },
     "hares-github": {
-      "command": "node --test scripts/hares/test/github-board.test.mjs scripts/hares/test/github-write.test.mjs scripts/hares/test/html-sanitize.test.mjs scripts/hares/test/readiness.test.mjs scripts/hares/test/readiness-github.test.mjs",
+      "command": "node --test scripts/hares/test/github-board.test.mjs scripts/hares/test/web-api.test.mjs scripts/hares/test/github-write.test.mjs scripts/hares/test/html-sanitize.test.mjs scripts/hares/test/readiness.test.mjs scripts/hares/test/readiness-github.test.mjs",
       "paths": ["scripts/hares/lib/**", "scripts/hares/test/github-*", "scripts/hares/test/html-sanitize.test.mjs", "scripts/hares/test/readiness*", "scripts/hares/test/fixtures/github/**", "scripts/hares/test/helpers.mjs"]
     },
     "hares-web": {

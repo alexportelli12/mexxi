@@ -156,7 +156,7 @@ export function webPr(item, session = null) {
     createdAt: item.createdAt ?? item.updatedAt ?? null, additions: item.additions ?? 0, deletions: item.deletions ?? 0,
     groups: item.groups ?? [], checks: (item.checkList ?? []).map(checkState),
     failureNote: item.checks?.failing?.length ? `${item.checks.failing.join(", ")} failed` : null,
-    ciRunId: item.ciRunId ?? null, unresolvedThreads: 0, bump: item.bump ? bumpKind(item.title, item.labels) : null, docsOnly: false,
+    ciRunId: item.ciRunId ?? null, unresolvedThreads: item.unresolvedThreads ?? null, bump: item.bump ? bumpKind(item.title, item.labels) : null, docsOnly: false,
     headSha: item.headSha, headRef: item.branch, baseRef: item.baseRef, commits: item.commits ?? 0, deployWorkflow: null,
     session: linkedSession(session),
   };
@@ -166,27 +166,28 @@ export function webPr(item, session = null) {
 export function webPrDetail(detail, summary, session = null) {
   const person = (author) => author?.login ?? "";
   const comment = (entry) => ({ id: entry.id, author: person(entry.author), mine: false, createdAt: entry.createdAt, bodyHtml: entry.bodyHtml ?? "" });
-  const threads = [
-    ...(detail.threads ?? []).map((thread) => ({ id: thread.id, path: thread.path, line: thread.line, resolved: false, comments: thread.comments.map(comment) })),
-    ...(detail.comments ?? []).map((entry) => ({ id: entry.id, path: null, line: null, resolved: false, comments: [comment(entry)] })),
-  ];
+  const threads = (detail.threads ?? []).map((thread) => ({
+    id: thread.id, path: thread.path, line: thread.line, resolved: thread.resolved === true, outdated: thread.outdated === true, comments: thread.comments.map(comment),
+  }));
   const base = summary ?? {
     repo: detail.repo, number: detail.number, title: detail.title, url: detail.url, author: person(detail.author), bot: false, draft: detail.draft,
-    createdAt: null, additions: 0, deletions: 0, groups: [], checks: [], failureNote: null, ciRunId: null, unresolvedThreads: 0, bump: null,
+    createdAt: null, additions: 0, deletions: 0, groups: [], checks: [], failureNote: null, ciRunId: null, unresolvedThreads: null, bump: null,
     docsOnly: false, headSha: detail.headSha, headRef: detail.branch, baseRef: detail.baseRef, commits: 0, deployWorkflow: null, session: linkedSession(session),
   };
   return {
     ...base,
     title: detail.title, draft: detail.draft, headSha: detail.headSha,
     state: detail.merged ? "merged" : detail.state === "open" ? "open" : "closed",
-    changedFiles: summary?.changedFiles ?? 0,
+    changedFiles: detail.changedFiles ?? summary?.changedFiles ?? 0,
+    additions: detail.additions ?? base.additions, deletions: detail.deletions ?? base.deletions,
     issue: detail.closes?.[0]?.number ?? null,
     bodyHtml: detail.bodyHtml ?? "",
     checkRuns: (detail.checks?.checks ?? []).map((check) => ({ name: check.name, state: checkState(check), duration: null, url: check.url ?? null })),
-    files: [],
+    files: detail.files ?? [],
     filesUrl: detail.filesUrl,
     threads,
-    unresolvedThreads: threads.filter((thread) => thread.path !== null).length,
+    comments: (detail.comments ?? []).map(comment),
+    unresolvedThreads: detail.unresolvedThreads ?? null,
     readiness: { ready: detail.readiness?.ready === true, checks: detail.readiness?.checks ?? [], canAccept: detail.readiness?.canAccept === true },
     previewUrl: null,
     session: linkedSession(session),

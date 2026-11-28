@@ -1,4 +1,4 @@
-import type { BumpKind, CheckState, PrGroup, PrSummary, SessionAsk, Thread } from './models';
+import type { BumpKind, CheckState, PrGroup, PrSummary, SessionAsk, Thread, ThreadComment } from './models';
 
 export type PrFilter = 'all' | PrGroup;
 
@@ -36,7 +36,7 @@ const BUMP_LABEL: Record<BumpKind, string> = { major: 'Major', minor: 'Minor', p
 interface StatusInput {
   checks: readonly CheckState[];
   failureNote: string | null;
-  unresolvedThreads: number;
+  unresolvedThreads: number | null;
   bump: BumpKind | null;
   docsOnly: boolean;
 }
@@ -55,7 +55,7 @@ export function statusOf(pr: StatusInput): { text: string; tone: Tone } {
   } else if (pending > 0) {
     tone = 'neutral';
     phrase = 'Checks running';
-  } else if (pr.unresolvedThreads > 0) {
+  } else if ((pr.unresolvedThreads ?? 0) > 0) {
     tone = 'warn';
     phrase = `${pr.unresolvedThreads} ${pr.unresolvedThreads === 1 ? 'comment' : 'comments'} to address`;
   } else {
@@ -85,7 +85,7 @@ export interface PrAction {
 /** The ask a "fix in a session" starts with: the failing check first, else the open comments. */
 export function fixAsk(pr: Pick<PrSummary, 'checks' | 'unresolvedThreads'>): SessionAsk | undefined {
   if (pr.checks.includes('fail')) return 'failing-check';
-  return pr.unresolvedThreads > 0 ? 'review-comments' : undefined;
+  return (pr.unresolvedThreads ?? 0) > 0 ? 'review-comments' : undefined;
 }
 
 /** The buttons on a row: a main one, and at most one smaller one. */
@@ -101,7 +101,7 @@ export function actionsFor(pr: PrSummary): { main: PrAction; second: PrAction | 
   }
   return {
     main: { kind: 'review', label: 'Review', primary: false },
-    second: pr.unresolvedThreads > 0 ? { kind: 'fix', label: 'Fix in a session', primary: false } : null,
+    second: (pr.unresolvedThreads ?? 0) > 0 ? { kind: 'fix', label: 'Fix in a session', primary: false } : null,
   };
 }
 
@@ -114,6 +114,18 @@ export function mergeNote(pr: Pick<PrSummary, 'commits' | 'headRef' | 'repo' | '
   const commits = `${pr.commits} ${pr.commits === 1 ? 'commit' : 'commits'}`;
   const deploy = pr.deployWorkflow ? ` ${pr.repo}’s ${pr.deployWorkflow} workflow runs next.` : '';
   return { before: `Squashes ${commits} from `, branch: pr.headRef, after: ` and deletes the branch.${deploy}` };
+}
+
+/** One entry of the Comments tab: a review thread or a general comment. */
+export type ConversationItem = { kind: 'thread'; at: string; thread: Thread } | { kind: 'comment'; at: string; comment: ThreadComment };
+
+/** Threads and general comments in one list, oldest first; a thread sorts by its first comment, so a long thread does not jump around as it grows. */
+export function conversation(threads: readonly Thread[], comments: readonly ThreadComment[]): ConversationItem[] {
+  const items: ConversationItem[] = [
+    ...threads.map((thread): ConversationItem => ({ kind: 'thread', at: thread.comments[0]?.createdAt ?? '', thread })),
+    ...comments.map((comment): ConversationItem => ({ kind: 'comment', at: comment.createdAt, comment })),
+  ];
+  return items.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
 /** Open threads whose last word is yours: the ones still waiting for somebody to answer. */

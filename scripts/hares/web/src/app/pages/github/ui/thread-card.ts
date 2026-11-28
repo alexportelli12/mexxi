@@ -14,6 +14,7 @@ import { Prose } from './prose';
       @if (thread().path) {
         <code class="gh-code path">{{ thread().path }}@if (thread().line) {, line {{ thread().line }}}</code>
       }
+      @if (thread().outdated) { <span class="gh-faint">Outdated: the code has changed since</span> }
       @for (comment of thread().comments; track comment.id; let first = $first) {
         <div class="comment" [class.reply]="!first">
           <span class="gh-faint"><b>{{ comment.mine ? 'You' : comment.author }}</b>, <hares-time [iso]="comment.createdAt" /></span>
