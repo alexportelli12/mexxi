@@ -500,6 +500,7 @@ export function createHandler({
           const started = await sessions.start({ kind: "issue", repo: body.repo, issue: created.number }, by(identity));
           session = { id: started.session.launchId ?? started.session.id };
         } catch (error) {
+          if (!(error instanceof HttpError)) console.error(`hares: starting a session on ${body.repo}#${created.number}: ${error.stack ?? error}`);
           sessionError = error instanceof HttpError ? error.message : "The session didn't start.";
         }
       }
