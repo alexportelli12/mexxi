@@ -10,8 +10,8 @@ import { Icon } from './icon';
 import { Sheet } from './sheet';
 
 /**
- * A session's actions from a list row. A finished session can be resumed, opened at its pull request or removed
- * from the list; removing only hides it here. A live one opens, and End closes its pane after a confirmation.
+ * A session's actions from a list row. A finished session can be resumed (unless it never started), opened at its
+ * pull request or removed from the list; removing hides it here and closes the shell its pane left open. A live one opens, and End closes its pane after a confirmation.
  */
 @Component({
   selector: 'hares-session-actions',
@@ -21,7 +21,9 @@ import { Sheet } from './sheet';
     <hares-sheet [open]="open()" [heading]="session().title || 'Session'" (closed)="close()">
       @if (failure(); as message) { <hares-banner class="mx-3 mb-2" kind="error">{{ message }}</hares-banner> }
       @if (finished()) {
-        <button type="button" class="menu-item" [disabled]="busy()" (click)="resume()"><span class="text-teal"><hares-icon name="resume" /></span>Resume</button>
+        @if (session().endedBy !== 'failed') {
+          <button type="button" class="menu-item" [disabled]="busy()" (click)="resume()"><span class="text-teal"><hares-icon name="resume" /></span>Resume</button>
+        }
       } @else {
         <a class="menu-item no-underline" [routerLink]="['/s', session().id]" (click)="close()"><span class="text-muted"><hares-icon name="chevron" /></span>Open session</a>
       }
@@ -31,7 +33,7 @@ import { Sheet } from './sheet';
       <div class="mx-3 my-2 h-px bg-line"></div>
       @if (finished()) {
         <button type="button" class="menu-item" [disabled]="busy()" (click)="remove()"><span class="text-muted"><hares-icon name="x" /></span>Remove from list</button>
-        <p class="mx-3 mt-1 text-[13.5px] leading-[1.4] text-faint">Only hides it here. The transcript and activity stay, and it still opens from its pull request, issue or Activity.</p>
+        <p class="mx-3 mt-1 text-[13.5px] leading-[1.4] text-faint">Hides it here, and closes the shell tab its pane left open, if any. The transcript and activity stay, and it still opens from its pull request, issue or Activity.</p>
       } @else {
         <button type="button" class="menu-item text-red" [attr.aria-expanded]="ending()" (click)="ending.set(!ending())"><hares-icon name="x" />End session</button>
         @if (ending()) {

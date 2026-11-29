@@ -145,7 +145,7 @@ const PINNED_PX = 120;
         @if (finished(current)) {
           <div class="mx-3 my-2 h-px bg-line"></div>
           <button type="button" class="menu-item" [disabled]="busy()" (click)="remove()"><span class="text-muted"><hares-icon name="x" /></span>Remove from list</button>
-          <p class="mx-3 mt-1 text-[13.5px] leading-[1.4] text-faint">Only hides it on Now. The transcript and activity stay.</p>
+          <p class="mx-3 mt-1 text-[13.5px] leading-[1.4] text-faint">Hides it on Now, and closes the shell tab its pane left open, if any. The transcript and activity stay.</p>
         }
         @if (current.alive) {
           <div class="mx-3 my-2 h-px bg-line"></div>

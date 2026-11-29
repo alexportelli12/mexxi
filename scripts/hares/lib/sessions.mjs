@@ -650,11 +650,21 @@ export function createSessionService({
       return { id: session.id, leftoverClosed: leftover.closed };
     },
 
-    /** "Clear finished": removes every finished session Now lists, each as remove() does. */
+    /**
+     * "Clear finished": removes every finished session Now lists, each as remove() does. One that changed meanwhile
+     * (resumed, say) is skipped rather than stopping the rest; the count says how many went.
+     */
     async clearFinished(by = {}) {
+      if ((by.origin ?? "web") !== "web") throw new HttpError(403, "Only the web app removes a session from the list.");
       const finished = (await listed()).filter(isFinished);
       const removed = [];
-      for (const session of finished) removed.push(await this.remove(session.launchId, by));
+      for (const session of finished) {
+        try {
+          removed.push(await this.remove(session.launchId, by));
+        } catch (error) {
+          if (!(error instanceof HttpError)) throw error;
+        }
+      }
       return { removed: removed.length, leftoversClosed: removed.filter((entry) => entry.leftoverClosed).length };
     },
 

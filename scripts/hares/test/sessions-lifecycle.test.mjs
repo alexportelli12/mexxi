@@ -303,10 +303,19 @@ test("removing a finished session closes the shell its ħares pane left behind",
   assert.equal(removed.leftoverClosed, true);
 });
 
-test("a leftover pane on another terminal or outside the ħares workspace is never closed, but the session is still removed", async (t) => {
-  for (const shell of [{ terminalId: "term_someone_else" }, { workspaceId: "wT" }]) {
+/** Someone starts claude again in the leftover shell: the same pane and terminal now run another session. */
+async function claudeAgain(box, paneId) {
+  const shell = box.fake.state.shells.find((pane) => pane.pane_id === paneId);
+  box.fake.state.shells = box.fake.state.shells.filter((pane) => pane !== shell);
+  box.fake.state.agents.push(claudeAgent({ paneId, terminalId: shell.terminal_id, sessionId: "77777777-7777-4777-8777-777777777777", workspaceId: shell.workspace_id, cwd: box.repo }));
+  await box.adapter.refresh();
+}
+
+test("a leftover pane on another terminal, outside the ħares workspace or running an agent again is never closed, but the session is still removed", async (t) => {
+  for (const shell of [{ terminalId: "term_someone_else" }, { workspaceId: "wT" }, { again: true }]) {
     const box = await boot(t, { agents: [] });
-    await exitedLaunch(box, shell);
+    const paneId = await exitedLaunch(box, shell.again ? {} : shell);
+    if (shell.again) await claudeAgain(box, paneId);
     const removed = await box.service.remove(OTHER, { actor: "me" });
     assert.deepEqual(closes(box), [], JSON.stringify(shell));
     assert.equal(removed.leftoverClosed, false);
