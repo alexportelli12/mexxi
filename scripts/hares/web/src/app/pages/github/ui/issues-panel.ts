@@ -9,6 +9,7 @@ import { showSkeleton } from '../freshness-logic';
 import { GithubApi } from '../github-api';
 import { ISSUE_FILTERS, countIssues, filterIssues, groupByRepo, isBlocker, issueMeta, issuesSummary, namesList, quietRepos, type IssueFilter } from '../issue-logic';
 import type { Issue, RepoIssues } from '../models';
+import { GhFreshness } from './gh-freshness';
 import { GhTabs } from './gh-tabs';
 
 let panels = 0;
@@ -20,7 +21,7 @@ let panels = 0;
  */
 @Component({
   selector: 'hares-issues-panel',
-  imports: [NgTemplateOutlet, RouterLink, GhTabs, Icon, Skeleton],
+  imports: [NgTemplateOutlet, RouterLink, GhFreshness, GhTabs, Icon, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section [attr.aria-labelledby]="headingId" class="flex flex-col">
@@ -32,6 +33,8 @@ let panels = 0;
           <h2 [id]="headingId" class="gh-h1">Issues</h2>
         }
       </div>
+      <!-- On the page only: beside the pull requests, the column shares that page's row. -->
+      @if (mode() === 'page') { <hares-gh-freshness /> }
 
       @if (error()) {
         <div class="gh-notice" role="alert"><span>Couldn’t load issues. {{ error() }}</span><button type="button" class="gh-btn" (click)="load()">Try again</button></div>

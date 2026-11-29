@@ -12,7 +12,8 @@ import { GithubApi } from '../github-api';
   template: `
     <div class="gh-fresh">
       <p class="gh-faint" role="status">{{ line() }}</p>
-      <button type="button" class="gh-btn ghost" [disabled]="api.refreshing()" (click)="refresh()">Refresh</button>
+      <!-- aria-disabled, not disabled: a disabled button drops keyboard focus to the page. A press while refreshing is ignored. -->
+      <button type="button" class="gh-btn ghost" [attr.aria-disabled]="api.refreshing() ? 'true' : null" (click)="refresh()">Refresh</button>
     </div>
     @if (api.refreshError(); as error) { <p class="gh-err" role="alert">Couldn’t refresh. {{ error }}</p> }
   `,
