@@ -1,6 +1,19 @@
 /** Shapes the GitHub screens read. github-api.ts documents which endpoint returns which. */
 
 export type CheckState = 'pass' | 'fail' | 'pending';
+
+/**
+ * How current a GitHub list is (the github field of /api/prs, /api/issues and /api/ci). The server answers from what it
+ * last read and refreshes in the background, so a list can be partial or old for a moment.
+ */
+export interface GithubFreshness {
+  /** Repos whose first read from GitHub hasn't finished; they appear once it has. */
+  loading: string[];
+  /** When the oldest answer was current, set only once it is a few minutes old (its refreshes are failing or waiting). */
+  asOf: string | null;
+  /** When GitHub's rate limit lets ħares read again; null while it isn't waiting. */
+  rateLimitedUntil: string | null;
+}
 /** The four groups the server sorts open pull requests into. One pull request can be in several (a failing bump is in both). */
 export type PrGroup = 'review' | 'ready' | 'failing' | 'bumps';
 export type BumpKind = 'major' | 'minor' | 'patch' | 'security';

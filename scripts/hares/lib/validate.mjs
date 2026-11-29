@@ -128,6 +128,8 @@ export function schemas(settings) {
       if (!repositories.some((candidate) => candidate.name === value.repo)) ctx.addIssue({ code: "custom", path: ["repo"], message: "repo is not configured" });
     }),
     rerun: z.strictObject({}),
+    // A person's refresh of the GitHub screens (pull to refresh); it carries nothing.
+    refreshGithub: z.strictObject({}),
     input: z.strictObject({ text: z.string().min(1).max(limits.inputMaxChars) }),
     stop: z.strictObject({ confirm: z.literal(true) }),
     listRuns: z.strictObject({

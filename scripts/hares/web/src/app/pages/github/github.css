@@ -53,6 +53,9 @@
 .gh-err{margin:8px 0 0;font-size:14.5px;color:var(--red)}
 .gh-notice{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:20px;padding:12px 16px;border-radius:16px;background:var(--red-soft);color:var(--text);font-size:15px}
 .gh-empty{margin:32px 0;color:var(--muted);font-size:16px}
+.gh-fresh{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px}
+.gh-fresh p{margin:0}
+.gh-fresh .gh-btn{flex:none;margin-left:auto}
 .gh-input{min-height:48px;border-radius:14px;border:1px solid var(--strong);background:var(--surface);color:var(--text);padding:0 16px;font-size:16px}
 .gh-area{border-radius:16px;border:1px solid var(--strong);background:var(--bg);color:var(--text);padding:14px 16px;font-size:16px;line-height:1.5;resize:none}
 

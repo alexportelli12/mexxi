@@ -2,7 +2,8 @@
 // what changed, so the app refetches it (core/api.ts "Live"). Events come from
 // the session service: session (a status, title or link changed), question (a
 // question or permission arrived or went), transcript (the session moved on).
-// Nothing in an event is content: ids and a time only. A client that comes back
+// github (a repository's pull requests, issues or CI changed, named by repo).
+// Nothing in an event is content: ids, a repository name and a time only. A client that comes back
 // with a Last-Event-ID this process never issued gets one reset and reloads.
 const EVENT_MAP = {
   "session.changed": ["session", ({ id }) => ({ sessionId: id })],
@@ -36,6 +37,8 @@ export function createSessionStream({ sessions, heartbeatMs = 20_000, now = () =
 
   return {
     publish,
+    /** How many app windows are listening: the GitHub board refreshes faster while there are any. */
+    clientCount: () => clients.size,
     handle(req, res) {
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });
       res.write(": connected\n\n");

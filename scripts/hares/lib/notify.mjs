@@ -186,7 +186,8 @@ export function createNotifier({ store, push, settings, sessions = null, board =
     if (!board) return;
     let current;
     try {
-      current = await board.board({ fresh: true });
+      // The board's own loop keeps it current, so the notifier reads what it holds rather than asking GitHub again.
+      current = await board.board();
     } catch (error) {
       log(`notify: board poll failed: ${error.message}`);
       return;

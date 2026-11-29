@@ -229,6 +229,19 @@ You often find out a pull request needs you by opening GitHub. ħares brings the
 
 Issues and CI cover the same list: every repository in `hares.repositories`. A repository with no open issues or no workflows is named in one folded line, and so is one GitHub couldn't be read for, with the reason.
 
+### Why the GitHub screens open at once
+
+Reading GitHub for every open pull request takes several seconds, so waiting for it on each screen would make every open feel slow. ħares keeps the last answer for each repository and shows it at once, then reads GitHub again in the background.
+
+- **It keeps reading.** About once a minute while the app is open, and every five minutes otherwise, ħares reads each repository again. When something changed, the open screen updates without a reload.
+- **It starts warm.** The last answer is saved in ħares's state directory, so a restart shows it straight away.
+- **Each repository arrives on its own.** One that GitHub answers slowly, or not at all, shows its own state and never holds the others back. A line above the list names the repositories still loading.
+- **Refresh reads now.** Tap **Refresh**, or pull the page down on a phone, to read every repository at once.
+- **Old answers carry their time.** When an answer is over three minutes old, because GitHub isn't answering, the line says when it was current.
+- **It respects GitHub's rate limit.** When few requests are left, ħares keeps what it has and waits. The line says when it reads again, as in "GitHub rate limit, refreshing at 16:40".
+
+Readiness takes several more requests per pull request, so the list never waits for it. A pull request joins **Ready** once readiness has answered, a moment after the list appears.
+
 Screenshots in a description show as previews, a before and an after side by side. Tap one to see it full size, then swipe or pinch. An image inside a table, a link or a folded section opens the same way. A private repository's image needs a token to load, so ħares's server fetches every description image with the read-only token of the repository's owner. The token never reaches the browser.
 
 - **Images attached to a pull request** are fetched from github.com.
@@ -299,7 +312,7 @@ A token stored without `--owner`, as before per-owner tokens, stays in `segwi-gi
 
 ħares reads CI from GitHub Actions' runs and jobs and from commit statuses. GitHub serves the check runs API only to GitHub Apps, and refuses a fine-grained token there. So a check that a third-party app publishes only as a check run, and not as a commit status, isn't visible to ħares. Name a GitHub Actions job as the `ciCheck`.
 
-ħares refuses a classic token, because a classic token can't be limited to some repositories. It also refuses the file if other users can read it. Its requests to `api.github.com` only read, for the repository that a listed checkout's `origin` remote names. They are `GET` requests, plus GraphQL queries that ask whether each review thread is resolved. ħares refuses a GraphQL mutation before sending it. A pull request in any other repository isn't read. Each check makes a handful of requests, and ħares caches the answer for 30 seconds. Only github.com is read, so a repository elsewhere is never ready.
+ħares refuses a classic token, because a classic token can't be limited to some repositories. It also refuses the file if other users can read it. Its requests to `api.github.com` only read, for the repository that a listed checkout's `origin` remote names. They are `GET` requests, plus read-only GraphQL queries: one per repository lists its open pull requests with their reviews and review threads. ħares refuses a GraphQL mutation before sending it. A pull request in any other repository isn't read. Each `GET` asks GitHub only for what changed since the last answer, and an unchanged answer costs no rate limit. A finished run's jobs are read once. A pull request's own page is kept for 30 seconds. Only github.com is read, so a repository elsewhere is never ready.
 
 ## Get push notifications
 

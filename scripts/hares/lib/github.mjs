@@ -112,16 +112,16 @@ export function readGithubToken(stateDir, owner = null) {
 /**
  * A read-only client for a configured repository, with its owner's token. When the owner has no token of its own and
  * the default is used, a refusal from GitHub says how to store one, since the default may belong to another owner.
- * `readToken` and `fetch` are injected by tests.
+ * `readToken` and `fetch` are injected by tests; `conditional` and `observe` are githubClient's.
  */
-export async function githubClientFor(repository, { stateDir, fetch = globalThis.fetch, readToken = readGithubToken }) {
+export async function githubClientFor(repository, { stateDir, fetch = globalThis.fetch, readToken = readGithubToken, conditional = null, observe = null }) {
   const slug = await slugForRepository(repository);
   const owner = slug.split("/")[0];
   const token = readToken(stateDir, owner);
   const deniedHint = tokenSource(stateDir, owner) === "default"
     ? `No token is stored for ${owner}, so hares used the default one, which can only read its own owner's repositories. Run ${setCommand(owner)} with a read-only, fine-grained token whose resource owner is ${owner}; an organisation may first need to allow fine-grained tokens, or approve this one`
     : null;
-  return githubClient({ token, slug, fetch, deniedHint });
+  return githubClient({ token, slug, fetch, deniedHint, conditional, observe });
 }
 
 const GITHUB_REMOTE = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/;
@@ -176,34 +176,106 @@ export function assertReadOnlyQuery(document) {
 const nextLink = (header) => /<([^>]+)>;\s*rel="next"/.exec(header ?? "")?.[1] ?? null;
 
 /**
- * A read-only GitHub client for one repository: GETs, and GraphQL queries only. `fetch` is injected by tests; hares uses the global one.
- * @param {{ token: string, slug: string, fetch?: typeof globalThis.fetch, deniedHint?: string | null }} options
- *   deniedHint is added to a 404 answer's message: what to do when the token can't see the repository.
+ * Stored answers for conditional requests: each URL's ETag and Last-Modified with the body they came with. GitHub
+ * answers 304 when nothing changed, and a 304 doesn't count against the rate limit. The oldest entry goes first
+ * once `max` are held.
  */
-export function githubClient({ token, slug, fetch = globalThis.fetch, deniedHint = null }) {
+export function createConditionalCache(max = 2000) {
+  const entries = new Map();
+  return {
+    get: (key) => entries.get(key) ?? null,
+    set(key, entry) {
+      entries.delete(key);
+      entries.set(key, entry);
+      if (entries.size > max) entries.delete(entries.keys().next().value);
+    },
+    get size() {
+      return entries.size;
+    },
+  };
+}
+
+const headerInt = (headers, name) => {
+  const value = Number.parseInt(headers.get(name) ?? "", 10);
+  return Number.isFinite(value) ? value : null;
+};
+
+/** What GitHub's rate-limit headers say: calls left in this window, when it resets, and a Retry-After if it sent one. */
+export function rateFrom(headers) {
+  const reset = headerInt(headers, "x-ratelimit-reset");
+  const retryAfter = headerInt(headers, "retry-after");
+  return {
+    resource: headers.get("x-ratelimit-resource") ?? null,
+    remaining: headerInt(headers, "x-ratelimit-remaining"),
+    resetAt: reset === null ? null : reset * 1000,
+    retryAfterMs: retryAfter === null ? null : retryAfter * 1000,
+  };
+}
+
+/** A refusal because the rate limit is spent (GitHub's primary or secondary limit), or null. */
+function rateLimitOf(status, rate) {
+  if (status !== 403 && status !== 429) return null;
+  if (rate.remaining !== 0 && rate.retryAfterMs === null) return null;
+  return { resetAt: rate.resetAt, retryAfterMs: rate.retryAfterMs };
+}
+
+/**
+ * A read-only GitHub client for one repository: GETs, and GraphQL queries only. `fetch` is injected by tests; hares uses the global one.
+ * @param {{ token: string, slug: string, fetch?: typeof globalThis.fetch, deniedHint?: string | null,
+ *   conditional?: ReturnType<typeof createConditionalCache> | null,
+ *   observe?: ((event: { slug: string, path: string, ms: number, status: number, rate: ReturnType<typeof rateFrom> }) => void) | null }} options
+ *   deniedHint is added to a 404 answer's message: what to do when the token can't see the repository.
+ *   conditional, when given, makes every GET conditional on the answer stored for its URL, and a 304 reuses that body.
+ *   observe hears of every answer GitHub gave: how long it took and what the rate-limit headers said.
+ */
+export function githubClient({ token, slug, fetch = globalThis.fetch, deniedHint = null, conditional = null, observe = null }) {
   const base = `${API}/repos/${slug}`;
+  const report = (path, started, response) => {
+    const rate = rateFrom(response.headers);
+    observe?.({ slug, path, ms: Date.now() - started, status: response.status, rate });
+    return rate;
+  };
+  const refusal = (response, path, rate, denied = "") => {
+    const limited = rateLimitOf(response.status, rate);
+    const error = new Error(limited ? `GitHub's rate limit is spent (it answered ${response.status} for ${path})` : `GitHub answered ${response.status} for ${path}${denied}`);
+    error.status = response.status;
+    if (limited) error.rateLimit = limited;
+    return error;
+  };
   async function request(url, accept = "application/vnd.github+json") {
     // The URL is always hares's own: the repository hares was told to read, or something under it.
     if (url !== base && !url.startsWith(`${base}/`)) throw new Error(`hares refused to read ${url} outside ${slug}`);
+    // The token is part of the key, so an answer one token could read is never handed to another.
+    const key = `${token.slice(-8)} ${accept} ${url}`;
+    const stored = conditional?.get(key) ?? null;
+    const path = url.slice(API.length).split("?")[0];
+    const started = Date.now();
     let response;
     try {
       response = await fetch(url, {
         method: "GET",
-        headers: { Accept: accept, Authorization: `Bearer ${token}`, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "hares" },
+        headers: {
+          Accept: accept, Authorization: `Bearer ${token}`, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "hares",
+          ...(stored?.etag ? { "If-None-Match": stored.etag } : {}),
+          ...(stored?.lastModified ? { "If-Modified-Since": stored.lastModified } : {}),
+        },
         signal: AbortSignal.timeout(TIMEOUT_MS),
         redirect: "error",
       });
     } catch (error) {
       throw new Error(`GitHub didn't answer (${error.name === "TimeoutError" ? "timed out" : "network error"})`);
     }
+    const rate = report(path, started, response);
+    if (response.status === 304 && stored) return { body: stored.body, next: stored.next };
     if (!response.ok) {
       // GitHub answers 404 for a repository the token can't see; 403 is a permission the token lacks, which no other token fixes.
-      const denied = deniedHint && response.status === 404 ? `. ${deniedHint}` : "";
-      const error = new Error(`GitHub answered ${response.status} for ${url.slice(API.length).split("?")[0]}${denied}`);
-      error.status = response.status;
-      throw error;
+      throw refusal(response, path, rate, deniedHint && response.status === 404 ? `. ${deniedHint}` : "");
     }
-    return { body: await response.json(), next: nextLink(response.headers.get("link")) };
+    const answer = { body: await response.json(), next: nextLink(response.headers.get("link")) };
+    const etag = response.headers.get("etag");
+    const lastModified = response.headers.get("last-modified");
+    if (conditional && (etag || lastModified)) conditional.set(key, { etag, lastModified, ...answer });
+    return answer;
   }
   const urlFor = (pathAndQuery) => `${base}/${pathAndQuery}`;
   return {
@@ -220,6 +292,7 @@ export function githubClient({ token, slug, fetch = globalThis.fetch, deniedHint
     async graphql(query, variables = {}) {
       assertReadOnlyQuery(query);
       let response;
+      const started = Date.now();
       try {
         response = await fetch(`${API}/graphql`, {
           method: "POST",
@@ -231,7 +304,8 @@ export function githubClient({ token, slug, fetch = globalThis.fetch, deniedHint
       } catch (error) {
         throw new Error(`GitHub didn't answer (${error.name === "TimeoutError" ? "timed out" : "network error"})`);
       }
-      if (!response.ok) throw new Error(`GitHub answered ${response.status} for /graphql`);
+      const rate = report("/graphql", started, response);
+      if (!response.ok) throw refusal(response, "/graphql", rate);
       const body = await response.json();
       if (body?.errors?.length || !body?.data) throw new Error(`GitHub's GraphQL answer had errors: ${body?.errors?.[0]?.message ?? "no data"}`);
       return body.data;

@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { now } from '../../core/clock';
 import { Icon } from '../../ui/icon';
@@ -6,9 +7,12 @@ import { Skeleton } from '../../ui/skeleton';
 import { StartButton } from '../../ui/start-button';
 import { TopBar } from '../../ui/top-bar';
 import { historyAria, paddedHistory, progress, repoState, runLine, runWhen, shortLine, sortRepos, summarise, tally } from './ci-logic';
+import { showSkeleton } from './freshness-logic';
 import { GithubApi } from './github-api';
 import { namesList } from './issue-logic';
 import type { CiRepo } from './models';
+import { GhFreshness } from './ui/gh-freshness';
+import { PullRefresh } from './ui/pull-refresh';
 
 /**
  * How each configured repo's default branch is doing: a headline, a bar like Now's, then the repos, failing first,
@@ -17,14 +21,14 @@ import type { CiRepo } from './models';
  */
 @Component({
   selector: 'hares-ci-page',
-  imports: [Icon, RouterLink, Skeleton, StartButton, TopBar],
+  imports: [GhFreshness, Icon, PullRefresh, RouterLink, Skeleton, StartButton, TopBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <hares-top-bar title="CI" [heading]="false">
       <hares-start-button actions />
     </hares-top-bar>
-    <div class="gh-page">
-      @if (repos() === null && !error()) {
+    <div class="gh-page" haresPullRefresh>
+      @if (skeleton() && !error()) {
         <hares-skeleton shape="heading" />
         <hares-skeleton class="top" shape="ci" [count]="5" />
       } @else {
@@ -38,6 +42,7 @@ import type { CiRepo } from './models';
           }
         </header>
       }
+      <hares-gh-freshness />
 
       @if (error()) {
         <div class="gh-notice" role="alert"><span>Couldn’t load CI. {{ error() }}</span><button type="button" class="gh-btn" (click)="load()">Try again</button></div>
@@ -45,7 +50,7 @@ import type { CiRepo } from './models';
       @if (actionNote()) { <p class="gh-faint note" role="status">{{ actionNote() }}</p> }
       @if (actionError()) { <p class="gh-err" role="alert">{{ actionError() }}</p> }
 
-      @if (repos() !== null) {
+      @if (!skeleton()) {
         @if (rows().length) {
           <div class="gh-sub gh-m top"><h2 class="gh-h2">Main branch</h2><span class="gh-faint">Last 10 runs</span></div>
           <div class="cols gh-d gh-faint"><span>Repo</span><span>Latest run on main</span><span>Last 20 runs</span><span></span></div>
@@ -102,6 +107,8 @@ export class CiPage {
   protected readonly busy = signal<number | null>(null);
   protected readonly names = namesList;
 
+  /** A skeleton only while nothing has ever loaded; after that the last answer stays while it reloads. */
+  protected readonly skeleton = computed(() => showSkeleton(this.repos()?.length ?? null, this.api.freshness()));
   protected readonly summary = computed(() => summarise(this.repos() ?? [], now()));
   protected readonly lede = computed(() => [this.summary().detail, this.summary().others].filter(Boolean).join(' '));
   protected readonly bar = computed(() => {
@@ -132,6 +139,7 @@ export class CiPage {
 
   constructor() {
     void this.load();
+    this.api.changed.pipe(takeUntilDestroyed()).subscribe(() => void this.load());
   }
 
   protected async load(): Promise<void> {

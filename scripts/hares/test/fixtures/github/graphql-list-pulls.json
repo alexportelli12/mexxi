@@ -1,0 +1,293 @@
+{
+  "data": {
+    "repository": {
+      "pullRequests": {
+        "pageInfo": {
+          "hasNextPage": false
+        },
+        "nodes": [
+          {
+            "number": 1,
+            "title": "Add search",
+            "url": "https://github.com/example/my-app/pull/1",
+            "isDraft": false,
+            "createdAt": "2026-11-21T09:00:00Z",
+            "updatedAt": "2026-11-27T10:00:00Z",
+            "headRefName": "branch-1",
+            "headRefOid": "1111111111111111111111111111111111111111",
+            "baseRefName": "main",
+            "author": {
+              "login": "alex",
+              "url": "https://github.com/alex"
+            },
+            "labels": {
+              "nodes": []
+            },
+            "mergeable": "MERGEABLE",
+            "additions": 10,
+            "deletions": 1,
+            "changedFiles": 1,
+            "commits": {
+              "totalCount": 1
+            },
+            "reviewRequests": {
+              "totalCount": 1
+            },
+            "reviews": {
+              "totalCount": 1,
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "databaseId": 700,
+                  "state": "CHANGES_REQUESTED",
+                  "author": {
+                    "login": "bob"
+                  }
+                }
+              ]
+            },
+            "reviewThreads": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "isResolved": true
+                },
+                {
+                  "isResolved": false
+                },
+                {
+                  "isResolved": false
+                }
+              ]
+            }
+          },
+          {
+            "number": 2,
+            "title": "Fix flaky test",
+            "url": "https://github.com/example/my-app/pull/2",
+            "isDraft": false,
+            "createdAt": "2026-11-22T09:00:00Z",
+            "updatedAt": "2026-11-27T10:00:00Z",
+            "headRefName": "branch-2",
+            "headRefOid": "2222222222222222222222222222222222222222",
+            "baseRefName": "main",
+            "author": {
+              "login": "alex",
+              "url": "https://github.com/alex"
+            },
+            "labels": {
+              "nodes": []
+            },
+            "mergeable": "UNKNOWN",
+            "additions": 20,
+            "deletions": 2,
+            "changedFiles": 1,
+            "commits": {
+              "totalCount": 1
+            },
+            "reviewRequests": {
+              "totalCount": 0
+            },
+            "reviews": {
+              "totalCount": 0,
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": []
+            },
+            "reviewThreads": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": []
+            }
+          },
+          {
+            "number": 3,
+            "title": "Bump lodash from 4.17.20 to 4.17.21",
+            "url": "https://github.com/example/my-app/pull/3",
+            "isDraft": false,
+            "createdAt": "2026-11-23T09:00:00Z",
+            "updatedAt": "2026-11-27T10:00:00Z",
+            "headRefName": "branch-3",
+            "headRefOid": "3333333333333333333333333333333333333333",
+            "baseRefName": "main",
+            "author": {
+              "login": "dependabot",
+              "url": "https://github.com/apps/dependabot"
+            },
+            "labels": {
+              "nodes": []
+            },
+            "mergeable": "UNKNOWN",
+            "additions": 30,
+            "deletions": 3,
+            "changedFiles": 1,
+            "commits": {
+              "totalCount": 1
+            },
+            "reviewRequests": {
+              "totalCount": 0
+            },
+            "reviews": {
+              "totalCount": 0,
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": []
+            },
+            "reviewThreads": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "isResolved": true
+                }
+              ]
+            }
+          },
+          {
+            "number": 4,
+            "title": "Tidy docs",
+            "url": "https://github.com/example/my-app/pull/4",
+            "isDraft": false,
+            "createdAt": "2026-11-24T09:00:00Z",
+            "updatedAt": "2026-11-27T10:00:00Z",
+            "headRefName": "branch-4",
+            "headRefOid": "4444444444444444444444444444444444444444",
+            "baseRefName": "main",
+            "author": {
+              "login": "alex",
+              "url": "https://github.com/alex"
+            },
+            "labels": {
+              "nodes": []
+            },
+            "mergeable": "UNKNOWN",
+            "additions": 40,
+            "deletions": 4,
+            "changedFiles": 1,
+            "commits": {
+              "totalCount": 1
+            },
+            "reviewRequests": {
+              "totalCount": 0
+            },
+            "reviews": {
+              "totalCount": 1,
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "databaseId": 701,
+                  "state": "APPROVED",
+                  "author": {
+                    "login": "carol"
+                  }
+                }
+              ]
+            },
+            "reviewThreads": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": []
+            }
+          },
+          {
+            "number": 5,
+            "title": "Draft idea",
+            "url": "https://github.com/example/my-app/pull/5",
+            "isDraft": true,
+            "createdAt": "2026-11-25T09:00:00Z",
+            "updatedAt": "2026-11-27T10:00:00Z",
+            "headRefName": "branch-5",
+            "headRefOid": "5555555555555555555555555555555555555555",
+            "baseRefName": "main",
+            "author": {
+              "login": "alex",
+              "url": "https://github.com/alex"
+            },
+            "labels": {
+              "nodes": []
+            },
+            "mergeable": "UNKNOWN",
+            "additions": 50,
+            "deletions": 5,
+            "changedFiles": 1,
+            "commits": {
+              "totalCount": 1
+            },
+            "reviewRequests": {
+              "totalCount": 0
+            },
+            "reviews": {
+              "totalCount": 0,
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": []
+            },
+            "reviewThreads": {
+              "pageInfo": {
+                "hasNextPage": true
+              },
+              "nodes": [
+                {
+                  "isResolved": false
+                }
+              ]
+            }
+          },
+          {
+            "number": 6,
+            "title": "Bump axios from 1.6.0 to 1.7.0",
+            "url": "https://github.com/example/my-app/pull/6",
+            "isDraft": false,
+            "createdAt": "2026-11-26T09:00:00Z",
+            "updatedAt": "2026-11-27T10:00:00Z",
+            "headRefName": "branch-6",
+            "headRefOid": "6666666666666666666666666666666666666666",
+            "baseRefName": "main",
+            "author": {
+              "login": "dependabot",
+              "url": "https://github.com/apps/dependabot"
+            },
+            "labels": {
+              "nodes": []
+            },
+            "mergeable": "UNKNOWN",
+            "additions": 60,
+            "deletions": 6,
+            "changedFiles": 1,
+            "commits": {
+              "totalCount": 1
+            },
+            "reviewRequests": {
+              "totalCount": 0
+            },
+            "reviews": {
+              "totalCount": 0,
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": []
+            },
+            "reviewThreads": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": []
+            }
+          }
+        ]
+      }
+    }
+  }
+}

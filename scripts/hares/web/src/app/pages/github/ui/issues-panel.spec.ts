@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { GithubApi } from '../github-api';
-import { issue } from '../testing';
+import { githubApiState, issue } from '../testing';
 import { IssuesPanel } from './issues-panel';
 
 describe('IssuesPanel', () => {
@@ -15,6 +15,7 @@ describe('IssuesPanel', () => {
       ],
     })),
     cached: () => null,
+    ...githubApiState(),
   };
 
   beforeEach(() => {

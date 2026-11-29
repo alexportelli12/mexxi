@@ -1,15 +1,19 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router, RouterLink } from '@angular/router';
 import { now } from '../../core/clock';
 import { relativeTime } from '../../core/time';
+import { showSkeleton } from './freshness-logic';
 import { GithubApi } from './github-api';
 import type { PrSummary } from './models';
 import { actionsFor, countFor, effectiveFilter, filterPrs, fixAsk, shortCount, statusOf, visibleFilters, type PrAction, type PrFilter } from './pr-logic';
 import { CheckSquares } from './ui/check-squares';
+import { GhFreshness } from './ui/gh-freshness';
 import { GhTabs } from './ui/gh-tabs';
 import { IssuesPanel } from './ui/issues-panel';
 import { MergeSheet } from './ui/merge-sheet';
+import { PullRefresh } from './ui/pull-refresh';
 import { desktopSignal } from './ui/viewport';
 import { Skeleton } from '../../ui/skeleton';
 import { StartButton } from '../../ui/start-button';
@@ -18,13 +22,13 @@ import { TopBar } from '../../ui/top-bar';
 /** Open pull requests across the configured repos: to review, ready, failing and bumps. */
 @Component({
   selector: 'hares-prs-page',
-  imports: [NgTemplateOutlet, RouterLink, CheckSquares, GhTabs, IssuesPanel, MergeSheet, Skeleton, StartButton, TopBar],
+  imports: [NgTemplateOutlet, RouterLink, CheckSquares, GhFreshness, GhTabs, IssuesPanel, MergeSheet, PullRefresh, Skeleton, StartButton, TopBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <hares-top-bar title="Pull requests" [heading]="false">
       <hares-start-button actions />
     </hares-top-bar>
-    <div class="gh-page">
+    <div class="gh-page" haresPullRefresh>
       <div class="layout">
         <section class="prs" aria-labelledby="prs-title">
           <div class="head">
@@ -32,6 +36,7 @@ import { TopBar } from '../../ui/top-bar';
             <h1 class="gh-sr gh-m">Pull requests</h1>
             <hares-gh-tabs [items]="tabs()" [selected]="filter()" label="Show" panelId="prs-list" (picked)="chosen.set($any($event))" />
           </div>
+          <hares-gh-freshness />
 
           @if (error()) {
             <div class="gh-notice" role="alert"><span>Couldn’t load pull requests. {{ error() }}</span><button type="button" class="gh-btn" (click)="load()">Try again</button></div>
@@ -39,9 +44,9 @@ import { TopBar } from '../../ui/top-bar';
           @if (actionError()) { <p class="gh-err" role="alert">{{ actionError() }}</p> }
 
           <div id="prs-list" role="tabpanel" class="prs-list">
-            @if (prs() === null && !error()) {
+            @if (skeleton() && !error()) {
               <hares-skeleton shape="prs" [count]="5" />
-            } @else if (prs() !== null && rows().length === 0) {
+            } @else if (!skeleton() && rows().length === 0) {
               <p class="gh-empty">Nothing in this group right now.</p>
             }
             @for (row of rows(); track row.pr.repo + '#' + row.pr.number) {
@@ -97,6 +102,8 @@ export class PrsPage {
   protected readonly merging = signal<PrSummary | null>(null);
   protected readonly busyKey = signal<string | null>(null);
 
+  /** A skeleton only while nothing has ever loaded; after that the last list stays while it reloads. */
+  protected readonly skeleton = computed(() => showSkeleton(this.prs()?.length ?? null, this.api.freshness()));
   protected readonly filter = computed(() => effectiveFilter(this.chosen(), this.desktop()));
   protected readonly tabs = computed(() => visibleFilters(this.desktop()).map((f) => ({ key: f.key, label: f.label, count: countFor(this.prs() ?? [], f.key) })));
   protected readonly rows = computed(() => {
@@ -108,6 +115,8 @@ export class PrsPage {
 
   constructor() {
     void this.load();
+    // A live "github" event or a refresh: reload in place, keeping what is shown until the answer comes.
+    this.api.changed.pipe(takeUntilDestroyed()).subscribe(() => void this.load());
   }
 
   protected key(pr: PrSummary): string {

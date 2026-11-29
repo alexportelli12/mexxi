@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { CiPage } from './ci-page';
 import { GithubApi } from './github-api';
-import { ciRepo, ciRun } from './testing';
+import { ciRepo, ciRun, githubApiState } from './testing';
 
 describe('CiPage', () => {
   const repos = [
@@ -13,7 +13,7 @@ describe('CiPage', () => {
     ciRepo({ repo: 'alexportelli', status: 'no-workflows', latest: null, history: [] }),
     ciRepo({ repo: 'household', status: 'unavailable', reason: 'GitHub answered 404.', latest: null, history: [] }),
   ];
-  const api = { ci: vi.fn(async () => repos), rerun: vi.fn(async () => ({})), cached: () => null };
+  const api = { ci: vi.fn(async () => repos), rerun: vi.fn(async () => ({})), cached: () => null, ...githubApiState() };
 
   beforeEach(() => {
     vi.clearAllMocks();

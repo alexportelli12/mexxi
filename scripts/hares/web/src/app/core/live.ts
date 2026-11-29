@@ -23,7 +23,8 @@ export interface StreamEvent {
 
 /**
  * The one place that knows the sessions, the question queue and herdr's health. A single EventSource keeps
- * them fresh; nothing polls. After a drop it refetches once, so a missed event cannot linger. While atlas
+ * them fresh; nothing polls. A "github" event (a repo's pull requests, issues or CI changed on the server)
+ * reloads Now's pull requests and tells an open GitHub screen to reload, through GithubApi.changed. After a drop it refetches once, so a missed event cannot linger. While atlas
  * can't be seen, what was last shown stays on screen, marked with the time it was current.
  */
 @Injectable({ providedIn: 'root' })
@@ -65,6 +66,7 @@ export class LiveService {
   private source: EventSource | null = null;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private pending: ReturnType<typeof setTimeout> | null = null;
+  private githubPending: ReturnType<typeof setTimeout> | null = null;
   private attempt = 0;
   private everConnected = false;
 
@@ -79,6 +81,7 @@ export class LiveService {
     this.source = null;
     if (this.retry) clearTimeout(this.retry);
     if (this.pending) clearTimeout(this.pending);
+    if (this.githubPending) clearTimeout(this.githubPending);
   }
 
   /** Reloads everything; used at the start, after a reconnect and by the Retry button. Events skip the pull requests, which GitHub's own cache answers slowly. */
@@ -108,8 +111,22 @@ export class LiveService {
 
   /** The pull requests waiting for you and the notifications held while you were away; both are optional extras. */
   private async refreshBoard(): Promise<void> {
-    this.github.prs().then((prs) => this.toReview.set(prs.filter((pr) => pr.groups.includes('review'))), () => undefined);
+    this.refreshPrs();
     this.api.notificationPrefs().then((prefs) => this.held.set(prefs.held), () => undefined);
+  }
+
+  private refreshPrs(): void {
+    this.github.prs().then((prs) => this.toReview.set(prs.filter((pr) => pr.groups.includes('review'))), () => undefined);
+  }
+
+  /** GitHub data changed on the server: one reload of Now's pull requests and of the open GitHub screen per burst. */
+  private scheduleGithub(): void {
+    if (this.githubPending) clearTimeout(this.githubPending);
+    this.githubPending = setTimeout(() => {
+      this.githubPending = null;
+      this.refreshPrs();
+      this.github.changed.next();
+    }, REFRESH_DEBOUNCE_MS);
   }
 
   /** Marks held notifications as seen, so they leave Now. */
@@ -139,6 +156,7 @@ export class LiveService {
     });
     // The server could not replay what was missed, so nothing on screen can be trusted to be current.
     source.addEventListener('reset', () => this.reloadAll());
+    source.addEventListener('github', () => this.scheduleGithub());
     for (const type of ['session', 'question', 'transcript'] as const) {
       source.addEventListener(type, (event) => this.onEvent(type, JSON.parse((event as MessageEvent<string>).data) as { sessionId: string; at: string }));
     }
@@ -154,6 +172,8 @@ export class LiveService {
   private reloadAll(): void {
     void this.refresh();
     this.reloads.next();
+    // A github event may have been missed too.
+    this.github.changed.next();
   }
 
   private onEvent(type: StreamEvent['type'], data: { sessionId: string; at: string }): void {

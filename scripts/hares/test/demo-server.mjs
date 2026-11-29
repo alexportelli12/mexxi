@@ -352,8 +352,11 @@ export async function startDemoServer({ port = 0, scenario = "waiting" } = {}) {
       if (method === "PUT") prefs = body;
       return send(res, 200, { prefs, held: showHeld() ? held : [] });
     }
+    // The GitHub lists answer from what the server last read; here that is always current.
+    const github = { loading: [], asOf: null, rateLimitedUntil: null };
+    if (head === "github" && id === "refresh" && method === "POST") return send(res, 200, { github });
     if (head === "prs") {
-      if (!id) return send(res, 200, { prs: PRS() });
+      if (!id) return send(res, 200, { prs: PRS(), github });
       const found = PRS().find((entry) => entry.repo === id && entry.number === Number(action));
       if (!found) return send(res, 404, { error: "No such pull request." });
       if (method === "POST" && url.pathname.endsWith("/agent-review")) {
@@ -378,8 +381,8 @@ export async function startDemoServer({ port = 0, scenario = "waiting" } = {}) {
       const comments = issue.number === 146 ? [{ id: 1, author: "alex", createdAt: minutesAgo(2 * 1440), url: issue.url, bodyHtml: renderMarkdown("Seen again on the listing page.") }] : [];
       return send(res, 200, { issue: { ...issue, state: "open", author: "alex", bodyHtml: issueBody(issue), comments } });
     }
-    if (head === "issues") return send(res, 200, { issues: ISSUES(), repos: ISSUE_REPOS() });
-    if (head === "ci") return send(res, method === "GET" ? 200 : 200, method === "GET" ? { repos: CI() } : { ok: true });
+    if (head === "issues") return send(res, 200, { issues: ISSUES(), repos: ISSUE_REPOS(), github });
+    if (head === "ci") return send(res, method === "GET" ? 200 : 200, method === "GET" ? { repos: CI(), github } : { ok: true });
 
     if (head === "sessions" && !id && method === "POST") {
       // A new pane: the session appears at once, working, so the screen the app opens has something to show.

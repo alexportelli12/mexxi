@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { GithubApi } from './github-api';
 import { PrsPage } from './prs-page';
-import { prSummary } from './testing';
+import { githubApiState, prSummary } from './testing';
 
 const prs = [
   prSummary({ number: 1, title: 'Ready one', groups: ['review', 'ready'] }),
@@ -12,7 +12,7 @@ const prs = [
 ];
 
 describe('PrsPage', () => {
-  const api = { cached: () => null, prs: vi.fn(async () => prs), merge: vi.fn(async () => ({})), startFromPr: vi.fn(async () => 'sess-9'), rerun: vi.fn(async () => ({})) };
+  const api = { cached: () => null, prs: vi.fn(async () => prs), merge: vi.fn(async () => ({})), startFromPr: vi.fn(async () => 'sess-9'), rerun: vi.fn(async () => ({})), ...githubApiState() };
 
   beforeAll(() => {
     // jsdom has no modal dialogs; the sheet only needs open state to be visible to the test.
@@ -21,6 +21,8 @@ describe('PrsPage', () => {
   });
   beforeEach(() => {
     vi.clearAllMocks();
+    api.freshness.set(null);
+    api.prs.mockImplementation(async () => prs);
     TestBed.configureTestingModule({ imports: [PrsPage], providers: [provideRouter([]), { provide: GithubApi, useValue: api }] });
   });
 
@@ -76,5 +78,29 @@ describe('PrsPage', () => {
     const { element, button } = await render();
     expect(element.querySelector('[role="alert"]')?.textContent).toContain('GitHub says no.');
     expect(button('Try again')).toBeTruthy();
+  });
+
+  // Break caught: the list ignoring a live change, so a pull request that changed on GitHub stays as it was until a reload.
+  it('reloads in place when GitHub data changes, keeping the list on screen meanwhile', async () => {
+    const { element, settle, titles } = await render();
+    let answer: (list: typeof prs) => void = () => undefined;
+    api.prs.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    api.changed.next();
+    await settle();
+    expect(element.querySelector('hares-skeleton')).toBeNull();
+    expect(titles()).toEqual(['Ready one', 'Needs a look']);
+    answer([prSummary({ number: 9, title: 'New one', groups: ['review'] })]);
+    await settle();
+    await settle();
+    expect(titles()).toEqual(['New one']);
+  });
+
+  it('shows a skeleton while every repo is still on its first read, not "nothing here"', async () => {
+    api.prs.mockImplementation(async () => []);
+    api.freshness.set({ loading: ['eduline-ai-shop'], asOf: null, rateLimitedUntil: null });
+    const { element } = await render();
+    expect(element.querySelector('hares-skeleton')).not.toBeNull();
+    expect(element.textContent).not.toContain('Nothing in this group');
+    expect(element.textContent).toContain('Loading eduline-ai-shop from GitHub…');
   });
 });

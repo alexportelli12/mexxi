@@ -1,9 +1,11 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { now } from '../../../core/clock';
 import { Icon } from '../../../ui/icon';
 import { Skeleton } from '../../../ui/skeleton';
+import { showSkeleton } from '../freshness-logic';
 import { GithubApi } from '../github-api';
 import { ISSUE_FILTERS, countIssues, filterIssues, groupByRepo, isBlocker, issueMeta, issuesSummary, namesList, quietRepos, type IssueFilter } from '../issue-logic';
 import type { Issue, RepoIssues } from '../models';
@@ -42,9 +44,9 @@ let panels = 0;
       @if (mode() === 'page') {
         <hares-gh-tabs class="chips" [items]="tabs()" [selected]="filter()" label="Show" panelId="issues-list" (picked)="filter.set($any($event))" />
       }
-      @if (issues() === null && !error()) {
+      @if (skeleton() && !error()) {
         <hares-skeleton class="list" shape="issues" [count]="5" />
-      } @else if (issues() !== null) {
+      } @else if (!skeleton()) {
         <p class="summary gh-faint">{{ summary() }}</p>
         @if (quiet().none.length || quiet().unavailable.length) {
           <details class="quiet">
@@ -90,6 +92,8 @@ export class IssuesPanel {
   protected readonly query = signal('');
   protected readonly filter = signal<IssueFilter>('all');
 
+  /** A skeleton only while nothing has ever loaded; after that the last list stays while it reloads. */
+  protected readonly skeleton = computed(() => showSkeleton(this.issues()?.length ?? null, this.api.freshness()));
   protected readonly summary = computed(() => issuesSummary(this.issues() ?? []));
   protected readonly quiet = computed(() => quietRepos(this.answer()?.repos ?? []));
   protected readonly quietLine = computed(() => {
@@ -106,6 +110,7 @@ export class IssuesPanel {
 
   constructor() {
     void this.load();
+    this.api.changed.pipe(takeUntilDestroyed()).subscribe(() => void this.load());
   }
 
   protected text(event: Event): string {

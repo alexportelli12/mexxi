@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { Subject } from 'rxjs';
 import type { Health, Session } from '../models';
 import { GithubApi } from '../pages/github/github-api';
 import { ApiError, ApiService } from './api';
@@ -34,7 +35,7 @@ function setup() {
     notificationPrefs: vi.fn().mockResolvedValue({ prefs: {}, held: [] }),
     heldSeen: vi.fn(),
   };
-  const github = { prs: vi.fn().mockResolvedValue([{ repo: 'r', number: 1, groups: ['review'] }, { repo: 'r', number: 2, groups: ['bumps'] }]) };
+  const github = { prs: vi.fn().mockResolvedValue([{ repo: 'r', number: 1, groups: ['review'] }, { repo: 'r', number: 2, groups: ['bumps'] }]), changed: new Subject<void>() };
   TestBed.configureTestingModule({ providers: [{ provide: ApiService, useValue: api }, { provide: GithubApi, useValue: github }] });
   return { api, github, live: TestBed.inject(LiveService) };
 }
@@ -100,5 +101,23 @@ describe('LiveService', () => {
 
   it('waits longer between reconnects, up to ten seconds', () => {
     expect([0, 1, 2, 3, 9].map(backoffFor)).toEqual([1000, 2000, 5000, 10_000, 10_000]);
+  });
+
+  // Break caught: a github event ignored, so Now and an open GitHub screen show old pull requests until reopened.
+  it('reloads Now’s pull requests and tells the open GitHub screen once per burst of github events', async () => {
+    const { github, live } = setup();
+    live.start();
+    await vi.advanceTimersByTimeAsync(0);
+    github.prs.mockClear();
+    github.prs.mockResolvedValue([{ repo: 'r', number: 3, groups: ['review'] }]);
+    let told = 0;
+    github.changed.subscribe(() => told++);
+    const stream = FakeEventSource.last;
+    stream.emit('github', { repo: 'r', at: 'x' });
+    stream.emit('github', { repo: 's', at: 'x' });
+    await vi.advanceTimersByTimeAsync(REFRESH_DEBOUNCE_MS + 10);
+    expect(github.prs).toHaveBeenCalledTimes(1);
+    expect(told).toBe(1);
+    expect(live.toReview().map((pr) => pr.number)).toEqual([3]);
   });
 });
