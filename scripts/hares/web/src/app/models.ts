@@ -201,6 +201,13 @@ export interface Health {
   board?: { mainRed: boolean };
 }
 
+/** Whether each owner of a watched repo has a read-only GitHub token: its own, the default one, or none. */
+export interface GithubTokens {
+  owners: { owner: string; status: 'own' | 'default' | 'missing'; repos: string[] }[];
+  /** Repos whose owner couldn't be worked out, with why. */
+  unknown: { repo: string; reason: string }[];
+}
+
 export interface RepoInfo {
   name: string;
   /** The path in tilde form. */

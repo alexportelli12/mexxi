@@ -62,7 +62,7 @@ The [setup guide](https://alexportelli12.github.io/mexxi/docs/getting-started.ht
 
 Coding agents load their instructions as *commands* you type, *agents* they can hand part of a task to, and *skills* they load only when a task needs them. The [glossary](https://alexportelli12.github.io/mexxi/docs/glossary.html) explains each term.
 
-- **Commands** you type in your agent: `/wettaq` builds a change, `/ittestja` tests a UI by hand in a browser, and `/lesti` gets a repository ready. Three more look after the workflow itself: `/fassal` writes UX principles, `/sewwi` changes the workflow and `/irrifletti` looks back at sessions.
+- **Commands** you type in your agent: `/wettaq` builds a change, `/ittestja` tests a UI by hand in a browser, `/irrevedi` reviews a pull request and posts comments only, and `/lesti` gets a repository ready. Three more look after the workflow itself: `/fassal` writes UX principles, `/sewwi` changes the workflow and `/irrifletti` looks back at sessions.
 - **Agents**: an independent code reviewer and a UI designer, each with the tools it needs and no more.
 - **Skills**: browser checks, repository mapping, commit and pull request writing, and the review step.
 - **`ibni`**, which takes each task's worktree from `prepare` to `publish`, with step timings.

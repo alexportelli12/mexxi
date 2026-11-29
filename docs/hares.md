@@ -93,7 +93,9 @@ MCP clients never use the web sign-in. They always send a bearer token, describe
 tailscale serve --bg http://127.0.0.1:<port>
 ```
 
-Then open `https://my-machine.example.ts.net` on a device signed in to your tailnet. Add the page to your Home Screen, and it opens as an app.
+Then open `https://my-machine.example.ts.net` on a device signed in to your tailnet. Add the page to your Home Screen, and it opens as an app named ħares, with the amber lantern as its icon.
+
+The installed app checks for a new version each time you open it. To pick one up straight away on Android, close ħares from the recent apps screen and open it again. The first opening may only download the update, so you may need to do it twice. Chrome updates the name and icon by itself, usually within a day, and may ask you to accept the new look. Reinstall only if the app was installed before it had a fixed identity and still shows the old name or icon after a few days. Remove ħares from the home screen, open the address in Chrome and choose **Install app** from the menu. Turn notifications on again afterwards.
 
 Never use `tailscale funnel` or port forwarding. Funnel puts the address on the open internet, where anyone who finds it can reach a tool that sends keystrokes to agents on your machine. ħares does not support it.
 
@@ -192,13 +194,31 @@ You often find out a pull request needs you by opening GitHub. ħares brings the
 
 Issues and CI cover the same list: every repository in `hares.repositories`. A repository with no open issues or no workflows is named in one folded line, and so is one GitHub couldn't be read for, with the reason.
 
-Screenshots in a description show as previews, a before and an after side by side. Tap one to see it full size, then swipe or pinch. An image attached to a private repository needs a token to load. So ħares's server fetches every description image with its read-only token, and the token never reaches the browser.
+Screenshots in a description show as previews, a before and an after side by side. Tap one to see it full size, then swipe or pinch. An image inside a table, a link or a folded section opens the same way. A private repository's image needs a token to load, so ħares's server fetches every description image with the read-only token of the repository's owner. The token never reaches the browser.
+
+- **Images attached to a pull request** are fetched from github.com.
+- **Screenshots committed to the repository**, linked as `github.com/<owner>/<repo>/blob/<commit>/<path>`, are read through GitHub's contents API. github.com's own page for the file doesn't accept the token. ħares reads such files only from the repositories in `hares.repositories`, and serves only PNG, JPEG, GIF and WebP.
+- **An image GitHub won't send** shows as a line you can tap to open it on GitHub, so a table row is never left blank.
+
+A row's check squares and status come from GitHub Actions and commit statuses. When GitHub doesn't return them, the row says "Checks unknown", and the pull request's page gives GitHub's reason. A pull request no check reported on says "No checks ran". Neither is ever shown as passed.
 
 A session links to a branch, a pull request or an issue only on evidence. That is the branch it works on, a pull request whose head is that branch, or an issue number in its first prompt or a pull request's closing references. A title that merely looks similar links nothing.
 
 ### Review and merge from the web app only
 
 You can submit a review (comment, request changes or approve) and merge from a pull request's page. Merging first shows a confirmation with the head commit. If the head moved since you looked, the merge is refused. Opening an issue and commenting on one work the same way. Nothing merges by itself, and **no MCP tool can merge, review, open an issue or accept a gate change**. These writes use your own `gh` login, and ħares's own token stays read-only. Each write is recorded in the activity log.
+
+### Ask an agent to review
+
+A pull request's page has **Ask an agent to review**, on a phone and a desktop. It hands the review to a coding agent, which leaves its findings as comments that the session building the pull request can then address.
+
+1. Choose the agent. ħares offers Claude Code, Codex and OpenCode when they are installed on this machine. Antigravity is listed but can't be chosen: it isn't a mexxi host, so the guard can't hold it to comments only.
+2. Add a note on what to focus on, if you like, and choose **Start review**.
+3. ħares runs `ibni review`, which checks the pull request's head out in a worktree of its own, with no branch. It then starts [`/irrevedi`](commands/irrevedi.md) there in a new pane of the ħares workspace, so the review shows on **Now** with its status.
+4. The agent reviews with mexxi's review rules, and posts one review that only comments, with a comment on each finding's line, signed with its name.
+5. When the review is in, the **Comments** tab shows it, and **Address review** starts `/wettaq` on the pull request, which reads review comments and updates the same pull request.
+
+The reviewer never edits files, commits, pushes, approves, asks for changes or merges, and it reads only the pull request's own repository. The guard enforces this. Starting a review needs the repository's `ask` action, is written to the activity log, and can't be done over MCP. [Decision 0029](decisions/0029-agent-review-is-comment-only.md) records these limits.
 
 ## Is a pull request ready for you?
 
@@ -225,16 +245,24 @@ A pull request's page and `get_pr` return it as `readiness: { ready, checks: [{ 
 
 ### Give ħares access to GitHub
 
-Every check but `run-completed` and `no-pending-approval` needs facts from GitHub. ħares reads with its own token, separate from the one the GitHub CLI holds. That token can push, and reading needs far less. Without it, readiness says not ready, and each GitHub check says how to set it up.
+Every check but `run-completed` and `no-pending-approval` needs facts from GitHub. ħares reads with its own tokens, separate from the one the GitHub CLI holds. That token can push, and reading needs far less. Without a token, readiness says not ready, and each GitHub check names the command that sets one up.
 
-1. On GitHub, create a fine-grained personal access token. Give it only the repositories in `hares.repositories`. Grant read-only access to contents, pull requests, checks and commit statuses, plus metadata, which GitHub adds itself.
-2. Store it. The command reads the token from standard input, so it stays out of your shell history:
+A fine-grained token belongs to one owner, a user or an organisation, and reads only that owner's repositories. So ħares keeps one token per owner and picks it by the owner of the repository it reads.
+
+1. On GitHub, create a fine-grained personal access token for each owner of a repository in `hares.repositories`. Choose that owner as its resource owner, and give it only the listed repositories. Grant read-only access to actions, contents, pull requests and commit statuses, plus metadata, which GitHub adds itself.
+2. Store each one under its owner. The command reads the token from standard input, so it stays out of your shell history:
 
    ```bash
-   hares github-token set
+   hares github-token set --owner my-org
    ```
 
-ħares keeps it in `~/.local/share/mexxi/state/segwi-github-token`, readable only by you. It reads the file on each check, so a new token needs no restart. `hares github-token remove` deletes it.
+An organisation may need to allow fine-grained tokens, or approve yours, in its settings before the token can read anything. Until then GitHub answers 404 for its repositories.
+
+ħares keeps each token in `~/.local/share/mexxi/state/github-tokens/<owner>`, readable only by you. It reads the file on each check, so a new token needs no restart. `hares github-token remove --owner my-org` deletes one. **Settings** lists each owner with its token status, and a repository whose owner has no token says which command to run.
+
+A token stored without `--owner`, as before per-owner tokens, stays in `segwi-github-token` and is the default. ħares uses it for any owner that has no token of its own, so the token you already have keeps working for its own repositories. When GitHub answers 404 to the default token for another owner's repository, the error names the `--owner` command to run.
+
+ħares reads CI from GitHub Actions' runs and jobs and from commit statuses. GitHub serves the check runs API only to GitHub Apps, and refuses a fine-grained token there. So a check that a third-party app publishes only as a check run, and not as a commit status, isn't visible to ħares. Name a GitHub Actions job as the `ciCheck`.
 
 ħares refuses a classic token, because a classic token can't be limited to some repositories. It also refuses the file if other users can read it. Its requests to `api.github.com` only read, for the repository that a listed checkout's `origin` remote names. They are `GET` requests, plus GraphQL queries that ask whether each review thread is resolved. ħares refuses a GraphQL mutation before sending it. A pull request in any other repository isn't read. Each check makes a handful of requests, and ħares caches the answer for 30 seconds. Only github.com is read, so a repository elsewhere is never ready.
 
@@ -432,7 +460,7 @@ On top of that, ħares adds what a remote cockpit needs:
 - **Permissions only a person decides.** When a session asks for a permission, you see exactly what would run. That is the whole command, or the whole text a file edit would write, with nothing removed or shortened, not even a secret. You also see its working directory, why the agent says it needs it and a plain-words risk label. A call too long to show gets no Allow button. A decision covers that one call. **Always allow** is the exception: it is a person-only action that shows the exact rule and waits for your confirmation first. Once you answer, ħares removes secrets from the stored copy.
 - **A check before every key.** The [stale-state refusal](#the-stale-state-refusal) stops a key from reaching a prompt that changed.
 - **Caps.** `hares.limits` bounds the sessions ħares starts, concurrent and per day, and the length of a task or reply. A request over a cap gets a 429. The installs and checks of every session on the machine also share `ibni`'s [run slots](glossary.md#run-slot).
-- **Read-only GitHub access.** Readiness, description images and the pull request, issue and CI pages read with a fine-grained token that can only read, and that token never leaves the server. The few writes go through your own `gh` login from the web app, each with an audit line: rerun, review, merge, comment and opening an issue.
+- **Read-only GitHub access.** Readiness, description images and the pull request, issue and CI pages read with fine-grained tokens that can only read, one per repository owner, and no token ever leaves the server. The few writes go through your own `gh` login from the web app, each with an audit line: rerun, review, merge, comment and opening an issue.
 - **An audit log.** The [activity log](#activity) records every action for 90 days. Secrets are removed from anything ħares stores or returns.
 
 Permissions stop the agent's browser and your MCP clients, not every program on this machine. A command the agent runs is a process of yours, so it could reach ħares's port as you can. They keep an agent that follows its rules in check; they don't wall off one that breaks them.

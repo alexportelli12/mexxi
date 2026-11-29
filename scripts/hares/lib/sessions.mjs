@@ -26,7 +26,8 @@ import { checkoutProblem, checkoutState } from "./checkout.mjs";
 import { HttpError } from "./errors.mjs";
 import { parseScreen } from "./herdr/screen.mjs";
 import { assertWithinCaps } from "./limits.mjs";
-import { actionNeeded } from "./validate.mjs";
+import { actionNeeded, UNSTARTABLE_COMMANDS } from "./validate.mjs";
+import { createReviewTools, REVIEW_AGENTS, reviewArgs } from "./agent-review.mjs";
 import { createLinkResolver } from "./links.mjs";
 import { foldPending, gcResolved, listRecords, pendingRoot, removeRecords, staleWhenUnblocked } from "./pending.mjs";
 import { displayTitle, locateTranscript, openTail, TranscriptFolder } from "./transcript.mjs";
@@ -53,10 +54,10 @@ const TITLE_MAX = 200;
 export const TERMINAL_KEYS = new Set(["escape", "tab", "shift+tab", "up", "down", "left", "right", "enter", "backspace", "1", "2", "3", "4", "/"]);
 const CTRL_KEY = /^ctrl\+[a-z]$/;
 
-/** The mexxi commands a session may start with, from names.json. */
+/** The mexxi commands a session may start with, from names.json; /irrevedi starts only from a review (decision 0029). */
 export function loadCommandNames(file = new URL("../../../names.json", import.meta.url)) {
   try {
-    return JSON.parse(readFileSync(file, "utf8")).filter((entry) => entry?.kind === "command").map((entry) => entry.name);
+    return JSON.parse(readFileSync(file, "utf8")).filter((entry) => entry?.kind === "command" && !UNSTARTABLE_COMMANDS.has(entry.name)).map((entry) => entry.name);
   } catch {
     return [];
   }
@@ -113,14 +114,14 @@ const squash = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
 /**
  * @param {{ adapter: object, store: object, settings: object, approvals?: object, links?: object, home?: string,
  *   pendingOptions?: {env?: object, home?: string}, checkout?: Function, slugFor?: Function, commands?: string[],
- *   now?: () => Date, launchGraceMs?: number, log?: Function }} deps
+ *   now?: () => Date, launchGraceMs?: number, log?: Function, reviewTools?: {agents: Function, checkout: Function} }} deps
  *   slugFor(repository) gives "owner/name" (github.mjs slugForRepository); links is createLinkResolver's result,
  *   whose findPullsForBranch the GitHub layer supplies.
  */
 export function createSessionService({
   adapter, store, settings, approvals = null, links = createLinkResolver(), home = os.homedir(), pendingOptions = {},
   checkout = checkoutState, slugFor = async () => null, commands = loadCommandNames(), now = () => new Date(),
-  launchGraceMs = LAUNCH_GRACE_MS, log = () => {},
+  launchGraceMs = LAUNCH_GRACE_MS, log = () => {}, reviewTools = createReviewTools({ settings }),
 }) {
   const events = new EventEmitter();
   const repositories = settings.hares.repositories;
@@ -220,8 +221,11 @@ export function createSessionService({
 
   async function view(pane, launch, sessionId = null) {
     const id = pane?.sessionId ?? launch?.sessionId ?? sessionId ?? launch?.id ?? `pane-${pane?.paneId}`;
-    const records = recordsOf(id);
-    const transcript = isClaudeId(id) ? transcriptFor(id, { cwd: pane?.cwd ?? null, transcriptPath: records.find((record) => record.transcriptPath)?.transcriptPath ?? null }) : null;
+    // Codex and OpenCode panes (a review) are listed with their status; transcripts and questions are Claude's only.
+    const agent = pane?.agent ?? null;
+    const claude = agent === null || agent === "claude";
+    const records = claude ? recordsOf(id) : [];
+    const transcript = claude && isClaudeId(id) ? transcriptFor(id, { cwd: pane?.cwd ?? null, transcriptPath: records.find((record) => record.transcriptPath)?.transcriptPath ?? null }) : null;
     const repository = launch ? repositories.find((candidate) => candidate.name === launch.repo) : null;
     const cwd = pane?.cwd ?? transcript?.cwd ?? repository?.path ?? null;
     const alive = Boolean(pane);
@@ -233,6 +237,7 @@ export function createSessionService({
       id,
       launchId: launch?.id ?? null,
       paneId: pane?.paneId ?? null,
+      agent,
       terminalId: pane?.terminalId ?? null,
       workspaceId: pane?.workspaceId ?? null,
       alive,
@@ -305,6 +310,7 @@ export function createSessionService({
 
   async function readForm(session) {
     if (!session.alive || session.status !== "blocked") return null;
+    if (session.agent && session.agent !== "claude") return null;
     const read = await adapter.read(session.paneId, "visible");
     return parseScreen(read?.text ?? "");
   }
@@ -353,7 +359,7 @@ export function createSessionService({
       }
       const transcript = transcripts.get(session.id) ?? null;
       if (transcript && gcResolved(session.id, transcript.resolved, pendingOptions)) records = recordsOf(session.id);
-      if (approvals && isClaudeId(session.id)) {
+      if (approvals && isClaudeId(session.id) && (session.agent ?? "claude") === "claude") {
         approvals.observe({ sessionId: session.id, paneId: session.paneId, cwd: session.cwd, records, lastText: lastAgentText(transcript) });
       }
       const ids = new Set(records.filter((record) => record.kind !== "hint").map((record) => record.recordId));
@@ -417,14 +423,14 @@ export function createSessionService({
     countSince: (sinceIso) => store.countLaunchesSince(sinceIso),
   };
 
-  async function launch({ repo, action, task, clientId = null, sessionId = null, cwd, args, actor, origin, label }) {
+  async function launch({ repo, action, task, clientId = null, sessionId = null, cwd, args, actor, origin, label, kind = "claude" }) {
     // Checked and inserted in one synchronous step, so two requests can't both pass a cap.
     assertWithinCaps(caps, limits, now());
     const id = randomUUID();
     store.createLaunch({ id, clientId, sessionId, repo, action, task });
     audit(store, { actor, origin, action: "session.started", target: id, outcome: "ok", detail: `${action} in ${repo || cwd}` });
     try {
-      const started = await adapter.guard.startSession({ cwd, args, label });
+      const started = await adapter.guard.startSession({ cwd, args, label, kind });
       store.updateLaunch(id, { paneId: started.paneId, workspaceId: started.workspaceId });
     } catch (error) {
       store.endLaunch(id, { endedBy: "failed", reason: `The session could not start: ${error.message}` });
@@ -604,6 +610,8 @@ export function createSessionService({
     async resume(id, { actor = "unknown", origin = "web" } = {}) {
       const session = await find(id);
       if (!isClaudeId(session.id)) throw new HttpError(409, "This session has no Claude session to resume yet.");
+      // A review ran in a worktree ibni removes once the pull request closes, and maybe not in Claude: start a new one.
+      if (session.action === "review" || (session.agent && session.agent !== "claude")) throw new HttpError(409, "A review isn't resumed; ask for a new one from the pull request.");
       if (session.alive) throw new HttpError(409, "The session is still running.");
       const cwd = session.cwd ?? transcriptFor(session.id)?.cwd;
       if (!cwd || !path.isAbsolute(cwd)) throw new HttpError(409, "ħares doesn't know which folder this session ran in.");
@@ -649,6 +657,42 @@ export function createSessionService({
       if (existing()) return { session: await view(null, existing()), created: false };
       const what = kind === "command" ? `/${command}${args ? ` ${args}` : ""}` : kind === "issue" ? `#${issue}` : kind === "pr" ? `PR #${pr}${ask ? ` (${ask})` : ""}` : (task ?? "");
       const session = await launch({ repo, action: kind, task: what, clientId: clientId ?? null, cwd: repository.path, args: argv, actor, origin, label: `${repo} ${kind}` });
+      return { session, created: true };
+    },
+
+    /** The agents a review may run in on this machine, with why the others can't (agent-review.mjs). */
+    reviewAgents: () => reviewTools.agents(),
+
+    /**
+     * "Ask an agent to review": `ibni review` checks the pull request's head out in a detached worktree, then the
+     * chosen agent starts there in a new pane, running mexxi's review command. A person's act in the web app only,
+     * audited as any start; MCP has no way to it. It needs the repository's ask action: a review changes nothing in
+     * the repository, and its one write, a comment review on the pull request, is all the guard lets it make.
+     */
+    async startReview({ repo, pr, agent, note, clientId } = {}, { actor = "unknown", origin = "web" } = {}) {
+      if (origin !== "web") throw new HttpError(403, "Only the web app starts a review.");
+      const existing = () => (clientId ? store.launchByClientId(clientId) : null);
+      if (existing()) return { session: await view(null, existing()), created: false };
+      const repository = repositories.find((candidate) => candidate.name === repo);
+      if (!repository) throw new HttpError(400, "That repository is not configured.");
+      if (!repository.actions.includes(actionNeeded({ kind: "review" }))) throw new HttpError(400, "That action is not allowed for this repository.");
+      if (!Number.isInteger(pr) || pr < 1) throw new HttpError(400, "A pull request number is required.");
+      const choice = (await reviewTools.agents()).find((candidate) => candidate.id === agent);
+      if (!choice) throw new HttpError(400, `A review runs in one of: ${REVIEW_AGENTS.map((entry) => entry.id).join(", ")}.`);
+      if (!choice.available) throw new HttpError(409, `${choice.name} can't review here: ${choice.reason}`);
+      let slug = null;
+      try { slug = await slugFor(repository); } catch { slug = null; }
+      if (!slug) throw new HttpError(409, "ħares can't tell which GitHub repository this is, so it can't name the pull request.");
+      const prUrl = `https://github.com/${slug}/pull/${pr}`;
+      const args = reviewArgs(agent, prUrl, note);
+      // Refused before ibni makes a worktree that no session would use.
+      assertWithinCaps(caps, limits, now());
+      const { worktreePath } = await reviewTools.checkout(repository.path, prUrl);
+      if (existing()) return { session: await view(null, existing()), created: false };
+      const session = await launch({
+        repo, action: "review", task: `Review PR #${pr} with ${choice.name}`, clientId: clientId ?? null, cwd: worktreePath, args, actor, origin,
+        label: `${repo} review #${pr}`, kind: agent,
+      });
       return { session, created: true };
     },
 

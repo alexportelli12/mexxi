@@ -326,6 +326,19 @@ export async function startDemoServer({ port = 0, scenario = "waiting" } = {}) {
       return res.end(IMAGES[name]);
     }
     if (head === "markdown" && method === "POST") return send(res, 200, { html: renderMarkdown(body.text ?? "") });
+    // The agents an agent review can run in: two available, one missing and Antigravity, which is no mexxi host.
+    if (head === "agents") return send(res, 200, { agents: [
+      { id: "claude", name: "Claude Code", installed: true, available: true, reason: null },
+      { id: "codex", name: "Codex", installed: true, available: true, reason: null },
+      { id: "opencode", name: "OpenCode", installed: false, available: false, reason: "Not installed on this machine." },
+      { id: "agy", name: "Antigravity", installed: true, available: false, reason: "Not a mexxi host, so the guard can't enforce comment-only reviews." },
+    ] });
+    // One owner with its own token, one on the default token and one with none, so Settings shows each state.
+    if (head === "github-tokens") return send(res, 200, { owners: [
+      { owner: "example", status: "default", repos: REPOS.slice(0, 2) },
+      { owner: "fabbrika-malta", status: "missing", repos: ["thats-fair"] },
+      { owner: "example-org", status: "own", repos: ["eduline-ai-shop"] },
+    ], unknown: [] });
     if (head === "extensions") return send(res, 200, { extensions: [{ name: "atlas-ops", title: "Machine health", url: "/ext/atlas-ops/" }] });
     // A well-formed key, so the notifications screen can show its normal state; no push is ever sent.
     if (head === "push") return send(res, 200, { publicKey: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSfcBrTgg5NQ1ehtd8NYbgcp0DM1sNqYGo" });
@@ -340,6 +353,12 @@ export async function startDemoServer({ port = 0, scenario = "waiting" } = {}) {
       if (!id) return send(res, 200, { prs: PRS() });
       const found = PRS().find((entry) => entry.repo === id && entry.number === Number(action));
       if (!found) return send(res, 404, { error: "No such pull request." });
+      if (method === "POST" && url.pathname.endsWith("/agent-review")) {
+        // An agent's review starts as a new session, as any start does.
+        const launched = ID(100 + calls.length);
+        state.sessions.unshift({ key: "started", id: launched, title: `Review PR #${found.number}`, repo: found.repo, status: "working", alive: true, seq: 1, terminalId: "term-new", startedBy: "app", startedAt: new Date().toISOString(), lastActivityAt: new Date().toISOString(), endedAt: null, line: "Starting up", waitingOn: null, pendingCount: 0, links: { issue: null, branch: null, pr: null } });
+        return send(res, 201, { session: { id: launched } });
+      }
       if (method !== "GET") return send(res, 200, { ok: true });
       return send(res, 200, { pr: { ...found, state: "open", changedFiles: 4, issue: 147, bodyHtml: "<p>Moves lint to oxlint. Closes #147.</p>", checkRuns: found.checks.map((check, index) => ({ name: `check ${index + 1}`, state: check, duration: "1m 2s", url: null })), files: [{ path: "package.json", additions: 4, deletions: 2 }], threads: [], comments: [], readiness: { ready: found.groups.includes("ready"), checks: [] }, previewUrl: null, ...detailOf(found) } });
     }

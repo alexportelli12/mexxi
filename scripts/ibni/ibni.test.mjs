@@ -3035,3 +3035,78 @@ test("port holders are read from ss and lsof output, and verify names what holds
   assert.match(refused.stderr, new RegExp(`port ${first + 1} is held by \\S+ \\(pid ${process.pid}\\); stop it`));
   assert.match(refused.stderr, new RegExp(`holders: \\[\\{"port":${first + 1},"pid":${process.pid},"command":"[^"]+"\\}\\]`));
 });
+
+// ibni review (decision 0029): a review's worktree is detached at the pull
+// request's head, owned by no session, and swept once the pull request is done.
+async function pushPullHead(fixture, number, filename, from = "trunk") {
+  await git(fixture.seed, "switch", "--quiet", "-c", `contrib-${filename}`, from);
+  const sha = await commit(fixture.seed, filename, `${filename}\n`, `contribute ${filename}`);
+  await git(fixture.seed, "push", "--quiet", "origin", `HEAD:refs/pull/${number}/head`);
+  await git(fixture.seed, "switch", "--quiet", "trunk");
+  return sha;
+}
+
+// Break: a review worktree on a branch (something to commit to and push), at
+// the wrong commit, or one a lifecycle command such as adopt can take over.
+test("review checks out an open pull request's head in a detached worktree no session owns, and reuses it at the new head", async (t) => {
+  const fixture = await createFixture(t);
+  const url = "https://github.com/acme/widgets/pull/12";
+  const first = await pushPullHead(fixture, 12, "one.txt");
+  await setGhState(fixture.gh, 12, "OPEN");
+  await setGhHead(fixture.gh, 12, "contrib", first);
+
+  const review = await lifecycle(fixture, fixture.control, "review", { pr: `${url}/files` });
+  assert.deepEqual({ ...review.json, worktreePath: undefined }, { operation: "review", worktreePath: undefined, slug: "acme/widgets", number: 12, headSha: first, prUrl: url, reused: false });
+  const worktree = review.json.worktreePath;
+  assert.ok(worktree.startsWith(fixture.worktrees), worktree);
+  assert.equal((await git(worktree, "rev-parse", "HEAD")).stdout.trim(), first);
+  assert.equal((await git(worktree, "branch", "--show-current")).stdout.trim(), "", "HEAD is detached");
+  assert.equal((await git(fixture.control, "branch", "--list")).stdout.trim(), "* trunk", "no branch was made");
+  const metadata = JSON.parse(await metadataFile(worktree));
+  assert.deepEqual(metadata.review, { slug: "acme/widgets", number: 12, headSha: first, prUrl: url });
+  assert.equal(metadata.sessionId, undefined);
+
+  // Only a mark-pr'd workspace is adopted; a review worktree never is.
+  const adopt = await lifecycle(fixture, fixture.control, "adopt", { pr: url }, [2]);
+  assert.match(adopt.stderr, /no retained workspace records this pull request/);
+
+  const second = await pushPullHead(fixture, 12, "two.txt", "contrib-one.txt");
+  await setGhHead(fixture.gh, 12, "contrib", second);
+  const again = await lifecycle(fixture, fixture.control, "review", { pr: url });
+  assert.deepEqual([again.json.worktreePath, again.json.headSha, again.json.reused], [worktree, second, true]);
+  assert.equal((await git(worktree, "rev-parse", "HEAD")).stdout.trim(), second);
+});
+
+// Break: reviewing a closed pull request, or a pull request of another
+// repository from this clone.
+test("review refuses a pull request that is not open, and one from a repository this clone has no remote for", async (t) => {
+  const fixture = await createFixture(t);
+  await setGhState(fixture.gh, 3, "CLOSED");
+  await setGhHead(fixture.gh, 3, "contrib", await pushPullHead(fixture, 3, "three.txt"));
+  const closed = await lifecycle(fixture, fixture.control, "review", { pr: "https://github.com/acme/widgets/pull/3" }, [2]);
+  assert.match(closed.stderr, /the pull request is closed, not open/);
+  const elsewhere = await lifecycle(fixture, fixture.control, "review", { pr: "https://github.com/other/repo/pull/3" }, [2]);
+  assert.match(elsewhere.stderr, /this repository has no remote for other\/repo/);
+  assert.deepEqual(await readdir(fixture.worktrees).catch(() => []), []);
+});
+
+// Break: a review worktree left behind after its pull request is done, removed
+// while it is still open, or counted as a run in the run log.
+test("cleanup keeps a review worktree while its pull request is open and removes it, with no run-log line, once it merges or closes", async (t) => {
+  const fixture = await createFixture(t);
+  for (const number of [21, 22]) {
+    await setGhState(fixture.gh, number, "OPEN");
+    await setGhHead(fixture.gh, number, "contrib", await pushPullHead(fixture, number, `f${number}.txt`));
+  }
+  const open = await lifecycle(fixture, fixture.control, "review", { pr: "https://github.com/acme/widgets/pull/21" });
+  const done = await lifecycle(fixture, fixture.control, "review", { pr: "https://github.com/acme/widgets/pull/22" });
+  await setGhState(fixture.gh, 22, "CLOSED");
+
+  const cleanup = await lifecycle(fixture, fixture.control, "cleanup", { "dry-run": "false" });
+  const byPath = new Map(cleanup.json.results.map((row) => [row.worktreePath, row]));
+  assert.deepEqual([byPath.get(open.json.worktreePath).decision, byPath.get(open.json.worktreePath).reason], ["protect", "the pull request under review is open"]);
+  assert.equal(byPath.get(done.json.worktreePath).removed, true);
+  assert.equal(await pathExists(open.json.worktreePath), true);
+  assert.equal(await pathExists(done.json.worktreePath), false);
+  assert.equal(await pathExists(path.join(fixture.worktrees, ".ibni", "runs.jsonl")), false, "a review is no run");
+});

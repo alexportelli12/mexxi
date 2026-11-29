@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 import type {
   Answer, AuditRow, Decision, Expect, Extension, Health, HeldNotification, NotificationPrefs,
-  Pending, RepoInfo, Screen, Session, SessionDetail, StartRequest,
+  GithubTokens, Pending, RepoInfo, Screen, Session, SessionDetail, StartRequest,
 } from '../models';
 
 /*
@@ -12,6 +12,7 @@ import type {
  * Reading
  *   GET  /api/health                      -> Health
  *   GET  /api/repos                       -> { repos: RepoInfo[] }
+ *   GET  /api/github-tokens               -> GithubTokens
  *   GET  /api/extensions                  -> { extensions: Extension[] }
  *   GET  /api/sessions                    -> { sessions: Session[] }   every Claude Code session, newest activity first
  *   GET  /api/sessions/:id                -> { session: SessionDetail } :id is a session id or a launch id
@@ -113,6 +114,10 @@ export class ApiService {
 
   async repos(): Promise<RepoInfo[]> {
     return (await this.call<{ repos: RepoInfo[] }>('GET', '/api/repos')).repos;
+  }
+
+  githubTokens(): Promise<GithubTokens> {
+    return this.call<GithubTokens>('GET', '/api/github-tokens');
   }
 
   async extensions(): Promise<Extension[]> {

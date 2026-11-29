@@ -12,8 +12,32 @@ export const IMAGE_HOSTS = [
   "user-images.githubusercontent.com",
   "private-user-images.githubusercontent.com",
   "avatars.githubusercontent.com",
-  "github.com", // /user-attachments/assets/...
+  "github.com", // /user-attachments/assets/..., and a file committed to the repository (see githubImagePath)
 ];
+
+// A file in a repository, as Markdown links a committed screenshot: /owner/repo/blob/<ref>/path, or raw instead of blob.
+const REPO_FILE = /^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/(?:blob|raw)\/([^/]+)\/(.+)$/;
+
+/**
+ * What a github.com image URL points at: an uploaded attachment, a file committed to a repository (owner, repo, ref
+ * and path), or null for any other page of github.com. The sanitiser and the image proxy both ask this, so the two
+ * can't disagree about which images survive.
+ * @param {URL} url
+ */
+export function githubImagePath(url) {
+  if (url.hostname !== "github.com") return null;
+  if (url.pathname.startsWith("/user-attachments/")) return { kind: "attachment" };
+  const match = REPO_FILE.exec(url.pathname);
+  if (!match) return null;
+  let path;
+  try {
+    path = decodeURIComponent(match[4]);
+  } catch {
+    return null;
+  }
+  if (path.split("/").some((part) => part === ".." || part === "." || part === "")) return null;
+  return { kind: "repo-file", owner: match[1], repo: match[2], ref: decodeURIComponent(match[3]), path };
+}
 
 const VOID = new Set(["br", "hr", "img", "input"]);
 const KEEP = new Set([
@@ -52,7 +76,7 @@ function safeUrl(raw, { image }) {
   } catch {
     return null;
   }
-  if (image) return url.protocol === "https:" && IMAGE_HOSTS.includes(url.hostname) && (url.hostname !== "github.com" || url.pathname.startsWith("/user-attachments/")) ? url.href : null;
+  if (image) return url.protocol === "https:" && IMAGE_HOSTS.includes(url.hostname) && (url.hostname !== "github.com" || githubImagePath(url) !== null) ? url.href : null;
   if (url.protocol === "https:" || url.protocol === "http:" || url.protocol === "mailto:") return url.href;
   return null;
 }

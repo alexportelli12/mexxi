@@ -599,14 +599,19 @@ export function simpleCommands(text, depth = 0, line = text) {
 }
 
 // A command with where its output goes and what feeds it, for the guard's
-// help rules: `upstream` is the argv of each earlier pipeline stage, nearest
+// help rules and review mode: `upstream` is the argv of each earlier pipeline stage, nearest
 // first; `nested` is whether the command sits in a script another shell reads.
 function described(command, words, depth) {
   const upstream = [];
   for (let producer = words.pipedFrom; producer && producer !== UNKNOWN_PRODUCER; producer = producer.pipedFrom) {
     upstream.push(effectiveArgv(producer).argv);
   }
-  return { ...command, upstream, pipesOn: Boolean(words.pipesOn), stdoutToFile: Boolean(words.stdoutToFile), nested: depth > 0 };
+  // stdin is the text of a heredoc or herestring the command reads, which
+  // review mode reads as the body of gh api --input -.
+  return {
+    ...command, upstream, pipesOn: Boolean(words.pipesOn), stdoutToFile: Boolean(words.stdoutToFile), nested: depth > 0,
+    ...(words.stdin !== undefined ? { stdin: words.stdin, stdinExpanded: Boolean(words.stdinExpanded) } : {}),
+  };
 }
 
 // The while and until loops in the text whose body runs sleep, each

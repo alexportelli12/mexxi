@@ -45,8 +45,8 @@ export const NAV_PATHS = /^\/(?:prs|issues|ci)?\/?(?:$|[?#])/;
               <a [routerLink]="item.path" routerLinkActive="font-semibold text-text shadow-[inset_0_-2px_0_var(--amber)]" [routerLinkActiveOptions]="{ exact: item.exact }" ariaCurrentWhenActive="page"
                 class="-mx-1.5 inline-flex min-h-16 min-w-11 items-center justify-center px-1.5 text-[15px] font-medium text-muted no-underline hover:text-text">
                 {{ item.label }}
-                @if (item.path === '/prs' && live.boardCount()) {
-                  <span class="ml-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-amber px-1.5 text-xs font-bold text-on-amber">{{ live.boardCount() }}<span class="sr-only"> to review</span></span>
+                @if (item.path === '/prs' && live.boardCount(); as count) {
+                  <span class="ml-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-amber px-1.5 text-xs leading-none font-bold whitespace-nowrap tabular-nums text-on-amber"><span aria-hidden="true">{{ shortCount(count) }}</span><span class="sr-only">{{ count }} to review</span></span>
                 }
                 @if (item.path === '/ci' && live.health()?.board?.mainRed) {
                   <span class="ml-2 inline-block size-1.75 rounded-full bg-red"></span><span class="sr-only"> main is red</span>
@@ -59,8 +59,8 @@ export const NAV_PATHS = /^\/(?:prs|issues|ci)?\/?(?:$|[?#])/;
             <span aria-hidden="true" class="size-1.5 rounded-full" [class]="live.offline() ? 'bg-red' : 'bg-teal'"></span>{{ host() }} {{ live.offline() ? 'offline' : 'live' }}
           </span>
           <a routerLink="/settings" aria-label="Settings" title="Settings" class="inline-flex size-11 items-center justify-center rounded-full text-muted no-underline hover:text-text"><hares-icon name="gear" [size]="22" /></a>
-          <a routerLink="/start" class="inline-flex min-h-11 items-center gap-2 rounded-[14px] bg-amber pr-4.5 pl-3.5 text-[15px] font-semibold text-on-amber no-underline shadow-[0_10px_30px_-16px_var(--amber)]">
-            <hares-icon name="plus" [size]="18" />Start a session<span class="ml-1 font-medium opacity-60" aria-hidden="true">N</span>
+          <a routerLink="/start" aria-label="Start a session" title="Start a session (N)" class="inline-flex min-h-11 items-center gap-1.5 rounded-[14px] bg-amber pr-4 pl-3 text-[15px] font-semibold text-on-amber no-underline">
+            <hares-icon name="plus" [size]="18" />Start<span class="ml-1 font-medium opacity-60" aria-hidden="true">N</span>
           </a>
         </div>
         @if (strip()) {
@@ -82,8 +82,10 @@ export const NAV_PATHS = /^\/(?:prs|issues|ci)?\/?(?:$|[?#])/;
             class="relative flex min-h-13.5 flex-col items-center justify-center gap-1 text-[12.5px] font-medium text-faint no-underline">
             <span class="relative inline-flex">
               <hares-icon [name]="item.icon" [size]="22" />
-              @if (item.path === '/prs' && live.boardCount()) {
-                <span class="absolute -top-1 left-[calc(50%+6px)] box-border inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full border-2 border-bg bg-amber px-1.25 text-[11.5px] font-bold text-on-amber">{{ live.boardCount() }}<span class="sr-only"> to review</span></span>
+              @if (item.path === '/prs' && live.boardCount(); as count) {
+                <!-- A pill that grows from a circle with the digits. It sits in the icon's narrow box, where the page's
+                     overflow-wrap: anywhere would break "10" onto two lines, so it never wraps and sets its own line height. -->
+                <span class="absolute -top-1 left-[calc(50%+6px)] box-border inline-flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-bg bg-amber px-1 text-[11px] leading-none font-bold whitespace-nowrap tabular-nums text-on-amber"><span aria-hidden="true">{{ shortCount(count) }}</span><span class="sr-only">{{ count }} to review</span></span>
               }
               @if (item.path === '/ci' && live.health()?.board?.mainRed) {
                 <span class="absolute -top-0.5 -right-1 size-2 rounded-full border-2 border-bg bg-red"></span><span class="sr-only"> main is red</span>
@@ -110,6 +112,8 @@ export class App {
   private readonly router = inject(Router);
   protected readonly showNav = signal(NAV_PATHS.test(this.router.url));
   protected host = () => this.live.health()?.host ?? 'atlas';
+  /** The count on the Pull requests tab: up to two digits, then 99+, so the badge stays a short pill. */
+  protected shortCount = (count: number) => (count > 99 ? '99+' : String(count));
   /** The desktop header's thin strip while atlas can't be reached; on a phone each screen's top bar carries it. */
   protected readonly strip = () => {
     if (!this.live.offline() && this.live.connection() !== 'reconnecting') return '';

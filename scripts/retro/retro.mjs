@@ -121,7 +121,8 @@ async function workspaceMetadata(roots) {
         try {
           const pointer = (await readFile(path.join(worktree, ".git"), "utf8")).match(/^gitdir: (.+)$/m);
           const metadata = pointer ? await readMetadata(path.resolve(worktree, pointer[1].trim())) : null;
-          if (metadata) found.push({ metadata, worktreePath: worktree });
+          // A review worktree (ibni review) is no run.
+          if (metadata && !metadata.review) found.push({ metadata, worktreePath: worktree });
         } catch {
           // A half-removed workspace has nothing to report.
         }

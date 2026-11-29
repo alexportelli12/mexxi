@@ -4,7 +4,7 @@ import type { CiRepo, CiRun, Issue, PrDetail, PrSummary } from './models';
 export const prSummary = (over: Partial<PrSummary> = {}): PrSummary => ({
   repo: 'eduline-ai-shop', number: 231, title: 'Jev view-picker spike', url: 'https://github.com/alex/eduline-ai-shop/pull/231', author: 'alex', bot: false,
   draft: false, createdAt: '2026-06-10T11:00:00Z', additions: 412, deletions: 38, groups: ['review', 'ready'], checks: ['pass', 'pass', 'pass', 'pass'],
-  failureNote: null, ciRunId: null, unresolvedThreads: 0, bump: null, docsOnly: false, headSha: '3f2c1a09b8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3',
+  failureNote: null, checksUnknown: null, ciRunId: null, unresolvedThreads: 0, bump: null, docsOnly: false, headSha: '3f2c1a09b8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3',
   headRef: 'agent/jev-view-picker', baseRef: 'main', commits: 6, deployWorkflow: null, session: null, ...over,
 });
 

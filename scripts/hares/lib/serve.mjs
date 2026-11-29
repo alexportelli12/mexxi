@@ -166,13 +166,14 @@ export function createLinkIndex({ sessions, store, approvals, settings, ibni = c
  * @param {{ settings: object, dataDir: string, staticRoot?: string|null, stateDir?: string, mcpConfirmTtlMs?: number,
  *   pushOptions?: { allowEndpoint?: Function, agent?: object, send?: Function }, githubFetch?: typeof fetch,
  *   herdrSocket?: string, adapterOptions?: object, home?: string, pendingOptions?: object, ghExec?: Function,
- *   checkout?: Function, notifyPollMs?: number, now?: () => Date }} options
+ *   checkout?: Function, notifyPollMs?: number, now?: () => Date, reviewTools?: object }} options
  *   herdrSocket, adapterOptions, home, pendingOptions, ghExec, checkout, notifyPollMs, now, stateDir, mcpConfirmTtlMs,
- *   pushOptions and githubFetch are injected by tests (a fake herdr, a temp HOME, a fake gh); the CLI uses the real ones.
+ *   pushOptions, githubFetch and reviewTools (agent-review.mjs: installed agents, ibni review) are injected by tests (a fake herdr, a temp HOME, a fake gh); the CLI uses the real ones.
  */
 export async function startServer({
   settings, dataDir, staticRoot = DEFAULT_STATIC, stateDir = defaultStateDir(), mcpConfirmTtlMs, pushOptions = {}, githubFetch = globalThis.fetch,
   herdrSocket = defaultSocket(), adapterOptions = {}, home = os.homedir(), pendingOptions = {}, ghExec = runGh, checkout, notifyPollMs, now = () => new Date(),
+  reviewTools,
 }) {
   ensurePrivateDir(dataDir);
   const store = openStore(path.join(dataDir, "segwi.db"));
@@ -217,6 +218,7 @@ export async function startServer({
   });
   sessions = createSessionService({
     adapter, store, settings, approvals, links, home, pendingOptions, slugFor, ...(checkout ? { checkout } : {}), now, log,
+    ...(reviewTools ? { reviewTools } : {}),
   });
   const linkIndex = createLinkIndex({ sessions, store, approvals, settings, log });
   readiness = createReadinessService({ store: linkIndex, settings, stateDir, fetch: githubFetch });
@@ -248,7 +250,10 @@ export async function startServer({
   const handler = createHandler({
     extensions, store, settings, authenticate: createAuthenticator(auth.web), sessions, approvals, readiness, board, writer, notifier, push, stream,
     herdr: adapter, linkIndex, staticRoot: staticRoot && readableDir(staticRoot) ? staticRoot : null, version, ...(checkout ? { checkout } : {}),
-    images: createImageProxy({ stateDir, fetch: githubFetch }),
+    images: createImageProxy({
+      stateDir, fetch: githubFetch,
+      repositories: async () => (await Promise.all(settings.hares.repositories.map((repository) => slugForRepository(repository).catch(() => null)))).filter(Boolean),
+    }),
     mcp: createMcpHandler({ store, settings, runs, approvals: { list: (query) => approvals.list(query) }, readiness, github: board, stateDir, confirmTtlMs: mcpConfirmTtlMs }),
   });
   // A request still running when the server closes may find the store shut; it has nobody left to answer.

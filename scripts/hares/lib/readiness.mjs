@@ -14,8 +14,8 @@
 //   gateAcceptance(repo, number, headSha) -> { acceptedBy, acceptedAt, detail } | null
 //   acceptGateChange({ repo, number, headSha, acceptedBy, detail })
 import { HttpError } from "./errors.mjs";
-import { summarizeChecks } from "./github-board.mjs";
-import { GithubUnavailable, githubClient, readGithubToken, slugForRepository } from "./github.mjs";
+import { readChecks, summarizeChecks } from "./github-board.mjs";
+import { GithubUnavailable, githubClientFor } from "./github.mjs";
 import { changesRequestedBy, ownReadiness } from "./own-readiness.mjs";
 
 const CACHE_MS = 30_000;
@@ -226,9 +226,8 @@ async function githubFacts({ repository, number, stateDir, fetch }) {
   if (!repository) return all("the repository is no longer in hares.repositories.");
   let client;
   try {
-    const token = readGithubToken(stateDir);
-    // The reader goes only where the person pointed hares: a listed repository.
-    client = githubClient({ token, slug: await slugForRepository(repository), fetch });
+    // The reader goes only where the person pointed hares: a listed repository, with its owner's token.
+    client = await githubClientFor(repository, { stateDir, fetch });
   } catch (error) {
     if (error instanceof GithubUnavailable) return all(error.message);
     throw error;
@@ -252,7 +251,7 @@ async function githubFacts({ repository, number, stateDir, fetch }) {
     }
   };
   const base = encodeURIComponent(pr.baseRef);
-  const [ciCheck, checkRuns, statuses, required, files] = await Promise.all([
+  const [ciCheck, checks, required, files] = await Promise.all([
     // Read from the base branch, as ibni does, so the pull request can't rename the check it is judged by.
     settle(async () => {
       try {
@@ -265,10 +264,8 @@ async function githubFacts({ repository, number, stateDir, fetch }) {
         throw error;
       }
     }),
-    settle(async () => (await client.getAll(`commits/${pr.headSha}/check-runs?filter=all&per_page=100`, "check_runs")).map((item) => ({
-      id: item.id, name: String(item.name), appId: item.app?.id ?? null, headSha: item.head_sha, status: item.status, conclusion: item.conclusion ?? null,
-    }))),
-    settle(async () => (await client.getAll(`commits/${pr.headSha}/statuses?per_page=100`)).map((item) => ({ id: item.id, context: String(item.context), state: item.state }))),
+    // Every attempt of each job, so no-flaky-checks sees a red run that a rerun turned green.
+    settle(() => readChecks(client, pr.headSha, { attempts: true })),
     // Branch protection and rulesets both can require checks; either one unread leaves the list unknown.
     settle(async () => {
       const branch = await client.get(`branches/${base}`);
@@ -285,6 +282,10 @@ async function githubFacts({ repository, number, stateDir, fetch }) {
       return items.map((item) => ({ filename: item.filename, previousFilename: item.previous_filename ?? null, status: item.status, changes: item.changes, patch: typeof item.patch === "string" ? item.patch : null }));
     }),
   ]);
+  const checkRuns = isUnknown(checks) ? checks : checks.runs.map((item) => ({
+    id: item.id, name: String(item.name), appId: item.app?.id ?? null, headSha: item.head_sha, status: item.status, conclusion: item.conclusion ?? null,
+  }));
+  const statuses = isUnknown(checks) ? checks : checks.statuses.map((item) => ({ id: item.id, context: String(item.context), state: item.state }));
   return { pr, ciCheck, checkRuns, statuses, required, files };
 }
 
@@ -322,7 +323,7 @@ export async function ownFacts({ repository, number, stateDir, fetch }) {
   if (!repository) return ownReadiness({ unknown: "the repository is no longer in hares.repositories." });
   let client;
   try {
-    client = githubClient({ token: readGithubToken(stateDir), slug: await slugForRepository(repository), fetch });
+    client = await githubClientFor(repository, { stateDir, fetch });
   } catch (error) {
     if (error instanceof GithubUnavailable) return ownReadiness({ unknown: error.message });
     throw error;
@@ -335,10 +336,7 @@ export async function ownFacts({ repository, number, stateDir, fetch }) {
   }
   const sha = pull.head?.sha;
   const [checks, reviews] = await Promise.all([
-    Promise.all([
-      client.getAll(`commits/${sha}/check-runs?filter=latest&per_page=100`, "check_runs"),
-      client.getAll(`commits/${sha}/statuses?per_page=100`),
-    ]).then(([runs, statuses]) => summarizeChecks(runs, statuses), () => null),
+    readChecks(client, sha).then(({ runs, statuses }) => summarizeChecks(runs, statuses), () => null),
     client.getAll(`pulls/${number}/reviews?per_page=100`).catch(() => null),
   ]);
   return ownReadiness({

@@ -1,3 +1,9 @@
+/** The GitHub address behind an image the server proxies (/api/image?u=...), for opening it on GitHub; the src itself otherwise. */
+export function imageOrigin(src: string): string {
+  if (!src.startsWith('/api/image?')) return src;
+  return new URLSearchParams(src.slice('/api/image?'.length)).get('u') ?? src;
+}
+
 /** The page title is the h1, so the body's headings start at h2: the shallowest one becomes h2 and the rest keep their distance. */
 function shiftHeadings(html: string): string {
   const levels = [...html.matchAll(/<h([1-6])\b/gi)].map((m) => Number(m[1]));

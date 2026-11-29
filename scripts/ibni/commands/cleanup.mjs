@@ -107,6 +107,14 @@ async function cleanupStatus(entry, activeGitDirectory, repositoryRoot, config, 
   if (statusResult.stdout.length > 0) {
     return { ...base, summary, decision: "protect", reason: "contains uncommitted or untracked work" };
   }
+  // A review worktree (ibni review) holds no work of its own and no branch:
+  // it goes once the pull request it reviewed has merged or closed.
+  if (metadata.review) {
+    const { state, diagnostic } = await pullRequestState(repositoryRoot, { ...metadata, prUrl: metadata.review.prUrl }, config);
+    if (!state) return { ...base, summary, decision: "protect", reason: `could not determine the reviewed pull request's state: ${diagnostic}` };
+    if (state === "OPEN") return { ...base, summary, decision: "protect", reason: "the pull request under review is open" };
+    return { ...base, summary, decision: "remove", outcome: "review", reason: `the reviewed pull request is ${state.toLowerCase()}`, prState: state };
+  }
   // A workspace nobody returns to is pruned after workflow.pruneAfterDays:
   // one that never recorded a pull request, or whose pull request closed
   // unmerged. Its branch is kept when it holds commits on no remote.
@@ -189,8 +197,9 @@ async function branchOnRemote(root, metadata, branch) {
 }
 
 async function removeWorkspace(root, status, metadata, config) {
-  // The metadata goes with the worktree, so the run log is written first.
-  if (metadata) {
+  // The metadata goes with the worktree, so the run log is written first. A
+  // review worktree was no run, so it leaves no line.
+  if (metadata && !metadata.review) {
     try {
       await appendRunLog(config.paths.worktreeRoot, runLogEntry(metadata, { event: "removed", outcome: status.outcome }));
     } catch (error) {

@@ -36,6 +36,8 @@ const BUMP_LABEL: Record<BumpKind, string> = { major: 'Major', minor: 'Minor', p
 interface StatusInput {
   checks: readonly CheckState[];
   failureNote: string | null;
+  /** Why the checks couldn't be read; null when they were. */
+  checksUnknown: string | null;
   unresolvedThreads: number | null;
   bump: BumpKind | null;
   docsOnly: boolean;
@@ -52,14 +54,24 @@ export function statusOf(pr: StatusInput): { text: string; tone: Tone } {
     tone = 'bad';
     own = pr.failureNote !== null;
     phrase = pr.failureNote ?? 'Checks failing';
+  } else if (pr.checksUnknown !== null) {
+    // GitHub didn't say, so nothing shows the checks passed.
+    tone = 'warn';
+    phrase = 'Checks unknown';
   } else if (pending > 0) {
     tone = 'neutral';
     phrase = 'Checks running';
   } else if ((pr.unresolvedThreads ?? 0) > 0) {
     tone = 'warn';
     phrase = `${pr.unresolvedThreads} ${pr.unresolvedThreads === 1 ? 'comment' : 'comments'} to address`;
+  } else if (pr.docsOnly) {
+    phrase = 'Docs only';
+  } else if (pr.checks.length === 0) {
+    // No check reported, which is not the same as every check passing.
+    tone = 'neutral';
+    phrase = 'No checks ran';
   } else {
-    phrase = pr.docsOnly ? 'Docs only' : 'Checks passed';
+    phrase = 'Checks passed';
   }
   if (!pr.bump) return { text: phrase, tone };
   const lead = own ? phrase : phrase.charAt(0).toLowerCase() + phrase.slice(1);

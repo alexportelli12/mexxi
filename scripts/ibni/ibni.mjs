@@ -13,6 +13,7 @@ import { publishMedia } from "./commands/publish-media.mjs";
 import { publishWorkspace } from "./commands/publish.mjs";
 import { recordGate } from "./commands/record.mjs";
 import { recordEvidence } from "./commands/record-evidence.mjs";
+import { reviewWorkspace } from "./commands/review.mjs";
 import { setupWorkspace } from "./commands/setup.mjs";
 import { workspaceStats } from "./commands/stats.mjs";
 import { synchronizeWorkspace } from "./commands/sync.mjs";
@@ -32,6 +33,7 @@ export {
   publishWorkspace,
   recordEvidence,
   recordGate,
+  reviewWorkspace,
   setupWorkspace,
   synchronizeWorkspace,
   verifyWorkspace,
@@ -353,6 +355,25 @@ export const COMMANDS = {
     options: { session: "The sessionId from prepare or adopt." },
     run: (options) => workspaceStats({ sessionId: options.session }),
   },
+  review: {
+    usage: "ibni review --pr <pull-request-url>",
+    summary: "Give an agent review of a pull request its own detached worktree at the pull request's head.",
+    why: "A review must read the exact code the pull request proposes without touching your checkout or any branch, so it gets a worktree of its own that cleanup removes once the pull request is done.",
+    details: [
+      "Run from a clone of the pull request's repository (any of its worktrees); only GitHub pull requests,",
+      "since the review is posted as a GitHub review. Reads the pull request with gh, refuses one that is not",
+      "open, fetches its head (refs/pull/<n>/head) and its base branch, and adds a locked worktree under",
+      "paths.worktreeRoot with HEAD detached at the head commit. It never creates a branch.",
+      "The worktree's metadata records review (slug, number, headSha, prUrl) and no session, so no lifecycle",
+      "command (verify, publish, adopt, mark-pr) can take it, and the guard puts a session working in it in",
+      "review mode, where its only write is one COMMENT review on that pull request (decision 0029).",
+      "Asking again for the same pull request reuses its worktree and moves it to the current head, unless",
+      "it has changes (reused is true). ibni cleanup removes it once the pull request has merged or closed.",
+      "Prints operation, worktreePath, slug, number, headSha, prUrl and reused.",
+    ],
+    options: { pr: "The GitHub pull request's URL." },
+    run: (options) => reviewWorkspace({ prUrl: options.pr }),
+  },
   cleanup: {
     usage: "ibni cleanup [--dry-run false]",
     summary: "Remove workspaces whose pull requests have merged, and idle ones nobody returns to.",
@@ -362,7 +383,8 @@ export const COMMANDS = {
       "once idle for workflow.pruneAfterDays (default 14), one with no recorded pull request or whose pull",
       "request closed unmerged; each result says why. It never removes a worktree with uncommitted changes,",
       "one with a setup or verify run in progress, one locked by hand, one whose pull request is open, or",
-      "one whose state it cannot determine. A pruned workspace's local branch is deleted only when the remote",
+      "one whose state it cannot determine. A review worktree (ibni review) goes once its pull request has merged",
+      "or closed (outcome review). A pruned workspace's local branch is deleted only when the remote",
       "holds all its commits; otherwise it is kept and reported as keptBranch.",
       "Each removal first adds a line to the run log, <paths.worktreeRoot>/.ibni/runs.jsonl (outcome merged,",
       "closed or abandoned), since the workspace's own metadata goes with it.",

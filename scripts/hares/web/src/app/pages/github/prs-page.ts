@@ -11,18 +11,18 @@ import { GhTabs } from './ui/gh-tabs';
 import { IssuesPanel } from './ui/issues-panel';
 import { MergeSheet } from './ui/merge-sheet';
 import { desktopSignal } from './ui/viewport';
-import { Icon } from '../../ui/icon';
 import { Skeleton } from '../../ui/skeleton';
+import { StartButton } from '../../ui/start-button';
 import { TopBar } from '../../ui/top-bar';
 
 /** Open pull requests across the configured repos: to review, ready, failing and bumps. */
 @Component({
   selector: 'hares-prs-page',
-  imports: [NgTemplateOutlet, RouterLink, CheckSquares, GhTabs, Icon, IssuesPanel, MergeSheet, Skeleton, TopBar],
+  imports: [NgTemplateOutlet, RouterLink, CheckSquares, GhTabs, IssuesPanel, MergeSheet, Skeleton, StartButton, TopBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <hares-top-bar title="Pull requests" [heading]="false">
-      <a actions routerLink="/start" aria-label="Start a session" class="inline-flex size-11 items-center justify-center rounded-full bg-amber text-on-amber no-underline"><hares-icon name="plus" [size]="22" /></a>
+      <hares-start-button actions />
     </hares-top-bar>
     <div class="gh-page">
       <div class="layout">
@@ -56,8 +56,8 @@ import { TopBar } from '../../ui/top-bar';
                   <h2 class="title"><a [routerLink]="['/prs', row.pr.repo, row.pr.number]"><span class="clamp">{{ row.pr.title }}</span></a></h2>
                 </div>
                 <div class="state">
-                  <hares-checks [states]="row.pr.checks" />
-                  <span class="status" [class]="'tone-' + row.status.tone">{{ row.status.text }}</span>
+                  @if (row.pr.checks.length) { <hares-checks [states]="row.pr.checks" /> }
+                  <span class="status" [class]="'tone-' + row.status.tone" [attr.title]="row.pr.checksUnknown">{{ row.status.text }}</span>
                   <span class="gh-m stat gh-faint"><span class="gh-add">+{{ short(row.pr.additions) }}</span> <span class="gh-del">−{{ short(row.pr.deletions) }}</span></span>
                 </div>
                 <div class="acts">

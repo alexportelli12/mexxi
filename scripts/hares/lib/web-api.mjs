@@ -138,6 +138,9 @@ export function webPending(item, session, approval = null) {
 
 const checkState = (check) => (check.status !== "completed" ? "pending" : GREEN.has(check.conclusion) ? "pass" : "fail");
 
+/** Why the checks couldn't be read, or null when they could: unknown is never shown as passed. */
+const checksUnknown = (checks) => (!checks || checks.state === "unknown" ? `GitHub didn't return the checks${checks?.error ? `: ${checks.error}` : "."}` : null);
+
 /** "Bump x from 1.2.3 to 2.0.0" says how big a bump is; a security label beats the numbers. */
 export function bumpKind(title, labels = []) {
   if (labels.some((label) => /security/i.test(label))) return "security";
@@ -162,6 +165,7 @@ export function webPr(item, session = null) {
     createdAt: item.createdAt ?? item.updatedAt ?? null, additions: item.additions ?? 0, deletions: item.deletions ?? 0,
     groups: item.groups ?? [], checks: (item.checkList ?? []).map(checkState),
     failureNote: item.checks?.failing?.length ? `${item.checks.failing.join(", ")} failed` : null,
+    checksUnknown: checksUnknown(item.checks),
     ciRunId: item.ciRunId ?? null, unresolvedThreads: item.unresolvedThreads ?? null, bump: item.bump ? bumpKind(item.title, item.labels) : null, docsOnly: false,
     headSha: item.headSha, headRef: item.branch, baseRef: item.baseRef, commits: item.commits ?? 0, deployWorkflow: null,
     session: linkedSession(session),
@@ -177,7 +181,7 @@ export function webPrDetail(detail, summary, session = null) {
   }));
   const base = summary ?? {
     repo: detail.repo, number: detail.number, title: detail.title, url: detail.url, author: person(detail.author), bot: false, draft: detail.draft,
-    createdAt: null, additions: 0, deletions: 0, groups: [], checks: [], failureNote: null, ciRunId: null, unresolvedThreads: null, bump: null,
+    createdAt: null, additions: 0, deletions: 0, groups: [], checks: [], failureNote: null, checksUnknown: null, ciRunId: null, unresolvedThreads: null, bump: null,
     docsOnly: false, headSha: detail.headSha, headRef: detail.branch, baseRef: detail.baseRef, commits: 0, deployWorkflow: null, session: linkedSession(session),
   };
   return {
@@ -189,10 +193,16 @@ export function webPrDetail(detail, summary, session = null) {
     issue: detail.closes?.[0]?.number ?? null,
     bodyHtml: detail.bodyHtml ?? "",
     checkRuns: (detail.checks?.checks ?? []).map((check) => ({ name: check.name, state: checkState(check), duration: null, url: check.url ?? null })),
+    // The detail's own read decides, so a list row that read the checks earlier can't make it look known.
+    checksUnknown: checksUnknown(detail.checks),
     files: detail.files ?? [],
     filesUrl: detail.filesUrl,
     threads,
-    comments: (detail.comments ?? []).map(comment),
+    // A review's own text (an agent's comment review is signed there) joins the conversation beside the comments.
+    comments: [
+      ...(detail.comments ?? []).map(comment),
+      ...(detail.reviews ?? []).filter((review) => String(review.bodyHtml ?? "").trim()).map((review) => comment({ ...review, createdAt: review.submittedAt })),
+    ],
     unresolvedThreads: detail.unresolvedThreads ?? null,
     readiness: { ready: detail.readiness?.ready === true, checks: detail.readiness?.checks ?? [], canAccept: detail.readiness?.canAccept === true },
     previewUrl: null,

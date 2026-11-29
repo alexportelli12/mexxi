@@ -56,3 +56,33 @@ test("an SVG or a page is refused rather than served from hares's origin, and a 
   const html = fakeGithub({ "https://camo.githubusercontent.com/x": () => new Response("<html>", { status: 200, headers: { "Content-Type": "text/html" } }) });
   await assert.rejects(proxy(html).get("https://camo.githubusercontent.com/x"), (error) => error.status === 415);
 });
+
+const BLOB = "https://github.com/alexportelli12/eduline-shopify-tools/blob/fb17803e91974f74d89e9b64a4db6995549937a5/agent/work-inbox-mvp/screens/nav-992-admin.png?raw=true";
+const CONTENTS = "https://api.github.com/repos/alexportelli12/eduline-shopify-tools/contents/agent/work-inbox-mvp/screens/nav-992-admin.png";
+const PNG_FILE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
+const raw = (body) => () => new Response(body, { status: 200, headers: { "Content-Type": "application/vnd.github.raw" } });
+
+// Break caught: github.com's blob page ignores API tokens, so a private repository's committed screenshot never
+// loads unless it is read through the contents API, with its owner's token.
+test("a screenshot committed to a listed repository is read through the contents API with its owner's token", async () => {
+  const github = fakeGithub({ [CONTENTS]: raw(PNG_FILE) });
+  const owners = [];
+  const images = createImageProxy({ stateDir: "/unused", fetch: github.fetch, readToken: (_dir, owner) => (owners.push(owner), TOKEN), repositories: async () => ["AlexPortelli12/eduline-shopify-tools"] });
+  const image = await images.get(BLOB);
+  assert.equal(image.type, "image/png", "the type comes from the bytes, since GitHub calls the file raw");
+  assert.deepEqual(owners, ["alexportelli12"]);
+  assert.deepEqual(github.calls.map((call) => [call.url, call.authorization]), [[`${CONTENTS}?ref=fb17803e91974f74d89e9b64a4db6995549937a5`, `Bearer ${TOKEN}`]]);
+});
+
+test("a committed file of a repository hares doesn't list is refused before any request", async () => {
+  const github = fakeGithub({ [CONTENTS]: raw(PNG_FILE) });
+  const images = createImageProxy({ stateDir: "/unused", fetch: github.fetch, readToken: () => TOKEN, repositories: async () => ["example/my-app"] });
+  await assert.rejects(images.get(BLOB), (error) => error.status === 400);
+  assert.deepEqual(github.calls, []);
+});
+
+test("a committed file that isn't a raster image is refused, so an SVG or HTML file is never served from hares's origin", async () => {
+  const github = fakeGithub({ [CONTENTS]: raw(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>")) });
+  const images = createImageProxy({ stateDir: "/unused", fetch: github.fetch, readToken: () => TOKEN, repositories: async () => ["alexportelli12/eduline-shopify-tools"] });
+  await assert.rejects(images.get(BLOB), (error) => error.status === 415);
+});

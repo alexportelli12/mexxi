@@ -24,6 +24,9 @@ export const startCommands: { name: string; what: string }[] = [
   { name: nameOf('irrifletti'), what: 'Look back on recent sessions' },
 ];
 
+/** The command that reviews a pull request for an agent; its reviews are signed with this name. */
+export const reviewCommand: string = nameOf('irrevedi');
+
 /** The command that builds an issue; the Issue tab runs it with the issue number. */
 export const buildCommand = startCommands[0].name;
 

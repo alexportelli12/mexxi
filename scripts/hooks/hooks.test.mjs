@@ -811,6 +811,9 @@ test("the installed hooks tell the guard its host and run the post-tool entry, a
   assert.deepEqual(claudeHooks(config).PostToolUse, [{ matcher: "Bash|Edit|Write|MultiEdit|NotebookEdit", hooks: [{ type: "command", command: postTool }] }]);
   assert.deepEqual(claudeHooks(config).PostToolUseFailure, [{ matcher: "Bash", hooks: [{ type: "command", command: postTool }] }]);
   assert.deepEqual(codexHooks(config).PostToolUse, [{ matcher: "Bash|apply_patch", hooks: [{ type: "command", command: postTool }] }]);
+  // The guard runs before edits too, to refuse them in review mode (decision 0029).
+  assert.equal(claudeHooks(config).PreToolUse[0].matcher, "Bash|Monitor|Edit|Write|MultiEdit|NotebookEdit");
+  assert.equal(codexHooks(config).PreToolUse[0].matcher, "Bash|apply_patch");
 
   // An older install recorded the bare guard command and the loop breaker as its own.
   const entry = (script) => [{ type: "command", command: `node ${path.join(checkout, "scripts/hooks", script)}` }];
@@ -1085,4 +1088,121 @@ test("the limit comes from guard.repeatedFailureLimit, and state stays under the
   const broken = runHook("post-tool.mjs", failure("s4", "make"));
   assert.equal(broken.code, 0);
   await rm(directory, { recursive: true });
+});
+
+// Review mode (decision 0029): a session working in a review worktree that
+// ibni review made may only read and post one COMMENT review on that pull
+// request. Each test uses its own session ids, since review mode latches per session.
+const reviewTree = path.join(base, "worktrees/clone/review-widgets-12");
+git(clone, "worktree", "add", "--quiet", "--detach", reviewTree, "main");
+await writeFile(path.join(git(reviewTree, "rev-parse", "--absolute-git-dir"), "implementation-workspace.json"), JSON.stringify({
+  version: 1, kind: "review", worktreePath: reviewTree,
+  review: { slug: "acme/widgets", number: 12, headSha: git(reviewTree, "rev-parse", "HEAD"), prUrl: "https://github.com/acme/widgets/pull/12" },
+}));
+
+// Every host's verdict for one session: null when allowed, else the refusal.
+async function sessionVerdicts(session, command, cwd = reviewTree) {
+  const claude = runHook("guard.mjs", { ...claudeInput(command, cwd), session_id: `${session}-claude` }, ["--host", "claude"]);
+  const codex = runHook("guard.mjs", { ...codexInput(command, cwd), session_id: `${session}-codex` }, ["--host", "codex"]);
+  const { "tool.execute.before": before } = await opencodePlugin.server({ directory: cwd });
+  let opencode = null;
+  await before({ tool: "bash", sessionID: `${session}-opencode`, callID: "c" }, { args: { command, description: "test" } }).catch((error) => { opencode = error.message; });
+  return [claude.code === 0 ? null : claude.stderr, codex.code === 0 ? null : codex.stderr, opencode];
+}
+
+const theFix = /gh pr review 12 --repo acme\/widgets --comment --body-file <file>.*gh api --method POST repos\/acme\/widgets\/pulls\/12\/reviews --input -/s;
+
+async function assertReviewRefused(session, command, reason, cwd) {
+  for (const refusal of await sessionVerdicts(session, command, cwd)) {
+    assert.match(refusal ?? "", reason, `refused on every host: ${command}`);
+    assert.match(refusal, /in review mode for acme\/widgets#12/);
+    assert.match(refusal, theFix);
+  }
+}
+
+async function assertReviewAllowed(session, command, cwd) {
+  assert.deepEqual(await sessionVerdicts(session, command, cwd), [null, null, null], `allowed on every host: ${command}`);
+}
+
+// Break: review mode blocking the reads a review needs, or the one COMMENT
+// review it posts, in any of the forms the command tells the agent to use.
+test("in a review worktree, reads and a COMMENT review on that pull request are allowed", async () => {
+  for (const command of [
+    "git log --oneline main..HEAD", "git diff main...HEAD", "git show HEAD", "git status", "git branch --show-current",
+    "gh pr view 12 --repo acme/widgets --comments", "gh pr diff 12", "gh pr checks 12",
+    "gh api repos/acme/widgets/pulls/12/comments --paginate", "rg -n TODO src",
+    "gh pr review 12 --repo acme/widgets --comment --body-file /tmp/review.md",
+    "gh pr review https://github.com/acme/widgets/pull/12 -c -b 'Looks fine — reviewed by Claude Code via /irrevedi'",
+    "gh api --method POST repos/acme/widgets/pulls/12/reviews -f event=COMMENT -f body=x",
+    "gh api -X POST /repos/acme/widgets/pulls/12/reviews --input - <<'EOF'\n{\"event\": \"COMMENT\", \"body\": \"x\", \"comments\": [{\"path\": \"a.js\", \"line\": 3, \"body\": \"y\"}]}\nEOF",
+  ]) await assertReviewAllowed("review-reads", command);
+});
+
+// Break: a reviewer approving, requesting changes, pushing, merging, writing
+// anything else to GitHub or Git, or reaching another repository.
+test("in a review worktree, approvals, change requests, other GitHub writes, git writes and other repositories are refused with the COMMENT review to post instead", async () => {
+  for (const [command, reason] of [
+    ["gh pr review 12 --approve", /--approve or --request-changes judges the pull request/],
+    ["gh pr review 12 --request-changes -b no", /--approve or --request-changes judges the pull request/],
+    ["gh pr review 13 --comment -b x", /gh pr review 13 is not acme\/widgets#12/],
+    ["gh pr review --comment -b x", /no pull request named/],
+    ["gh api --method POST repos/acme/widgets/pulls/12/reviews -f event=APPROVE", /event APPROVE is not a COMMENT review/],
+    ["gh api -X POST repos/acme/widgets/pulls/12/reviews --input - <<'EOF'\n{\"event\": \"REQUEST_CHANGES\", \"body\": \"x\"}\nEOF", /event REQUEST_CHANGES is not a COMMENT review/],
+    ["gh api -X POST repos/acme/widgets/pulls/12/reviews -f body=x", /event unset \(a pending review\)/],
+    ["gh api -X POST repos/acme/widgets/pulls/12/reviews --input /tmp/does-not-exist.json", /body could not be read/],
+    ["gh api repos/acme/widgets/pulls/12/reviews/9/events -f event=APPROVE", /gh api POST \S+ writes to GitHub/],
+    ["gh api -X PATCH repos/acme/widgets/pulls/12 -f state=closed", /gh api PATCH \S+ writes to GitHub/],
+    ["gh pr comment 12 -b x", /gh pr comment is not a read/],
+    ["gh issue comment 3 -b x", /gh issue comment is not a read/],
+    ["gh api graphql -f query='mutation { x }'", /gh api graphql can write or read any repository/],
+    ["gh pr view 1 --repo other/repo", /reaches another repository/],
+    ["gh api repos/other/repo/contents/x", /reaches other\/repo/],
+    ["git commit --allow-empty -m x", /git commit writes to the repository/],
+    ["git push origin HEAD:refs/heads/fix", /git push writes to the repository/],
+    ["git merge main", /git merge writes/], ["git rebase main", /git rebase writes/], ["git reset HEAD~1", /git reset writes/],
+    ["git switch -c fix", /git switch writes/], ["git branch fix", /git branch writes/],
+    ["curl -X POST https://api.github.com/repos/acme/widgets/issues/12/comments -d '{}'", /curl sending a request body/],
+  ]) await assertReviewRefused("review-writes", command, reason);
+  // A merge stays a red line before review mode is even asked.
+  const [claude] = await sessionVerdicts("review-merge", "gh pr merge 12");
+  assert.match(claude, /merge decisions stay with the human/);
+});
+
+// Break: review mode lifting once the session runs from another directory, or
+// reaching sessions that never worked in a review worktree.
+test("review mode latches for the session that entered it, wherever it runs next, and no other session is touched", async () => {
+  await assertReviewAllowed("latch-other", "git commit --allow-empty -m x && gh pr comment 1 -b x", clone);
+  await assertReviewAllowed("latch", `cd ${reviewTree} && git diff main...HEAD`, clone);
+  await assertReviewRefused("latch", "git commit --allow-empty -m x", /git commit writes/, clone);
+  await assertReviewRefused("latch", "gh pr review 12 --approve", /judges the pull request/, clone);
+  await assertReviewAllowed("latch-other", "git commit --allow-empty -m x", clone);
+});
+
+// Break: an edit tool changing files in a review worktree or in a latched
+// session, or the edit hook getting in the way of edits everywhere else.
+test("edit tools are refused in review mode on every host and pass untouched outside it", async () => {
+  const claudeEditCall = (session, file, cwd) => runHook("guard.mjs", {
+    session_id: session, transcript_path: "/tmp/t.jsonl", cwd, permission_mode: "default", hook_event_name: "PreToolUse",
+    tool_name: "Edit", tool_input: { file_path: file, old_string: "a", new_string: "b" }, tool_use_id: "toolu_9",
+  }, ["--host", "claude"]);
+  assert.equal(claudeEditCall("edit-free", path.join(clone, "src/app.ts"), clone).code, 0);
+  const refused = claudeEditCall("edit-claude", path.join(reviewTree, "src/app.ts"), clone);
+  assert.equal(refused.code, 2);
+  assert.match(refused.stderr, /in review mode for acme\/widgets#12, files are never edited/);
+  assert.match(refused.stderr, theFix);
+  // The edit latched the session: its next edit, anywhere, is refused too.
+  assert.equal(claudeEditCall("edit-claude", path.join(clone, "src/app.ts"), clone).code, 2);
+
+  const patch = "*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** End Patch";
+  const codexCall = (session, cwd) => runHook("guard.mjs", { ...codexInput("", cwd), session_id: session, tool_name: "apply_patch", tool_input: { command: patch } }, ["--host", "codex"]);
+  assert.equal(codexCall("patch-free", clone).code, 0);
+  assert.equal(codexCall("patch-review", reviewTree).code, 2);
+
+  const opencodeEdit = async (session, directory) => {
+    const { "tool.execute.before": before } = await opencodePlugin.server({ directory });
+    return before({ tool: "edit", sessionID: session, callID: "c" }, { args: { filePath: path.join(directory, "src/app.ts"), oldString: "a", newString: "b" } })
+      .then(() => null, (error) => error.message);
+  };
+  assert.equal(await opencodeEdit("oc-free", clone), null);
+  assert.match(await opencodeEdit("oc-review", reviewTree), /files are never edited/);
 });

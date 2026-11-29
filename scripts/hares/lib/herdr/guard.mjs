@@ -4,7 +4,7 @@
 //
 // Before anything reaches a pane the guard proves that the pane is still the
 // one the person looked at: herdr still speaks protocol 22, the pane exists and
-// runs Claude, its terminal and Claude session are the same, its status is the
+// runs Claude (or Codex or OpenCode, for a review; only Claude takes answers), its terminal and Claude session are the same, its status is the
 // same, and its state_change_seq has not moved. An answer also re-reads the
 // screen and finds the option by its label and question text on THAT screen;
 // it never trusts an index computed earlier. Any difference throws
@@ -24,6 +24,11 @@ const START_TIMEOUT_MS = 60_000;
 const START_BUSY_RETRIES = 6;
 const START_BUSY_DELAY_MS = 250;
 const ANSWERABLE_KINDS = new Set(["question", "review", "permission", "plan", "trust"]);
+/**
+ * The agents ħares lists and may start. Claude is the default; Codex and OpenCode run agent reviews
+ * (agent-review.mjs). Their forms are not Claude's, so only a Claude pane takes an answer.
+ */
+export const SESSION_AGENTS = new Set(["claude", "codex", "opencode"]);
 
 export class StaleStateError extends HttpError {
   constructor(reason, message = STALE_MESSAGE) {
@@ -96,7 +101,7 @@ export function createGuard({ socket, request = herdrRequest, write = herdrWrite
     const { agents = [] } = await read("agent.list", {});
     const agent = agents.find((candidate) => candidate.pane_id === paneId);
     if (!agent) throw new StaleStateError("pane_gone");
-    if (agent.agent !== "claude") throw new StaleStateError("not_claude");
+    if (!SESSION_AGENTS.has(agent.agent)) throw new StaleStateError("not_an_agent");
     if (agent.terminal_id !== expect.terminalId) throw new StaleStateError("terminal_changed");
     if ((agent.agent_session?.value ?? null) !== expect.sessionId) throw new StaleStateError("session_changed");
     if (agent.agent_status !== expect.status) throw new StaleStateError("status_changed");
@@ -114,6 +119,13 @@ export function createGuard({ socket, request = herdrRequest, write = herdrWrite
     checkExpectation(expect);
     await checkProtocol();
     return confirmPane(paneId, expect);
+  }
+
+  /** An answer reads Claude's forms, so it goes to a Claude pane only. */
+  async function preflightClaude(paneId, expect) {
+    const agent = await preflight(paneId, expect);
+    if (agent.agent !== "claude") throw new StaleStateError("not_claude");
+    return agent;
   }
 
   return {
@@ -162,7 +174,7 @@ export function createGuard({ socket, request = herdrRequest, write = herdrWrite
         throw new HttpError(400, "An answer needs the form kind, the question and the option label");
       }
       if (expect?.status !== "blocked") throw new StaleStateError("not_blocked");
-      await preflight(paneId, expect);
+      await preflightClaude(paneId, expect);
       const screen = await read("pane.read", { pane_id: paneId, source: "visible" });
       const form = parseScreen(screen?.read?.text ?? "");
       if (!ANSWERABLE_KINDS.has(form.kind)) throw new StaleStateError("screen_unreadable");
@@ -193,7 +205,7 @@ export function createGuard({ socket, request = herdrRequest, write = herdrWrite
         throw new HttpError(400, "A multi-select answer needs the question and at least one option label");
       }
       if (expect?.status !== "blocked") throw new StaleStateError("not_blocked");
-      await preflight(paneId, expect);
+      await preflightClaude(paneId, expect);
       const form = await freshForm(paneId);
       if (form.kind !== "question" || !form.multiSelect) throw new StaleStateError("form_changed");
       if (squash(form.question) !== squash(answer.question)) throw new StaleStateError("question_changed");
@@ -218,7 +230,7 @@ export function createGuard({ socket, request = herdrRequest, write = herdrWrite
         throw new HttpError(400, "A typed answer needs the question and one line of text");
       }
       if (expect?.status !== "blocked") throw new StaleStateError("not_blocked");
-      await preflight(paneId, expect);
+      await preflightClaude(paneId, expect);
       const form = await freshForm(paneId);
       if (form.kind !== "question" || form.multiSelect) throw new StaleStateError("form_changed");
       if (squash(form.question) !== squash(answer.question)) throw new StaleStateError("question_changed");
@@ -241,12 +253,13 @@ export function createGuard({ socket, request = herdrRequest, write = herdrWrite
     },
 
     /**
-     * Start Claude in a new tab of the ħares-owned workspace (created once, labelled
-     * "ħares"). Never splits a pane the person has open. Returns
+     * Start an agent (Claude unless `kind` names one of SESSION_AGENTS) in a new tab of the ħares-owned
+     * workspace (created once, labelled "ħares"). Never splits a pane the person has open. Returns
      * {paneId, workspaceId, name, state: "started"|"needs_trust", argv?}.
      */
-    async startSession({ cwd, args = [], label }) {
+    async startSession({ cwd, args = [], label, kind = "claude" }) {
       if (typeof cwd !== "string" || !path.isAbsolute(cwd)) throw new HttpError(400, "A session starts in an absolute folder");
+      if (!SESSION_AGENTS.has(kind)) throw new HttpError(400, `A session runs one of: ${[...SESSION_AGENTS].join(", ")}`);
       if (!Array.isArray(args) || args.some((arg) => typeof arg !== "string")) throw new HttpError(400, "Arguments must be strings");
       await checkProtocol();
       const { workspaceId, unusedPaneId } = await ensureOwnedWorkspace(cwd);
@@ -261,7 +274,7 @@ export function createGuard({ socket, request = herdrRequest, write = herdrWrite
       // live at gate 1). Retry a few times, then give up with herdr's own error.
       for (let attempt = 1; ; attempt += 1) {
         try {
-          const started = await send("agent.start", { name, kind: "claude", pane_id: paneId, args, timeout_ms: START_TIMEOUT_MS });
+          const started = await send("agent.start", { name, kind, pane_id: paneId, args, timeout_ms: START_TIMEOUT_MS });
           return { paneId, workspaceId, name, state: "started", argv: started?.argv ?? null };
         } catch (error) {
           // A new folder opens Claude's trust dialog first; it shows up as a blocked pane to answer.

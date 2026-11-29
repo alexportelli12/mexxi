@@ -4,7 +4,7 @@ import { actionsFor, awaitingReply, checksAria, conversation, countFor, effectiv
 const pr = (over: Partial<PrSummary>): PrSummary => ({
   repo: 'thats-fair', number: 1, title: 't', url: 'https://github.com/x/y/pull/1', author: 'alex', bot: false, draft: false,
   createdAt: '2026-01-01T00:00:00Z', additions: 1, deletions: 1, groups: ['review'], checks: ['pass', 'pass'], failureNote: null,
-  ciRunId: null, unresolvedThreads: 0, bump: null, docsOnly: false, headSha: 'abcdef1234567', headRef: 'agent/x', baseRef: 'main',
+  checksUnknown: null, ciRunId: null, unresolvedThreads: 0, bump: null, docsOnly: false, headSha: 'abcdef1234567', headRef: 'agent/x', baseRef: 'main',
   commits: 6, deployWorkflow: null, session: null, ...over,
 });
 
@@ -74,6 +74,20 @@ describe('the status line under a title', () => {
     expect(statusOf(pr({ unresolvedThreads: null }))).toEqual({ text: 'Checks passed', tone: 'good' });
     expect(fixAsk(pr({ unresolvedThreads: null }))).toBeUndefined();
     expect(actionsFor(pr({ unresolvedThreads: null })).second).toBeNull();
+  });
+
+  it('never says checks passed when GitHub did not return the checks, which an empty list used to read as', () => {
+    const unread = pr({ checks: [], checksUnknown: "GitHub didn't return the checks: GitHub answered 403 for /repos/x/y/actions/runs." });
+    expect(statusOf(unread)).toEqual({ text: 'Checks unknown', tone: 'warn' });
+    expect(statusOf({ ...unread, bump: 'minor' }).text).toBe('Minor, checks unknown');
+  });
+
+  it('says no checks ran, not passed, for a pull request no check reported on', () => {
+    expect(statusOf(pr({ checks: [] }))).toEqual({ text: 'No checks ran', tone: 'neutral' });
+  });
+
+  it('still reports a failure GitHub did return ahead of checks it could not read', () => {
+    expect(statusOf(pr({ checks: ['fail'], checksUnknown: 'x' })).tone).toBe('bad');
   });
 
   it('says docs only when nothing else needs saying', () => {

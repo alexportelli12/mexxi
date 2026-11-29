@@ -186,6 +186,22 @@ test("on an ask-only repository the web app refuses a session, a command, an iss
   assert.equal((await startRun(server)).status, 201, "ask, which the repository allows, still starts");
 });
 
+// Break caught: /irrevedi started through the generic command path (the web app's "start a command" or MCP's
+// start_run), which skips the audited review button and its comment-only agent launch (decision 0029).
+test("/irrevedi is refused as a generic command on the web app and the run route, while other commands still start", async (t) => {
+  const { loadCommandNames } = await import("../lib/sessions.mjs");
+  const names = loadCommandNames();
+  assert.ok(names.includes("wettaq") && !names.includes("irrevedi"), names.join(", "));
+  const { server, fake } = await boot(t);
+  const url = "https://github.com/acme/widgets/pull/12";
+  assert.equal((await request(server, "POST", "/api/sessions", { body: { repo: "my-app", kind: "command", command: "irrevedi", args: url } })).status, 400);
+  assert.match(lastRejected(server).detail, /^400 Invalid command/);
+  assert.equal((await startRun(server, { action: "command", command: "irrevedi", task: url })).status, 400);
+  assert.deepEqual([lastRejected(server).action, lastRejected(server).detail], ["POST /api/runs", "400 Invalid command."]);
+  assert.equal(fake.writes().length, 0, "nothing reached herdr");
+  assert.equal((await startRun(server, { action: "command", command: "wettaq", task: "do it" })).status, 201);
+});
+
 test("an unlisted repo or action, an extra field, and over-length input are 400 and audited", async (t) => {
   const { server, fake } = await boot(t, { actions: ["ask"], limits: { taskMaxChars: 20, inputMaxChars: 10 } });
   const cases = [

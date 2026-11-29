@@ -4,7 +4,9 @@ import { now } from '../../core/clock';
 import { relativeTime } from '../../core/time';
 import { GithubApi } from './github-api';
 import type { PrDetail, ReviewEvent } from './models';
+import { agentReviewed } from './agent-review-logic';
 import { awaitingReply, conversation, fixAsk, openedLine, statusOf } from './pr-logic';
+import { AgentReviewSheet } from './ui/agent-review-sheet';
 import { CheckSquares } from './ui/check-squares';
 import { CommentCard } from './ui/comment-card';
 import { GhTabs } from './ui/gh-tabs';
@@ -21,7 +23,7 @@ type TabKey = 'description' | 'comments' | 'files' | 'checks';
 /** One pull request: description, conversation, checks, readiness and files, with merge and review. */
 @Component({
   selector: 'hares-pr-detail-page',
-  imports: [RouterLink, CheckSquares, CommentCard, GhTabs, MergeSheet, Prose, ReviewSheet, Skeleton, ThreadCard, TopBar],
+  imports: [RouterLink, AgentReviewSheet, CheckSquares, CommentCard, GhTabs, MergeSheet, Prose, ReviewSheet, Skeleton, ThreadCard, TopBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <hares-top-bar [title]="pr() ? '#' + pr()!.number + ' ' + pr()!.title : 'Pull request'" back="/prs" backLabel="Back to pull requests" [heading]="false">
@@ -51,6 +53,12 @@ type TabKey = 'description' | 'comments' | 'files' | 'checks';
           @if (p.draft) { <p class="opened">It is a draft.</p> }
           @if (p.session; as session) {
             <a class="session" [routerLink]="['/s', session.id]"><span class="dot" [class]="session.state" aria-hidden="true"></span>Session: {{ session.title }}</a>
+          }
+          @if (p.state === 'open') {
+            <div class="agent-row gh-m">
+              <button type="button" class="gh-btn" (click)="askingAgent.set(true)">Ask an agent to review</button>
+              @if (reviewedByAgent()) { <button type="button" class="gh-btn" [disabled]="starting()" (click)="addressReview()">Address review</button> }
+            </div>
           }
         </section>
 
@@ -95,6 +103,12 @@ type TabKey = 'description' | 'comments' | 'files' | 'checks';
                 <button type="button" class="gh-btn" (click)="openReview('COMMENT')">Review</button>
                 <button type="button" class="gh-btn" [disabled]="starting()" (click)="fix()">Fix in a session</button>
               </div>
+              @if (p.state === 'open') {
+                <div class="pair">
+                  <button type="button" class="gh-btn" (click)="askingAgent.set(true)">Ask an agent to review</button>
+                  @if (reviewedByAgent()) { <button type="button" class="gh-btn" [disabled]="starting()" (click)="addressReview()">Address review</button> }
+                </div>
+              }
               @if (p.previewUrl) { <a class="out" [href]="p.previewUrl" target="_blank" rel="noopener noreferrer">Open the preview deploy</a> }
             </div>
 
@@ -107,7 +121,8 @@ type TabKey = 'description' | 'comments' | 'files' | 'checks';
                   <div class="line"><span class="gh-sq" [class]="check.state" aria-hidden="true"></span><span class="grow">{{ check.name }}<span class="gh-sr">, {{ check.state === 'pass' ? 'passed' : check.state === 'fail' ? 'failed' : 'running' }}</span></span><span class="gh-faint">{{ check.duration }}</span></div>
                 }
               }
-              @if (p.checkRuns.length === 0) { <p class="gh-empty none">No checks ran.</p> }
+              @if (p.checksUnknown) { <p class="gh-empty none">Checks unknown. {{ p.checksUnknown }}</p> }
+              @else if (p.checkRuns.length === 0) { <p class="gh-empty none">No checks ran.</p> }
 
               <div class="gh-sub ready"><h2 class="side-h">Merge readiness</h2><span [class]="'gh-faint ' + (p.readiness.ready ? 'tone-good' : 'tone-warn')">{{ p.readiness.ready ? 'Ready' : 'Not ready' }}</span></div>
               @for (rule of p.readiness.checks; track rule.name) {
@@ -135,6 +150,7 @@ type TabKey = 'description' | 'comments' | 'files' | 'checks';
         </div>
 
         <hares-gh-merge-sheet [pr]="merging() ? p : null" (dismissed)="merging.set(false)" (merged)="merged()" />
+        <hares-gh-agent-review-sheet [open]="askingAgent()" [repo]="p.repo" [number]="p.number" (dismissed)="askingAgent.set(false)" />
         <hares-gh-review-sheet [open]="reviewOpen()" [repo]="p.repo" [number]="p.number" [preset]="reviewKind()" (dismissed)="closeReview()" (posted)="reviewPosted()" />
       } @else {
         <hares-skeleton shape="detail" [count]="3" />
@@ -159,6 +175,12 @@ export class PrDetailPage {
   protected readonly reviewOpen = linkedSignal(() => this.view() === 'review');
   protected readonly reviewKind = signal<ReviewEvent>('COMMENT');
   protected readonly merging = signal(false);
+  protected readonly askingAgent = signal(false);
+  /** An agent's review (signed by the review command) is on the pull request, so a session can address it. */
+  protected readonly reviewedByAgent = computed(() => {
+    const p = this.pr();
+    return !!p && agentReviewed(p);
+  });
   protected readonly starting = signal(false);
   protected readonly draft = signal('');
   protected readonly commenting = signal(false);
@@ -166,7 +188,7 @@ export class PrDetailPage {
   protected readonly states = computed(() => this.pr()?.checkRuns.map((c) => c.state) ?? []);
   protected readonly status = computed(() => {
     const p = this.pr();
-    return statusOf({ checks: this.states(), failureNote: p?.failureNote ?? null, unresolvedThreads: p?.unresolvedThreads ?? 0, bump: p?.bump ?? null, docsOnly: p?.docsOnly ?? false });
+    return statusOf({ checks: this.states(), failureNote: p?.failureNote ?? null, checksUnknown: p?.checksUnknown ?? null, unresolvedThreads: p?.unresolvedThreads ?? 0, bump: p?.bump ?? null, docsOnly: p?.docsOnly ?? false });
   });
   protected readonly opened = computed(() => {
     const p = this.pr();
@@ -198,15 +220,18 @@ export class PrDetailPage {
   });
   protected readonly checkTone = computed(() => {
     const states = this.states();
-    return states.includes('fail') ? 'bad' : states.includes('pending') ? 'neutral' : 'good';
+    if (states.includes('fail')) return 'bad';
+    if (this.pr()?.checksUnknown) return 'warn';
+    return states.includes('pending') || states.length === 0 ? 'neutral' : 'good';
   });
   protected readonly checkSummary = computed(() => {
     const states = this.states();
     const failed = states.filter((s) => s === 'fail').length;
     const pending = states.filter((s) => s === 'pending').length;
     if (failed) return `${failed} failed`;
+    if (this.pr()?.checksUnknown) return 'Unknown';
     if (pending) return `${pending} running`;
-    return `${states.length} passed`;
+    return states.length ? `${states.length} passed` : 'None';
   });
 
   private loads = 0;
@@ -266,6 +291,21 @@ export class PrDetailPage {
     try {
       const id = await this.api.startFromPr(p.repo, p.number, fixAsk({ checks: this.states(), unresolvedThreads: p.unresolvedThreads }));
       await this.router.navigate(['/s', id]);
+    } catch (error) {
+      this.actionError.set(error instanceof Error ? error.message : 'Could not start a session.');
+    } finally {
+      this.starting.set(false);
+    }
+  }
+
+  /** The build command on this pull request, asked to address its review comments: it reads the agent's review and updates the same PR. */
+  protected async addressReview(): Promise<void> {
+    const p = this.pr();
+    if (!p) return;
+    this.actionError.set(null);
+    this.starting.set(true);
+    try {
+      await this.router.navigate(['/s', await this.api.startFromPr(p.repo, p.number, 'review-comments')]);
     } catch (error) {
       this.actionError.set(error instanceof Error ? error.message : 'Could not start a session.');
     } finally {

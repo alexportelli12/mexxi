@@ -3,6 +3,7 @@ import { RouterLink } from '@angular/router';
 import { now } from '../../core/clock';
 import { Icon } from '../../ui/icon';
 import { Skeleton } from '../../ui/skeleton';
+import { StartButton } from '../../ui/start-button';
 import { TopBar } from '../../ui/top-bar';
 import { historyAria, paddedHistory, progress, repoState, runLine, runWhen, shortLine, sortRepos, summarise, tally } from './ci-logic';
 import { GithubApi } from './github-api';
@@ -16,11 +17,11 @@ import type { CiRepo } from './models';
  */
 @Component({
   selector: 'hares-ci-page',
-  imports: [Icon, RouterLink, Skeleton, TopBar],
+  imports: [Icon, RouterLink, Skeleton, StartButton, TopBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <hares-top-bar title="CI" [heading]="false">
-      <a actions routerLink="/start" aria-label="Start a session" class="inline-flex size-11 items-center justify-center rounded-full bg-amber text-on-amber no-underline"><hares-icon name="plus" [size]="22" /></a>
+      <hares-start-button actions />
     </hares-top-bar>
     <div class="gh-page">
       @if (repos() === null && !error()) {

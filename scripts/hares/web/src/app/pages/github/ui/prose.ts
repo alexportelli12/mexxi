@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, input, signal, viewChild } from '@angular/core';
 import { Lightbox, type LightboxImage } from '../../../ui/lightbox';
-import { prepareHtml } from '../render-html';
+import { imageOrigin, prepareHtml } from '../render-html';
 
 const SVG = 'http://www.w3.org/2000/svg';
 
@@ -158,6 +158,27 @@ export class Prose {
       (link ?? image).replaceWith(button);
       button.append(image);
     }
+    for (const image of images) this.fallback(image);
     this.shots.set(shots);
+  }
+
+  /** An image GitHub won't send becomes a tappable line that opens it on GitHub, so a table row is never left blank. */
+  private fallback(image: HTMLImageElement): void {
+    const swap = () => {
+      const holder = image.closest('.gh-shot') ?? image;
+      const figure = holder.parentElement?.tagName === 'FIGURE' ? holder.parentElement : null;
+      const link = document.createElement('a');
+      link.className = 'gh-shot-missing';
+      link.href = imageOrigin(image.getAttribute('src') ?? '');
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      const alt = image.getAttribute('alt') ?? '';
+      link.textContent = `${alt || 'This image'} couldn’t load here. Open it on GitHub.`;
+      // A caption would repeat the alt text the link now says.
+      figure?.querySelector('figcaption')?.remove();
+      holder.replaceWith(link);
+    };
+    // Loading starts when the markup lands, and its error event comes later, so the listener is in time.
+    image.addEventListener('error', swap, { once: true });
   }
 }

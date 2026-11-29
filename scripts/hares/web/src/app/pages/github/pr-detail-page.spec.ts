@@ -4,6 +4,7 @@ import { GithubApi } from './github-api';
 import type { PrDetail } from './models';
 import { PrDetailPage } from './pr-detail-page';
 import { prDetail } from './testing';
+import { reviewCommand } from '../../words';
 
 const thread = { id: 501, path: 'src/a.ts', line: 84, resolved: false, outdated: false, comments: [
   { id: 501, author: 'alex', mine: true, createdAt: '2026-06-10T10:00:00Z', bodyHtml: '<p>Should the log rotate?</p>' },
@@ -132,5 +133,26 @@ describe('PrDetailPage', () => {
     await settle();
     expect(api.review).not.toHaveBeenCalled();
     expect(sheet.querySelector('[role="alert"]')?.textContent).toBe('Write a few words first.');
+  });
+
+  // Break caught: Address review shows before any agent reviewed, or starts something other than the build command on the review comments.
+  it('offers Address review only once a signed agent review is on the PR, and starts a session on its review comments', async () => {
+    const before = await render({ comments: [general] });
+    expect(before.button('Address review')).toBeUndefined();
+    expect(before.button('Ask an agent to review')).toBeDefined();
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ imports: [PrDetailPage], providers: [provideRouter([]), { provide: GithubApi, useValue: api }] });
+    const signed = { ...general, id: 881, bodyHtml: `<p>Two findings.</p><p>— ${reviewCommand}, Codex</p>` };
+    const after = await render({ comments: [general, signed] });
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    after.button('Address review').click();
+    await after.settle();
+    expect(api.startFromPr).toHaveBeenCalledExactlyOnceWith('eduline-ai-shop', 231, 'review-comments');
+    expect(navigate).toHaveBeenCalledWith(['/s', 'sess-3']);
+  });
+
+  // Break caught: a merged or closed pull request still offers to start a review nobody can act on.
+  it('offers an agent review only on an open pull request', async () => {
+    expect((await render({ state: 'merged' })).button('Ask an agent to review')).toBeUndefined();
   });
 });

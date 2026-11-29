@@ -31,6 +31,8 @@ export interface PrSummary {
   checks: CheckState[];
   /** Why checks failed, in the server's words ("verify:ci failed at lint"); null when none failed or it is unknown. */
   failureNote: string | null;
+  /** Why the checks couldn't be read, in the server's words; null when they were read. Unknown is never shown as passed. */
+  checksUnknown: string | null;
   /** A workflow run whose failed jobs can be rerun; null when there is none. */
   ciRunId: number | null;
   /** Review threads still open (GitHub's isResolved is false); null when the server could not tell. */
@@ -175,3 +177,15 @@ export interface CiRepo {
 export type ReviewEvent = 'COMMENT' | 'REQUEST_CHANGES' | 'APPROVE';
 /** What a session started from a pull request should do first. */
 export type SessionAsk = 'review-comments' | 'failing-check';
+
+/** The coding agents "Ask an agent to review" names: Claude Code, Codex, OpenCode and Antigravity. */
+export type ReviewAgentId = 'claude' | 'codex' | 'opencode' | 'agy';
+
+/** One agent, as this machine has it. Only an available one can review; reason says why another can't. */
+export interface ReviewAgent {
+  id: ReviewAgentId;
+  name: string;
+  installed: boolean;
+  available: boolean;
+  reason: string | null;
+}

@@ -1,4 +1,4 @@
-// The herdr session adapter: a cache of every Claude pane herdr knows, kept fresh
+// The herdr session adapter: a cache of every Claude pane herdr knows (and Codex and OpenCode panes, which run reviews), kept fresh
 // by one subscription, with reads (screen, explain) and the guard for anything
 // that acts on a pane. This module is the only importer of guard.mjs.
 //
@@ -9,7 +9,7 @@
 // protocol pin), session.snapshot, then a fresh subscription.
 import { HERDR_PROTOCOL, herdrRequest, herdrSubscribe } from "./client.mjs";
 import { createSubscription, PANE_EVENT_KINDS } from "./events.mjs";
-import { createGuard } from "./guard.mjs";
+import { createGuard, SESSION_AGENTS } from "./guard.mjs";
 
 const DEBOUNCE_MS = 150;
 const BACKOFF = { minMs: 500, maxMs: 10_000 };
@@ -17,6 +17,7 @@ const BACKOFF = { minMs: 500, maxMs: 10_000 };
 function toPane(agent) {
   return {
     paneId: agent.pane_id,
+    agent: agent.agent,
     terminalId: agent.terminal_id,
     workspaceId: agent.workspace_id,
     tabId: agent.tab_id,
@@ -105,7 +106,7 @@ export function createHerdrAdapter({
 
   function applyAgents(agents) {
     const next = new Map();
-    for (const agent of agents ?? []) if (agent.agent === "claude") next.set(agent.pane_id, toPane(agent));
+    for (const agent of agents ?? []) if (SESSION_AGENTS.has(agent.agent)) next.set(agent.pane_id, toPane(agent));
     const changed = [];
     for (const [paneId, pane] of next) if (!panes.has(paneId) || !samePane(panes.get(paneId), pane)) changed.push(paneId);
     for (const paneId of panes.keys()) if (!next.has(paneId)) changed.push(paneId);

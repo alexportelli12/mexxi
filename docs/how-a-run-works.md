@@ -7,7 +7,7 @@ sources:
   - scripts/ibni/commands/**
   - scripts/ibni/lib/lock.mjs
   - scripts/ibni/lib/scope.mjs
-reviewed: 2026-11-28
+reviewed: 2026-11-29
 ---
 
 # How a run works

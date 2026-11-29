@@ -38,6 +38,7 @@
 @media (max-width:420px){.gh-tabs.seg .gh-chip{font-size:13.5px;gap:3px}}
 .gh-tabs.seg .gh-chip[aria-selected=true],.gh-tabs.seg .gh-chip[aria-checked=true]{background:var(--raised);color:var(--text)}
 .gh-sqs{display:inline-flex;gap:2px;min-width:38px;flex:none}
+.gh-shot-missing{display:inline-flex;align-items:center;min-height:44px;padding:8px 12px;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:14px;line-height:1.35;text-decoration:underline}
 .gh-sq{width:8px;height:8px;border-radius:2px;background:var(--teal)}
 .gh-sq.fail{background:var(--red)}
 .gh-sq.pending{background:var(--amber)}
@@ -192,6 +193,9 @@ hares-pr-detail-page .barfix .row{display:flex;gap:8px}
 hares-pr-detail-page .bar-big{flex:1;min-height:54px;border-radius:16px;font-size:16px}
 hares-pr-detail-page .primary.bar-big{font-size:16.5px}
 hares-pr-detail-page .grow2{flex:1.2}
+/* Ask an agent to review, and Address review once it has: under the intro on a phone, in the rail on desktop. */
+hares-pr-detail-page .agent-row{margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;align-self:stretch}
+hares-pr-detail-page .agent-row .gh-btn{flex:1 1 auto;min-height:46px;border-radius:14px;font-weight:500;font-size:15px}
 @media (min-width:1024px){
   hares-pr-detail-page .topbar{margin:0}
   hares-pr-detail-page .intro{padding-top:8px;gap:8px}
@@ -372,6 +376,23 @@ hares-gh-merge-sheet .sha{margin:8px 0 0;font-size:13.5px;line-height:1.45;color
 hares-gh-merge-sheet .big{width:100%;min-height:52px;border-radius:16px;font-size:16px}
 hares-gh-merge-sheet .primary.big{margin-top:24px;min-height:56px;font-size:16.5px}
 hares-gh-merge-sheet .ghost.big{margin-top:8px}
+
+/* hares-gh-agent-review-sheet */
+hares-gh-agent-review-sheet .lede{margin:8px 0 0;font-size:15px;line-height:1.45;color:var(--muted)}
+hares-gh-agent-review-sheet .lede:focus-visible{outline:none}
+hares-gh-agent-review-sheet .label{display:block;margin:16px 0 8px;padding:0;font-size:14.5px;font-weight:600;color:var(--text)}
+hares-gh-agent-review-sheet .agents{margin:16px 0 0;padding:0;border:0;min-width:0;display:flex;flex-direction:column;gap:6px}
+hares-gh-agent-review-sheet .agents .label{margin:0 0 2px}
+hares-gh-agent-review-sheet .agent{display:flex;align-items:center;gap:12px;min-height:52px;padding:8px 14px;box-sizing:border-box;border-radius:14px;border:1px solid var(--line);background:var(--bg);cursor:pointer}
+hares-gh-agent-review-sheet .agent:has(input:checked){border-color:var(--amber)}
+hares-gh-agent-review-sheet .agent.off{cursor:not-allowed}
+hares-gh-agent-review-sheet .agent.off .name{color:var(--muted)}
+hares-gh-agent-review-sheet .agent input{flex:none;width:20px;height:20px;margin:0;accent-color:var(--amber)}
+hares-gh-agent-review-sheet .text{display:flex;flex-direction:column;gap:2px;min-width:0}
+hares-gh-agent-review-sheet .name{font-size:15.5px;font-weight:500}
+hares-gh-agent-review-sheet .why{font-size:13.5px;line-height:1.35;color:var(--faint)}
+hares-gh-agent-review-sheet textarea{display:block;width:100%;box-sizing:border-box}
+hares-gh-agent-review-sheet .go{width:100%;margin-top:20px;min-height:52px;border-radius:16px;font-size:16px}
 
 /* hares-gh-review-sheet */
 hares-gh-review-sheet .kinds{display:block;margin-top:16px}

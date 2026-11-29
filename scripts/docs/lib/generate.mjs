@@ -75,6 +75,11 @@ const CLI_GROUPS = [
     text: "You might run these yourself now and then, to see what a run left behind or to continue a pull request from a new session.",
     names: ["list", "info", "cleanup", "stats", "adopt"],
   },
+  {
+    title: "Reviews",
+    text: "`/irrevedi` and ħares run `review` to give an agent review of a pull request its own worktree at the pull request's head, with no branch. `cleanup` removes it once the pull request has merged or closed.",
+    names: ["review"],
+  },
 ];
 
 export class DocsError extends Error {}

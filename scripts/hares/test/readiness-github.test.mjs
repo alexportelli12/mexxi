@@ -22,7 +22,10 @@ const GITHUB_CHECKS = ["verify-in-ci", "reviewed-head", "ci-green", "no-flaky-ch
 const REVIEWED = { review: { rounds: 1, findings: 1, accepted: 1, history: [{ findings: 1, open: 0, accepted: 1, headSha: HEAD }] } };
 
 /** A fake api.github.com for example/my-app, serving pull request 7 that passes every check. */
-function fakeGithub({ patch = "@@ -1 +1 @@\n-old\n+new", fail = {}, reviews = [] } = {}) {
+/** A verify job as GitHub Actions reports it: one job of workflow run 500, on the head commit. */
+const verifyJob = (over = {}) => ({ id: 7001, run_id: 500, run_attempt: 1, name: "verify", head_sha: HEAD, status: "completed", conclusion: "success", html_url: "https://github.com/example/my-app/actions/runs/500/job/7001", ...over });
+
+function fakeGithub({ patch = "@@ -1 +1 @@\n-old\n+new", fail = {}, reviews = [], jobs = [verifyJob()] } = {}) {
   const state = { head: HEAD, patch };
   const calls = [];
   const json = (body, init = {}) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json", ...init.headers }, ...init });
@@ -31,7 +34,12 @@ function fakeGithub({ patch = "@@ -1 +1 @@\n-old\n+new", fail = {}, reviews = []
     "/repos/example/my-app/pulls/7": () => pull(7),
     "/repos/example/my-app/pulls/8": () => pull(8),
     "/repos/example/my-app/contents/.mexxi.json": () => json({ content: Buffer.from(JSON.stringify({ ciCheck: "verify" })).toString("base64") }),
-    [`/repos/example/my-app/commits/${HEAD}/check-runs`]: () => json({ total_count: 1, check_runs: [{ id: 1, name: "verify", app: { id: 15368 }, head_sha: HEAD, status: "completed", conclusion: "success" }] }),
+    // A fine-grained token can read Actions, not check runs (GitHub serves those to GitHub Apps only).
+    "/repos/example/my-app/actions/runs": (url) => json(url.searchParams.get("head_sha") === state.head
+      ? { total_count: 1, workflow_runs: [{ id: 500, name: "CI", head_sha: state.head, status: "completed", conclusion: "success", html_url: "https://github.com/example/my-app/actions/runs/500" }] }
+      : { total_count: 0, workflow_runs: [] }),
+    "/repos/example/my-app/actions/runs/500/jobs": () => json({ total_count: jobs.length, jobs }),
+    [`/repos/example/my-app/commits/${HEAD}/check-runs`]: () => new Response(JSON.stringify({ message: "Resource not accessible by personal access token" }), { status: 403 }),
     [`/repos/example/my-app/commits/${HEAD}/statuses`]: () => json([]),
     "/repos/example/my-app/branches/main": () => json({ name: "main", protection: { enabled: true, required_status_checks: { contexts: ["verify"], checks: [{ context: "verify" }] } } }),
     "/repos/example/my-app/rules/branches/main": () => json([]),
@@ -98,7 +106,7 @@ test("without the GitHub data source, readiness is not ready and every GitHub ch
   for (const name of GITHUB_CHECKS) {
     const entry = readiness.checks.find((check) => check.name === name);
     assert.equal(entry.pass, false, name);
-    assert.match(entry.detail, /^Can't tell: The GitHub data source isn't set up\. Run hares github-token set/, name);
+    assert.match(entry.detail, /^Can't tell: No GitHub token is stored for example\. Run hares github-token set --owner example /, name);
   }
   assert.equal(readiness.checks.find((check) => check.name === "run-completed").pass, true, "what hares recorded itself is still checked");
   assert.equal(github.calls.length, 0);
@@ -181,11 +189,34 @@ test("a repository that is not in the config is never read: its pull request can
 });
 
 test("a GitHub endpoint that fails leaves the checks that need it failing with GitHub's answer", async (t) => {
-  const { service } = boot(t, { github: fakeGithub({ fail: { [`/repos/example/my-app/commits/${HEAD}/check-runs`]: 500 } }) });
+  const { service } = boot(t, { github: fakeGithub({ fail: { "/repos/example/my-app/actions/runs": 500 } }) });
   const readiness = await service.forPr(target);
   assert.equal(readiness.ready, false);
-  assert.match(detailOf(readiness, "verify-in-ci"), /^Can't tell: GitHub answered 500 for \/repos\/example\/my-app\/commits\/c+\/check-runs/);
+  assert.match(detailOf(readiness, "verify-in-ci"), /^Can't tell: GitHub answered 500 for \/repos\/example\/my-app\/actions\/runs/);
+  assert.match(detailOf(readiness, "ci-green"), /^Can't tell: /);
   assert.equal(readiness.checks.find((entry) => entry.name === "not-draft").pass, true, "the pull request itself was still read");
+});
+
+test("readiness reads CI from Actions jobs, which a fine-grained token can read, so a green verify job passes verify-in-ci and ci-green", async (t) => {
+  const { service } = boot(t);
+  const readiness = await service.forPr(target);
+  assert.equal(readiness.checks.find((entry) => entry.name === "verify-in-ci").pass, true, detailOf(readiness, "verify-in-ci"));
+  assert.equal(readiness.checks.find((entry) => entry.name === "ci-green").pass, true, detailOf(readiness, "ci-green"));
+});
+
+test("a verify job that went green only on its second attempt fails no-flaky-checks", async (t) => {
+  const jobs = [verifyJob({ conclusion: "failure" }), verifyJob({ id: 7002, run_attempt: 2, html_url: "https://github.com/example/my-app/actions/runs/500/job/7002" })];
+  const { service } = boot(t, { github: fakeGithub({ jobs }) });
+  const readiness = await service.forPr(target);
+  assert.equal(readiness.checks.find((entry) => entry.name === "verify-in-ci").pass, true, "the newest attempt is the verdict");
+  assert.match(detailOf(readiness, "no-flaky-checks"), /^Green only after a rerun on c{7}: verify\.$/);
+});
+
+test("a verify job still running is not green: verify-in-ci and ci-green both fail", async (t) => {
+  const { service } = boot(t, { github: fakeGithub({ jobs: [verifyJob({ status: "in_progress", conclusion: null })] }) });
+  const readiness = await service.forPr(target);
+  assert.match(detailOf(readiness, "verify-in-ci"), /still running/);
+  assert.match(detailOf(readiness, "ci-green"), /still running: verify/);
 });
 
 test("a repository with no .mexxi.json on its base branch names no CI check that runs verify, so verify-in-ci fails", async (t) => {
@@ -246,4 +277,12 @@ test("hares github-token set stores a fine-grained token readable only by you, a
   process.exitCode = before;
   await runGithubToken(["remove", "--state-dir", stateDir], { stderr });
   assert.throws(() => readGithubToken(stateDir), /isn't set up/);
+
+  // A token for one owner is kept apart, used for that owner only, and removed on its own.
+  await runGithubToken(["set", "--owner", "fabbrika-malta", "--state-dir", stateDir], { stdin: Readable.from([`${TOKEN}\n`]), stderr });
+  assert.equal(statSync(githubTokenFile(stateDir, "fabbrika-malta")).mode & 0o777, 0o600);
+  assert.equal(readGithubToken(stateDir, "fabbrika-malta"), TOKEN);
+  assert.throws(() => readGithubToken(stateDir, "example"), /No GitHub token is stored for example\. Run hares github-token set --owner example /);
+  await runGithubToken(["remove", "--owner", "fabbrika-malta", "--state-dir", stateDir], { stderr });
+  assert.throws(() => readGithubToken(stateDir, "fabbrika-malta"), /No GitHub token is stored for fabbrika-malta/);
 });
