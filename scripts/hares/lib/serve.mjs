@@ -218,10 +218,13 @@ export async function startServer({
     notify: () => {},
   });
   let readiness = null;
+  let stream = null;
   const board = createGithubBoard({
     settings, stateDir, fetch: githubFetch,
     readiness: { forPr: (target) => readiness.forPr(target) },
     linkedSession: ({ repo, number }) => linkIndex?.sessionForPr(repo, number) ?? null,
+    // A repository whose answer changed is named on the live stream, and the open screen reloads it.
+    onChange: (repo) => stream?.publish("github", { repo }),
   });
   const links = createLinkResolver({
     slugFor: async (repo) => slugFor(repo),
@@ -241,11 +244,12 @@ export async function startServer({
     audit: ({ action, target, actor, outcome }) => audit(store, { actor: actor ?? "unknown", origin: "web", action, target, outcome }),
   });
   notifier = createNotifier({ store, push, settings, sessions, board, now, ...(notifyPollMs ? { pollMs: notifyPollMs } : {}), log });
-  const stream = createSessionStream({ sessions, now });
+  stream = createSessionStream({ sessions, now });
   const stopWatching = sessions.watch();
   await sessions.sync().catch((error) => log(`first session sync failed: ${error.message}`));
   const stopLinks = linkIndex.start();
   const stopNotify = notifier.start();
+  const stopBoard = board.start({ active: () => stream.clientCount() > 0 });
   // Activity keeps 90 days: purge once at start, then daily (the audit trigger refuses anything younger).
   const purge = () => {
     try {
@@ -287,6 +291,7 @@ export async function startServer({
       closed = true;
       clearInterval(purgeTimer);
       stopNotify();
+      stopBoard();
       stopLinks();
       stopWatching();
       stream.close();

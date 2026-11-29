@@ -1,4 +1,12 @@
-import type { CiRepo, CiRun, Issue, PrDetail, PrSummary } from './models';
+import { signal } from '@angular/core';
+import { Subject } from 'rxjs';
+import type { CiRepo, CiRun, GithubFreshness, Issue, PrDetail, PrSummary } from './models';
+
+/** What GithubApi keeps beside its calls, for a spec's stand-in: nothing known about freshness, no refresh running. */
+export const githubApiState = () => ({
+  freshness: signal<GithubFreshness | null>(null), refreshing: signal(false), refreshError: signal<string | null>(null),
+  changed: new Subject<void>(), refresh: async (): Promise<void> => undefined,
+});
 
 /** Builders for the specs: a complete record with the fields a test cares about overridden. */
 export const prSummary = (over: Partial<PrSummary> = {}): PrSummary => ({

@@ -258,11 +258,13 @@ export function createHandler({
     for (const name of repoNames()) {
       let listed;
       try {
-        listed = await needsBoard().listPrs(name);
+        // What the board holds, never a wait on GitHub: a repository still on its first read is named in freshness.
+        listed = await needsBoard().listPrs(name, { cachedOnly: true });
       } catch (error) {
         if (error instanceof HttpError && error.status === 503) throw error;
         continue; // one repository GitHub can't answer for doesn't hide the others
       }
+      if (!listed) continue;
       for (const item of Object.values(listed.pulls).flat()) all.push({ item, summary: webPr(item, linkIndex.session(item.sessionId)) });
     }
     return all.sort((a, b) => String(b.summary.createdAt ?? "").localeCompare(String(a.summary.createdAt ?? "")));
@@ -273,7 +275,8 @@ export function createHandler({
     const detail = await needsBoard().prDetail(repo, number, { sessionId });
     let summary = null;
     try {
-      const item = Object.values((await needsBoard().listPrs(repo)).pulls).flat().find((entry) => entry.number === number);
+      const listed = await needsBoard().listPrs(repo, { cachedOnly: true });
+      const item = listed ? Object.values(listed.pulls).flat().find((entry) => entry.number === number) : null;
       if (item) summary = { ...webPr(item, linkIndex.session(sessionId)), changedFiles: item.changedFiles ?? 0 };
     } catch { /* a closed pull request is not in the open list */ }
     return webPrDetail(detail, summary, linkIndex.session(sessionId));
@@ -414,7 +417,14 @@ export function createHandler({
     })],
 
     // --- GitHub: reads with the read-only token; writes only here, with a person's identity.
-    ["GET", "/api/prs", "none", async () => ({ prs: (await pullRequests()).map(({ summary }) => summary) })],
+    // Every GitHub list answers at once from what the board holds; github says which repositories are still loading,
+    // how old the answer is when that matters, and when GitHub's rate limit lets ħares read again.
+    ["GET", "/api/prs", "none", async () => ({ prs: (await pullRequests()).map(({ summary }) => summary), github: await needsBoard().freshness() })],
+    // A person's refresh (pull to refresh): reads every repository from GitHub now, and answers once each has.
+    ["POST", "/api/github/refresh", "refreshGithub", async () => {
+      await needsBoard().refreshAll();
+      return { body: { github: await needsBoard().freshness() } };
+    }],
     // An image from a description, fetched by the server (image-proxy.mjs): the token stays here.
     ["GET", "/api/image", "image", async ({ query }) => {
       if (!images) throw new HttpError(503, "Images from GitHub aren't set up for hares.");
@@ -475,7 +485,8 @@ export function createHandler({
       const repos = [];
       for (const name of repoNames()) {
         try {
-          const listed = await needsBoard().listIssues(name);
+          const listed = await needsBoard().listIssues(name, { cachedOnly: true });
+          if (!listed) continue;
           issues.push(...listed.issues.map((issue) => webIssue(issue, linkIndex.session(linkIndex.sessionForIssue(name, issue.number)))));
           repos.push({ repo: name, status: "ok", open: listed.issues.length, reason: null });
         } catch (error) {
@@ -483,7 +494,7 @@ export function createHandler({
           repos.push({ repo: name, status: "unavailable", open: 0, reason: error.message });
         }
       }
-      return { issues: issues.sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? ""))), repos };
+      return { issues: issues.sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? ""))), repos, github: await needsBoard().freshness() };
     }],
     // An issue in full, for its page in ħares; the linked session comes from the same evidence as the list's.
     ["GET", "/api/issues/:repo/:n", "none", async ({ params }) => {
@@ -526,13 +537,14 @@ export function createHandler({
       const repos = [];
       for (const name of repoNames()) {
         try {
-          repos.push(webCi(await needsBoard().ci(name)));
+          const ci = await needsBoard().ci(name, { cachedOnly: true });
+          if (ci) repos.push(webCi(ci));
         } catch (error) {
           if (error instanceof HttpError && error.status === 503) throw error;
           repos.push(ciUnavailable(name, error.message));
         }
       }
-      return { repos };
+      return { repos, github: await needsBoard().freshness() };
     }],
     ["POST", "/api/ci/:repo/:runId/rerun", "rerun", async ({ params, identity }) => {
       const repo = known(params.repo);

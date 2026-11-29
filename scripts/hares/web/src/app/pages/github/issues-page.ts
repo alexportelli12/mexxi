@@ -4,11 +4,12 @@ import { Icon } from '../../ui/icon';
 import { StartButton } from '../../ui/start-button';
 import { TopBar } from '../../ui/top-bar';
 import { IssuesPanel } from './ui/issues-panel';
+import { PullRefresh } from './ui/pull-refresh';
 
 /** Open issues across the configured repos; each opens its own page, and New issue writes one. */
 @Component({
   selector: 'hares-issues-page',
-  imports: [Icon, IssuesPanel, RouterLink, StartButton, TopBar],
+  imports: [Icon, IssuesPanel, PullRefresh, RouterLink, StartButton, TopBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <hares-top-bar title="Issues">
@@ -17,7 +18,7 @@ import { IssuesPanel } from './ui/issues-panel';
         <hares-start-button />
       </span>
     </hares-top-bar>
-    <div class="gh-page"><hares-issues-panel mode="page" /></div>
+    <div class="gh-page" haresPullRefresh><hares-issues-panel mode="page" /></div>
   `,
 })
 export class IssuesPage {}

@@ -1,25 +1,30 @@
-import { Injectable } from '@angular/core';
-import type { CiRepo, Issue, IssueDetail, Label, PrDetail, PrSummary, RepoIssues, ReviewAgent, ReviewAgentId, ReviewEvent, SessionAsk } from './models';
+import { Injectable, signal } from '@angular/core';
+import { Subject } from 'rxjs';
+import type { CiRepo, GithubFreshness, Issue, IssueDetail, Label, PrDetail, PrSummary, RepoIssues, ReviewAgent, ReviewAgentId, ReviewEvent, SessionAsk } from './models';
 
 /*
  * The server contract for the GitHub screens. Every call is same-origin JSON; a failure answers
  * { error: string } with a 4xx or 5xx status. Types are in ./models.ts. Repos are the configured
  * repo names (the path segment is URL-encoded); "n" is the pull request number.
  *
- * Reads (the read-only token):
- *   GET  /api/prs                      -> { prs: PrSummary[] }              open pull requests of every configured repo, newest first,
+ * Reads (the read-only token). The three lists answer at once from what the server last read from GitHub, which it
+ * refreshes in the background; each carries github: GithubFreshness (repos still loading, an old answer's time, a
+ * rate-limit wait). A repo whose answer changed is named by a "github" event on the live stream (core/live.ts).
+ *   GET  /api/prs                      -> { prs: PrSummary[], github }      open pull requests of every configured repo, newest first,
  *                                         each with its "groups" (review | ready | failing | bumps)
  *   GET  /api/prs/:repo/:n             -> { pr: PrDetail }                  description, threads, checks, files, readiness, linked session
- *   GET  /api/issues                   -> { issues: Issue[], repos: RepoIssues[] }  open issues (no pull requests), newest first, and for every
+ *   GET  /api/issues                   -> { issues: Issue[], repos: RepoIssues[], github }  open issues (no pull requests), newest first, and for every
  *                                         configured repo how many it has or why it couldn't be read
  *   GET  /api/issues/:repo/:n          -> { issue: IssueDetail }            description, labels, comments and the linked session
  *   GET  /api/repos/:repo/labels       -> { labels: Label[] }               the labels a new issue can take
- *   GET  /api/ci                       -> { repos: CiRepo[] }               every configured repo: its newest default-branch run and history,
+ *   GET  /api/ci                       -> { repos: CiRepo[], github }       every configured repo: its newest default-branch run and history,
  *                                         or status no-workflows / unavailable with the reason
  *   GET  /api/image?u=<url>            an image from a description, fetched by the server with the token (never sent here)
  *   POST /api/markdown                 { text } -> { html }                a preview, rendered as session messages are
  *   GET  /api/agents                   -> { agents: ReviewAgent[] }         Claude Code, Codex, OpenCode and Antigravity: installed here, and
  *                                         whether each can review (reason when not)
+ *
+ *   POST /api/github/refresh           {}  -> { github }                    reads every repo from GitHub now (pull to refresh); a read, so a POST only to keep it same-origin
  *
  * Writes (a person in the web app only; each is audited, none is offered over MCP):
  *   POST /api/prs/:repo/:n/review      { event: 'COMMENT' | 'REQUEST_CHANGES' | 'APPROVE', body: string, startSession?: boolean }
@@ -61,6 +66,14 @@ export class GithubApi {
    * place can be restored) while it reloads. Stale for a moment, never invented.
    */
   private readonly last = new Map<string, unknown>();
+  /** How current the last list read was; null before the first, or from a server that doesn't say. */
+  readonly freshness = signal<GithubFreshness | null>(null);
+  /** True while a refresh the person asked for is running. */
+  readonly refreshing = signal(false);
+  /** Why the last refresh the person asked for failed, in the server's words; null once one works. */
+  readonly refreshError = signal<string | null>(null);
+  /** Fires when GitHub data may have changed (a live "github" event, or a refresh): an open list reloads. */
+  readonly changed = new Subject<void>();
 
   /** The last list read for `key` (prs, issues, ci), or null before the first. */
   cached<T>(key: 'prs' | 'issues' | 'ci'): T | null {
@@ -93,9 +106,29 @@ export class GithubApi {
   }
 
   async prs(): Promise<PrSummary[]> {
-    const prs = (await this.call<{ prs: PrSummary[] }>('GET', '/api/prs')).prs;
-    this.last.set('prs', prs);
-    return prs;
+    const answer = await this.call<{ prs: PrSummary[]; github?: GithubFreshness }>('GET', '/api/prs');
+    this.noteFreshness(answer.github);
+    this.last.set('prs', answer.prs);
+    return answer.prs;
+  }
+
+  /** Asks the server to read every repo from GitHub now, then has the open list reload. A press while one runs is ignored. */
+  async refresh(): Promise<void> {
+    if (this.refreshing()) return;
+    this.refreshing.set(true);
+    this.refreshError.set(null);
+    try {
+      this.noteFreshness((await this.call<{ github?: GithubFreshness }>('POST', '/api/github/refresh', {})).github);
+    } catch (error) {
+      this.refreshError.set(error instanceof Error ? error.message : 'The refresh didn’t work.');
+    } finally {
+      this.refreshing.set(false);
+      this.changed.next();
+    }
+  }
+
+  private noteFreshness(freshness: GithubFreshness | undefined): void {
+    this.freshness.set(freshness ?? null);
   }
 
   async pr(repo: string, n: number): Promise<PrDetail> {
@@ -103,7 +136,8 @@ export class GithubApi {
   }
 
   async issues(): Promise<{ issues: Issue[]; repos: RepoIssues[] }> {
-    const answer = await this.call<{ issues: Issue[]; repos?: RepoIssues[] }>('GET', '/api/issues');
+    const answer = await this.call<{ issues: Issue[]; repos?: RepoIssues[]; github?: GithubFreshness }>('GET', '/api/issues');
+    this.noteFreshness(answer.github);
     const list = { issues: answer.issues, repos: answer.repos ?? [] };
     this.last.set('issues', list);
     return list;
@@ -131,9 +165,10 @@ export class GithubApi {
   }
 
   async ci(): Promise<CiRepo[]> {
-    const repos = (await this.call<{ repos: CiRepo[] }>('GET', '/api/ci')).repos;
-    this.last.set('ci', repos);
-    return repos;
+    const answer = await this.call<{ repos: CiRepo[]; github?: GithubFreshness }>('GET', '/api/ci');
+    this.noteFreshness(answer.github);
+    this.last.set('ci', answer.repos);
+    return answer.repos;
   }
 
   review(repo: string, n: number, input: { event: ReviewEvent; body: string; startSession: boolean }): Promise<{ session?: { id: string } }> {
