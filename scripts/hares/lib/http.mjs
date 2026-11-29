@@ -491,12 +491,20 @@ export function createHandler({
     // /wettaq starts on it straight away, as Start on any issue does.
     ["POST", "/api/issues", "createIssue", async ({ body, identity }) => {
       const created = await needsWriter().createIssue(body.repo, { title: body.title, body: body.body, labels: body.labels }, { actor: identity });
+      // The issue exists now, whatever happens next: a start that fails is reported beside it, never as a failed
+      // create, so pressing Create again can't open the same issue twice.
       let session;
+      let sessionError = null;
       if (body.startSession) {
-        const started = await sessions.start({ kind: "issue", repo: body.repo, issue: created.number }, by(identity));
-        session = { id: started.session.launchId ?? started.session.id };
+        try {
+          const started = await sessions.start({ kind: "issue", repo: body.repo, issue: created.number }, by(identity));
+          session = { id: started.session.launchId ?? started.session.id };
+        } catch (error) {
+          sessionError = error instanceof HttpError ? error.message : "The session didn't start.";
+        }
       }
-      return { status: 201, body: { issue: created, ...(session ? { session } : {}) }, ...githubAudit(identity, "create issue", `${body.repo}#${created.number}`, body.startSession ? "and started /wettaq" : "") };
+      const started = session ? "and started /wettaq" : sessionError ? `but /wettaq didn't start: ${sessionError}` : "";
+      return { status: 201, body: { issue: created, ...(session ? { session } : {}), ...(sessionError ? { sessionError } : {}) }, ...githubAudit(identity, "create issue", `${body.repo}#${created.number}`, started) };
     }],
     ["GET", "/api/repos/:repo/labels", "none", async ({ params }) => ({ labels: await needsBoard().labels(known(params.repo)) })],
     ["GET", "/api/ci", "none", async () => {

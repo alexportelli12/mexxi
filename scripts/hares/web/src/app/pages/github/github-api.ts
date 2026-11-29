@@ -28,7 +28,8 @@ import type { CiRepo, Issue, IssueDetail, Label, PrDetail, PrSummary, RepoIssues
  *   POST /api/prs/:repo/:n/comment     { body: string }                     -> { ok: true }   a conversation comment
  *   POST /api/ci/:repo/:runId/rerun    {}                                   -> { ok: true }   rerun failed jobs
  *   POST /api/issues                   { repo, title, body, labels: string[], startSession?: boolean }
- *                                      -> { issue: { number, url }, session?: { id } }   audited; MCP has no such tool
+ *                                      -> { issue: { number, url }, session?: { id }, sessionError? }   audited; MCP has no such tool;
+ *                                         a start that fails after the issue opened comes back as sessionError, still 201
  *   POST /api/issues/:repo/:n/comment  { body: string }                     -> { ok: true }
  *   POST /api/sessions                 { kind: 'issue', repo, issue: number }
  *                                      | { kind: 'pr', repo, pr: number, ask?: SessionAsk }
@@ -115,7 +116,8 @@ export class GithubApi {
     return (await this.call<{ html: string }>('POST', '/api/markdown', { text })).html;
   }
 
-  createIssue(input: { repo: string; title: string; body: string; labels: string[]; startSession: boolean }): Promise<{ issue: { number: number; url: string | null }; session?: { id: string } }> {
+  /** sessionError: the issue was opened but its session didn't start, in the server's words. */
+  createIssue(input: { repo: string; title: string; body: string; labels: string[]; startSession: boolean }): Promise<{ issue: { number: number; url: string | null }; session?: { id: string }; sessionError?: string }> {
     return this.call('POST', '/api/issues', input);
   }
 

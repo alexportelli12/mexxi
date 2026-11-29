@@ -10,23 +10,30 @@ const escape = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").repla
 // Stands in for a code span while the rest of a line is marked up; a NUL can't come from the text, which is cleaned first.
 const HOLD = "\x00";
 
-/** Inline markup on already-escaped text: code spans first, so nothing inside them is touched. */
+const emphasis = (text) => text
+  .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "<strong>$1</strong>")
+  .replace(/__(?=\S)([\s\S]*?\S)__/g, "<strong>$1</strong>")
+  .replace(/(^|[^\w*])\*(?=\S)([^*]*?\S)\*(?!\*)/g, "$1<em>$2</em>")
+  .replace(/(^|[^\w])_(?=\S)([^_]*?\S)_(?![\w])/g, "$1<em>$2</em>")
+  .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "<del>$1</del>");
+
+/**
+ * Inline markup on already-escaped text. Code spans, images and links are held aside first, so neither emphasis nor
+ * the bare-link pass can reach inside a URL or put a link inside a link.
+ */
 function inline(text) {
-  const codes = [];
-  let out = escape(text.replaceAll(HOLD, "")).replace(/(\x60+)([^\x60]|[^\x60][\s\S]*?[^\x60])\1(?!\x60)/g, (_, _ticks, code) => {
-    codes.push("<code>" + code.trim() + "</code>");
-    return HOLD + (codes.length - 1) + HOLD;
-  });
-  out = out
-    .replace(/!\[([^\]]*)\]\((https:\/\/[^\s)]+)\)/g, (_, alt, src) => '<img src="' + src + '" alt="' + alt + '">')
-    .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/g, (_, label, href) => '<a href="' + href + '">' + label + "</a>")
-    .replace(/(^|[\s(])(https?:\/\/[^\s<)]+[^\s<).,;:!?])/g, (_, lead, href) => lead + '<a href="' + href + '">' + href + "</a>")
-    .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "<strong>$1</strong>")
-    .replace(/__(?=\S)([\s\S]*?\S)__/g, "<strong>$1</strong>")
-    .replace(/(^|[^\w*])\*(?=\S)([^*]*?\S)\*(?!\*)/g, "$1<em>$2</em>")
-    .replace(/(^|[^\w])_(?=\S)([^_]*?\S)_(?![\w])/g, "$1<em>$2</em>")
-    .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "<del>$1</del>");
-  return out.replace(new RegExp(HOLD + "(\\d+)" + HOLD, "g"), (_, index) => codes[Number(index)]);
+  const held = [];
+  const hold = (html) => {
+    held.push(html);
+    return HOLD + (held.length - 1) + HOLD;
+  };
+  const out = emphasis(escape(text.replaceAll(HOLD, ""))
+    .replace(/(\x60+)([^\x60]|[^\x60][\s\S]*?[^\x60])\1(?!\x60)/g, (_, _ticks, code) => hold("<code>" + code.trim() + "</code>"))
+    .replace(/!\[([^\]]*)\]\((https:\/\/[^\s)]+)\)/g, (_, alt, src) => hold('<img src="' + src + '" alt="' + alt + '">'))
+    .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/g, (_, label, href) => hold('<a href="' + href + '">' + emphasis(label) + "</a>"))
+    .replace(/(^|[\s(])(https?:\/\/[^\s<)\x00]+[^\s<).,;:!?\x00])/g, (_, lead, href) => lead + hold('<a href="' + href + '">' + href + "</a>")));
+  const restore = (html) => html.replace(new RegExp(HOLD + "(\\d+)" + HOLD, "g"), (_, index) => restore(held[Number(index)]));
+  return restore(out);
 }
 
 const FENCE = /^ {0,3}(\x60{3,}|~{3,})\s*([^\x60]*)$/;

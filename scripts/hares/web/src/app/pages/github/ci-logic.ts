@@ -54,6 +54,10 @@ export function summarise(repos: readonly CiRepo[], now = Date.now()): CiSummary
   const failing = repos.filter((r) => repoState(r) === 'failing');
   const running = repos.filter((r) => repoState(r) === 'running').map((r) => r.repo);
   const passing = repos.filter((r) => repoState(r) === 'passing').length;
+  const unknown = repos.filter((r) => repoState(r) === 'unknown').map((r) => r.repo);
+  const withoutRuns = repos.some((r) => repoState(r) === 'none' || repoState(r) === 'idle');
+  // A repo GitHub couldn't answer for is said out loud, never folded into "green".
+  const unknownLine = unknown.length ? `${names(unknown)} couldn’t be read.` : null;
   const runningLine = running.length ? `${word(running.length)} ${running.length === 1 ? 'run is' : 'runs are'} in progress on ${names(running)}.` : null;
   if (failing.length) {
     const first = failing[0].latest!;
@@ -62,11 +66,11 @@ export function summarise(repos: readonly CiRepo[], now = Date.now()): CiSummary
       : `${names(failing.map((r) => r.repo))} failed.`;
     return {
       headline: `Main is red in ${failing.length === 1 ? 'one repo' : `${word(failing.length).toLowerCase()} repos`}`,
-      detail: [what, runningLine].filter(Boolean).join(' '),
-      others: passing && !running.length ? 'Everything else is green.' : null,
+      detail: [what, runningLine, unknownLine].filter(Boolean).join(' '),
+      others: passing && !running.length ? (unknown.length || withoutRuns ? 'Every other repo with runs is green.' : 'Everything else is green.') : null,
     };
   }
-  if (passing) return { headline: 'Main is green', detail: runningLine, others: null };
+  if (passing) return { headline: 'Main is green', detail: [runningLine, unknownLine].filter(Boolean).join(' ') || null, others: null };
   if (running.length) return { headline: 'Main is running', detail: runningLine, others: null };
   return { headline: 'No CI runs to show', detail: 'No repo has a run on its default branch yet.', others: null };
 }

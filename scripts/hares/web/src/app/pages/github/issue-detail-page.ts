@@ -81,6 +81,9 @@ export class IssueDetailPage {
   private loads = 0;
 
   constructor() {
+    // Arriving from New issue when the issue opened but its session didn't start.
+    const startError = (this.router.getCurrentNavigation()?.extras.state as { startError?: string } | undefined)?.startError;
+    if (startError) this.actionError.set(`The issue is open, but the session didn’t start: ${startError}`);
     effect(() => {
       const repo = this.repo();
       const n = this.number();

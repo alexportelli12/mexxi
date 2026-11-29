@@ -46,6 +46,14 @@ describe('the summary above the list', () => {
     });
   });
 
+  // Break caught: a repo GitHub couldn't read counted in "everything else is green".
+  it('names a repo it couldn’t read, and says only the repos with runs are green', () => {
+    expect(summarise([failing('verifika'), passing('a'), unreadable('household')], NOW)).toEqual({
+      headline: 'Main is red in one repo', detail: 'verifika failed at lint 40 minutes ago. household couldn’t be read.', others: 'Every other repo with runs is green.',
+    });
+    expect(summarise([passing('a'), unreadable('household')], NOW).detail).toBe('household couldn’t be read.');
+  });
+
   it('says main is green when every repo with runs passed', () => {
     expect(summarise([passing('a'), passing('b'), noWorkflows('c')], NOW)).toEqual({ headline: 'Main is green', detail: null, others: null });
   });

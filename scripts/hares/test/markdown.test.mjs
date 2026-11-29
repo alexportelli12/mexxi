@@ -40,6 +40,13 @@ test("a fenced code block keeps its text exactly and names the file its info str
   assert.doesNotMatch(renderMarkdown([FENCE + "bash", "ls", FENCE].join("\n")), /highlight-source/, "a language alone names no file");
 });
 
+// Break caught: emphasis or the bare-link pass reaching inside a URL (breaking its address) or nesting a link in a link.
+test("a URL keeps its underscores and stars, and a link whose label is a URL stays one link", () => {
+  assert.equal(renderMarkdown("visit https://x.com/_foo_/a*b*c now"), '<p>visit <a href="https://x.com/_foo_/a*b*c" target="_blank" rel="noopener noreferrer nofollow">https://x.com/_foo_/a*b*c</a> now</p>');
+  assert.equal((renderMarkdown("[see https://a.com/x](https://b.com/y)").match(/<a /g) ?? []).length, 1);
+  assert.match(renderMarkdown("[**bold** link](https://b.com/y)"), /<a href="https:\/\/b\.com\/y"[^>]*><strong>bold<\/strong> link<\/a>/);
+});
+
 // Break caught: markup in what a session prints (or what it read from a web page) reaching the page as HTML.
 test("HTML and unsafe links in the text stay text", () => {
   const html = renderMarkdown('<script>alert(1)</script> <img src=x onerror=alert(1)> [x](javascript:alert(1)) ![p](http://evil.example/p.png)');

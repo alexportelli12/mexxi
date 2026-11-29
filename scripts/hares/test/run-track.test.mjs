@@ -34,13 +34,14 @@ test("a change verified but with no evidence yet is being checked, and a red ver
 test("a published run with CI green is done, with its evidence commit, pull request and CI in the details", () => {
   const track = runTrack(
     info({ verification: { headSha: HEAD, passed: true }, evidenceRecordedAt: "2026-11-28T18:10:00Z", publishedSha: HEAD, prUrl: "https://github.com/me/app/pull/109" }),
-    { steps: [prepared, baseline, { step: "publish", outcome: "succeeded", endedAt: "2026-11-28T18:12:00Z" }], ci: { state: "green", history: [{ at: "2026-11-28T18:20:00Z" }] }, review: { rounds: 1 }, qa: { rounds: 1 } },
+    { steps: [prepared, baseline, { step: "publish", outcome: "succeeded", endedAt: "2026-11-28T18:12:00Z" }, { step: "ci-wait", outcome: "succeeded", endedAt: "2026-11-28T18:20:00Z" }], ci: { state: "green" }, review: { rounds: 1 }, qa: { rounds: 1 } },
   );
   assert.deepEqual(states(track).map(([, state]) => state), ["done", "done", "done", "done", "done", "done"]);
   assert.equal(track.evidenceCommit, "bbbbbbb");
   assert.deepEqual(track.pr, { url: "https://github.com/me/app/pull/109", number: 109 });
   assert.equal(track.steps[3].detail, "Verify passed on bbbbbbb, rendered QA, review");
   assert.equal(track.current, "done");
+  assert.equal(track.steps[5].at, "2026-11-28T18:20:00Z", "CI's time is when ci-wait ended");
 });
 
 function index(t, { sessions, workspaces }) {

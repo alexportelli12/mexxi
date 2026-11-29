@@ -122,7 +122,8 @@ export class NewIssuePage {
     try {
       const created = await this.github.createIssue({ repo, title: this.title().trim(), body: this.body(), labels: this.picked(), startSession: this.startNow() });
       if (created.session) await this.router.navigate(['/s', created.session.id]);
-      else await this.router.navigate(['/issues', repo, created.issue.number]);
+      // Opened but not started: the issue's page says why, and its Start button tries again on the same issue.
+      else await this.router.navigate(['/issues', repo, created.issue.number], { state: created.sessionError ? { startError: created.sessionError } : {} });
     } catch (error) {
       this.error.set(error instanceof Error ? error.message : 'The issue wasn’t opened.');
     } finally {

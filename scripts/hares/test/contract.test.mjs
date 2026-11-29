@@ -157,6 +157,32 @@ test("a new issue is opened through gh from the web app, audited, and can start 
   assert.equal(gh.length, 1);
 });
 
+// Break caught: a start that fails after GitHub opened the issue reported as a failed create, so Create again opens a duplicate.
+test("an issue opened when its session can't start comes back created, with why the start failed", async (t) => {
+  const gh = [];
+  const box = await withSession(t, { github: "me/my-app", limits: { concurrentRuns: 1 }, ghExec: async (argv, { input }) => { gh.push({ argv, input: JSON.parse(input) }); return { stdout: JSON.stringify({ number: 43, html_url: "https://github.com/me/my-app/issues/43" }) }; } });
+  const created = await request(box.server, "POST", "/api/issues", { body: { repo: "my-app", title: "One more", body: "", labels: [], startSession: true } });
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  assert.equal(created.json.issue.number, 43);
+  assert.equal(created.json.session, undefined);
+  assert.match(created.json.sessionError, /sessions ħares started are still open/);
+  assert.equal(gh.length, 1, "one issue was opened");
+});
+
+// Break caught: the shipped limit on a message back at 4,000 characters, so a pasted 10,000-character prompt is refused.
+test("a pasted message of 10,000 characters over several lines goes to the session whole, under the shipped limit", async (t) => {
+  const schema = JSON.parse(readFileSync(new URL("../../../config.schema.json", import.meta.url), "utf8"));
+  const find = (node) => (node && typeof node === "object" ? (node.inputMaxChars?.default ?? Object.values(node).map(find).find((value) => value !== undefined)) : undefined);
+  const box = await withSession(t, { limits: { inputMaxChars: find(schema) } });
+  const session = (await request(box.server, "GET", "/api/sessions")).json.sessions[0];
+  const expect = { terminalId: session.terminalId, sessionId: session.id, status: session.status, seq: session.seq };
+  const text = Array.from({ length: 100 }, (_, i) => `line ${String(i).padStart(2, "0")} ${"x".repeat(91)}`).join("\n");
+  assert.equal(text.length, 9999);
+  const sent = await request(box.server, "POST", `/api/sessions/${session.id}/steer`, { body: { expect, text } });
+  assert.equal(sent.status, 200, JSON.stringify(sent.json));
+  assert.equal(box.fake.writes().findLast((entry) => entry.method === WRITE.agentPrompt).params.text, text);
+});
+
 test("GitHub writes go through gh only from the web app: merge carries the confirmed head, and a review can start a session", async (t) => {
   const box = await withSession(t, { github: "me/my-app" });
   const sha = "a".repeat(40);

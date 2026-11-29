@@ -42,6 +42,8 @@
 .gh-sq.fail{background:var(--red)}
 .gh-sq.pending{background:var(--amber)}
 .gh-add{color:var(--teal)}
+/* Angular drops the space between the two spans, so the gap is drawn: "+120 −40", not "+120−40". */
+.gh-add+.gh-del{margin-left:.35em}
 .gh-del{color:var(--red)}
 .tone-good{color:var(--teal)}
 .tone-bad{color:var(--red)}
