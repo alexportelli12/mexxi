@@ -1110,7 +1110,7 @@ async function sessionVerdicts(session, command, cwd = reviewTree) {
   return [claude.code === 0 ? null : claude.stderr, codex.code === 0 ? null : codex.stderr, opencode];
 }
 
-const theFix = /gh pr review 12 --repo acme\/widgets --comment --body-file <file>.*gh api --method POST repos\/acme\/widgets\/pulls\/12\/reviews --input -/s;
+const theFix = /gh pr review 12 --repo acme\/widgets --comment --body-file - with a quoted heredoc.*gh api --method POST repos\/acme\/widgets\/pulls\/12\/reviews --input -/s;
 
 async function assertReviewRefused(session, command, reason, cwd) {
   for (const refusal of await sessionVerdicts(session, command, cwd)) {
