@@ -1166,6 +1166,8 @@ test("in a review worktree, approvals, change requests, other GitHub writes, git
     // gh's other spellings: a short option with its value attached, and booleans written with =.
     ["gh api -XPOST repos/acme/widgets/pulls/12/reviews -fevent=APPROVE", /event APPROVE is not a COMMENT review/],
     ["gh api -XDELETE repos/acme/widgets/git/refs/heads/feature", /gh api DELETE \S+ writes to GitHub/],
+    ["gh api -iXDELETE repos/acme/widgets/git/refs/heads/feature", /runs short options together/],
+    ["gh api -ifevent=APPROVE repos/acme/widgets/pulls/12/reviews", /runs short options together/],
     ["gh api --method=PATCH repos/acme/widgets/pulls/12 -f state=closed", /gh api PATCH \S+ writes to GitHub/],
     ["gh pr review 12 --comment --comment=false --approve=true", /--comment=false is not a COMMENT review|judges the pull request/],
     ["gh pr review 12 --comment --approve=true -b x", /--approve or --request-changes judges the pull request/],

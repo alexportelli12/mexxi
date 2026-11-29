@@ -147,19 +147,22 @@ const GH_READS = { pr: ["view", "diff", "checks", "list", "status"], issue: ["vi
 function ghWords(argv) {
   const words = [];
   const values = {};
+  // Short options run together (-iXDELETE is -i -X DELETE to gh): the guard reads them only one at a time.
+  const clusters = [];
   for (let index = 1; index < argv.length; index += 1) {
     const arg = argv[index];
     let [option, inline] = arg.split(/=(.*)/s);
     // gh also takes a short option with its value attached: -XPOST, -fevent=APPROVE.
     const attached = /^-([A-Za-z])(.+)$/s.exec(arg);
     if (attached && GH_VALUES.has(`-${attached[1]}`)) [option, inline] = [`-${attached[1]}`, attached[2].replace(/^=/, "")];
+    else if (/^-[A-Za-z]{2,}/.test(arg)) clusters.push(arg);
     if (arg.startsWith("-") && GH_VALUES.has(option)) {
       const value = inline ?? argv[index + 1];
       (values[option] ??= []).push(value);
       if (inline === undefined) index += 1;
     } else if (!arg.startsWith("-")) words.push(arg);
   }
-  return { words, values };
+  return { words, values, clusters };
 }
 
 // The review's event from the fields or the JSON body a gh api call sends, or
@@ -189,7 +192,8 @@ function apiEvent(values, simple, directory) {
 }
 
 function ghApiReason(argv, review, simple, directory) {
-  const { words, values } = ghWords(argv);
+  const { words, values, clusters } = ghWords(argv);
+  if (clusters.length) return `gh api ${clusters[0]} runs short options together, which hides a method or a field from the check; write each option on its own`;
   const endpoint = words[1];
   if (!endpoint) return "gh api with no endpoint";
   if (endpoint === "graphql") return `gh api graphql can write or read any repository, so a review uses gh pr view, gh pr diff or REST reads under repos/${review.slug}/`;
