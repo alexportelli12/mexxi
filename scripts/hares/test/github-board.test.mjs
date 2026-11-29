@@ -567,3 +567,44 @@ test("the first read of each repository logs where its time went, per kind of ca
   assert.match(lines[0], /read in \d+ ms with \d+ calls: .*graphql 1×/);
   assert.match(lines[0], /jobs 6×/);
 });
+
+// Break caught: only a changed answer announced, so a screen keeps saying "as of 09:05" after a refresh found nothing new.
+test("a refresh that finds nothing new still announces a repository whose answer stops being old", async (t) => {
+  const { board, clock, changes } = boot(t);
+  await settled(board);
+  changes.length = 0;
+  clock.now += 30_000;
+  await board.board({ fresh: true });
+  assert.deepEqual(changes, [], "a current answer that didn't change is not announced");
+  clock.now += 5 * 60_000;
+  assert.ok((await board.freshness()).asOf, "the screens are told the answer is old");
+  await board.board({ fresh: true });
+  assert.deepEqual(changes, ["my-app"], "the same answer, now current, is announced so the line clears");
+  assert.equal((await board.freshness()).asOf, null);
+});
+
+// Break caught: a part that failed to refresh kept its old rows but was stamped as current, so old pull requests looked current.
+test("when one part fails to refresh, its last rows stay with the time they were current", async (t) => {
+  let failing = false;
+  const github = fakeGithub();
+  const fetch = async (input, init) => (failing && new URL(input).pathname === "/graphql" ? new Response("{}", { status: 502 }) : github.fetch(input, init));
+  const { board, clock } = boot(t, { github: { fetch } });
+  await settled(board);
+  const current = new Date(clock.now).toISOString();
+  failing = true;
+  clock.now += 5 * 60_000;
+  const repo = (await board.board({ fresh: true })).repos[0];
+  assert.deepEqual(numbers(repo.pulls.pulls.ready), [4], "the pull requests last read are still shown");
+  assert.match(repo.pulls.refreshError, /GitHub answered 502 for \/graphql/);
+  assert.equal((await board.freshness()).asOf, current, "with the time they were current");
+});
+
+// Break caught: readiness forgotten on a restart, so every ready pull request dropped out of Ready until readiness ran again.
+test("after a restart a ready pull request stays ready while readiness works it out again", async (t) => {
+  const first = boot(t);
+  await settled(first.board);
+  first.clock.now += 2 * 60_000;
+  const again = boot(t, { stateDir: first.stateDir, clock: first.clock, readiness: { forPr: () => new Promise(() => {}) } });
+  const repo = (await again.board.board({ fresh: true })).repos[0];
+  assert.deepEqual(numbers(repo.pulls.pulls.ready), [4]);
+});

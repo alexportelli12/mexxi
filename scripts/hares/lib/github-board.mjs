@@ -362,8 +362,10 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
       item.ready = ownReadiness({ draft: item.draft, mergeable: item.mergeable, headSha: item.headSha, checks: item.checks, changesRequested: item.changesRequested }).ready;
     }
     // Only a pull request that could be ready is asked about; until the answer comes, the last one for this head stands.
+    // After a restart that is the saved board's, so a ready pull request doesn't drop out of Ready while readiness runs.
     if (readiness) {
-      const known = readyKnown.get(repository.name) ?? new Map();
+      const saved = snapshots.get(repository.name)?.value?.pulls?.pulls;
+      const known = readyKnown.get(repository.name) ?? new Map(saved ? Object.values(saved).flat().map((item) => [readyKey(item), item.ready === true]) : []);
       for (const item of items.filter((entry) => !ownFacts(entry) && !entry.draft && entry.checks.state === "passing")) {
         item.ready = known.get(readyKey(item)) === true;
         toCheck.push({ key: readyKey(item), target: { repo: repository.name, number: item.number, sessionId: item.sessionId } });
@@ -450,14 +452,19 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
     });
   }
 
-  /** When a repository's token is waiting out the rate limit (ms), or null. */
-  async function limitedUntil(repository) {
-    let owner;
+  /** The owner whose token reads a repository, lower-cased, or null when that can't be worked out. */
+  async function ownerOf(repository) {
     try {
-      owner = (snapshots.get(repository.name)?.value?.slug ?? (await slugForRepository(repository))).split("/")[0].toLowerCase();
+      return (snapshots.get(repository.name)?.value?.slug ?? (await slugForRepository(repository))).split("/")[0].toLowerCase();
     } catch {
       return null;
     }
+  }
+
+  /** When a repository's token is waiting out the rate limit (ms), or null; a wait that is over is forgotten. */
+  async function limitedUntil(repository) {
+    const owner = await ownerOf(repository);
+    if (owner === null) return null;
     const until = limits.get(owner);
     if (until === undefined) return null;
     if (until > now()) return until;
@@ -471,6 +478,8 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
     if (refreshing.has(name)) return refreshing.get(name);
     const run = (async () => {
       const previous = snapshots.get(name) ?? null;
+      const owner = await ownerOf(repository);
+      const waitedBefore = owner !== null && limits.has(owner);
       if ((await limitedUntil(repository)) !== null) {
         if (previous) return previous.value;
         const waiting = { name, error: "GitHub's rate limit is spent for now; ħares reads again once it resets.", pulls: null, issues: null, actions: null };
@@ -482,8 +491,11 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
       const toCheck = [];
       const fresh = await readRepository(repository, stats, toCheck);
       const value = keepLastGood(previous?.value ?? null, fresh);
-      // A repository that failed as a whole keeps the time its last good answer was current.
-      const at = fresh.error && previous && !previous.value.error ? previous.at : now();
+      // A repository that kept any part of its last good answer, or all of it, keeps the time that answer was current,
+      // so the screens say how old it is rather than show it as current.
+      const keptOld = ["pulls", "issues", "actions"].some((part) => value[part]?.refreshError) || Boolean(value.refreshError);
+      const at = keptOld && previous ? previous.at : now();
+      const wasOld = previous !== null && started - previous.at > SHOW_AGE_MS;
       snapshots.set(name, { at, value });
       saveSnapshots();
       if (!measured.has(name)) {
@@ -493,7 +505,11 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
         const calls = [...stats].sort((a, b) => b[1].ms - a[1].ms).map(([kind, entry]) => `${kind} ${entry.count}× ${entry.ms} ms (slowest ${entry.slowest} ms${entry.notModified ? `, ${entry.notModified} not modified` : ""})`);
         log(`hares: GitHub board for ${name} read in ${now() - started} ms with ${plural(total, "call")}: ${calls.join(", ") || "none"}`);
       }
-      if (JSON.stringify(previous?.value ?? null) !== JSON.stringify(value)) onChange(name);
+      // Announced when the answer changed, and also when what the screens say about it did: an old answer became
+      // current, or a rate-limit wait began or ended. Otherwise their "as of" or rate-limit line would linger.
+      const waitsNow = owner !== null && limits.has(owner);
+      const isOld = now() - at > SHOW_AGE_MS;
+      if (JSON.stringify(previous?.value ?? null) !== JSON.stringify(value) || wasOld !== isOld || waitedBefore !== waitsNow) onChange(name);
       if (readiness && toCheck.length) track(checkReadiness(name, toCheck).catch((error) => log(`hares: readiness for ${name}'s pull requests failed: ${error.message}`)));
       return value;
     })();

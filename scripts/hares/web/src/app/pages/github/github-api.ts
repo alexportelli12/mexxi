@@ -24,8 +24,9 @@ import type { CiRepo, GithubFreshness, Issue, IssueDetail, Label, PrDetail, PrSu
  *   GET  /api/agents                   -> { agents: ReviewAgent[] }         Claude Code, Codex, OpenCode and Antigravity: installed here, and
  *                                         whether each can review (reason when not)
  *
+ *   POST /api/github/refresh           {}  -> { github }                    reads every repo from GitHub now (pull to refresh); a read, so a POST only to keep it same-origin
+ *
  * Writes (a person in the web app only; each is audited, none is offered over MCP):
- *   POST /api/github/refresh           {}  -> { github }                    reads every repo from GitHub now (pull to refresh)
  *   POST /api/prs/:repo/:n/review      { event: 'COMMENT' | 'REQUEST_CHANGES' | 'APPROVE', body: string, startSession?: boolean }
  *                                      -> { ok: true, session?: { id: string } }   a session is started with ask "review-comments" when asked
  *   POST /api/prs/:repo/:n/merge       { headSha: string, method: 'squash' }
