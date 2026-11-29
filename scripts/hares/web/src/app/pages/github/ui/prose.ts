@@ -178,7 +178,8 @@ export class Prose {
       figure?.querySelector('figcaption')?.remove();
       holder.replaceWith(link);
     };
-    // Loading starts when the markup lands, and its error event comes later, so the listener is in time.
-    image.addEventListener('error', swap, { once: true });
+    // An image that already failed (the browser tried a source and got no picture) won't fire error again.
+    if (image.complete && image.naturalWidth === 0 && image.currentSrc) swap();
+    else image.addEventListener('error', swap, { once: true });
   }
 }

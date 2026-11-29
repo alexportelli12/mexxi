@@ -42,7 +42,8 @@ export function reviewArgs(agent, prUrl, note = "") {
   const focus = typeof note === "string" && note.trim() ? `\n\n${note.trim()}` : "";
   switch (agent) {
     case "claude":
-      return ["--disallowedTools", CLAUDE_DISALLOWED_TOOLS, `/${REVIEW_COMMAND} ${prUrl}${focus}`];
+      // The prompt goes first: --disallowedTools takes several values, so a prompt after it would become one more tool name.
+      return [`/${REVIEW_COMMAND} ${prUrl}${focus}`, "--disallowedTools", CLAUDE_DISALLOWED_TOOLS];
     case "codex":
       return [`$mexxi-${REVIEW_COMMAND} ${prUrl}${focus}`];
     case "opencode":

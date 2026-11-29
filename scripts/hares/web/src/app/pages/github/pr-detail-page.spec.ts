@@ -142,7 +142,7 @@ describe('PrDetailPage', () => {
     expect(before.button('Ask an agent to review')).toBeDefined();
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({ imports: [PrDetailPage], providers: [provideRouter([]), { provide: GithubApi, useValue: api }] });
-    const signed = { ...general, id: 881, bodyHtml: `<p>Two findings.</p><p>— ${reviewCommand}, Codex</p>` };
+    const signed = { ...general, id: 881, bodyHtml: `<p>Two findings.</p><p>— reviewed by Codex via $mexxi-${reviewCommand}</p>` };
     const after = await render({ comments: [general, signed] });
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     after.button('Address review').click();

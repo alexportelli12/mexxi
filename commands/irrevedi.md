@@ -5,7 +5,7 @@ summary: >-
   Use it to have an agent review a GitHub pull request, mostly from ħares's "Ask an agent to review"
   button. You get one GitHub review that only comments: a summary and an inline comment on each
   finding's line, each with a severity, signed with the agent's name. It never edits, commits,
-  pushes, approves, requests changes or merges, and the guard enforces that.
+  pushes, approves, requests changes or merges, and the guard backs that up.
 ---
 
 # Review: $ARGUMENTS
@@ -83,7 +83,7 @@ EOF
   OpenCode via /irrevedi`.
 - With no findings, post the review anyway, saying what was reviewed and that
   nothing was found.
-- `gh pr review <number> --repo <slug> --comment --body-file <file>` is the
+- `gh pr review <number> --repo <slug> --comment --body-file -`, with the body in a quoted heredoc, is the
   other allowed form, for a review with no inline comments.
 
 If the post fails (GitHub rejects a line that is not in the diff, say), move

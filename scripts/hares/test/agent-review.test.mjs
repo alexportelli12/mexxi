@@ -16,7 +16,8 @@ const PR_URL = "https://github.com/me/my-app/pull/7";
 // Break caught: an agent gets another host's spelling of the command (Codex reads "/irrevedi" as text), claude keeps
 // its edit tools, OpenCode gets the prompt as a positional it doesn't take, or the note runs into the link.
 test("builds each agent's review command line, with the focus note after a blank line", () => {
-  assert.deepEqual(reviewArgs("claude", PR_URL), ["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit", `/irrevedi ${PR_URL}`]);
+  // Break caught: the prompt placed after --disallowedTools, whose list of values would swallow it, so Claude starts idle.
+  assert.deepEqual(reviewArgs("claude", PR_URL), [`/irrevedi ${PR_URL}`, "--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"]);
   assert.deepEqual(reviewArgs("codex", PR_URL, "  Look at the migrations.  "), [`$mexxi-irrevedi ${PR_URL}\n\nLook at the migrations.`]);
   assert.deepEqual(reviewArgs("opencode", PR_URL, "Security first"), ["--prompt", `/irrevedi ${PR_URL}\n\nSecurity first`]);
   assert.throws(() => reviewArgs("agy", PR_URL), { status: 400 });

@@ -54,6 +54,12 @@ test("other github.com pages are still refused as images, even when they look li
   }
 });
 
+// Break caught: a malformed escape in an image's commit or path throwing, so one pull request body takes its page down.
+test("an image URL with a malformed escape is dropped, never thrown on", () => {
+  assert.equal(sanitizeHtml('<p>a<img src="https://github.com/a/b/blob/%E0%A4%A/x.png">b</p>'), "<p>ab</p>");
+  assert.equal(sanitizeHtml('<p>a<img src="https://github.com/a/b/blob/main/%E0%A4%A.png">b</p>'), "<p>ab</p>");
+});
+
 test("a task-list checkbox stays but is always disabled, and any other input is dropped", () => {
   assert.equal(sanitizeHtml('<li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" checked onclick="x()"> done</li>'), '<li class="md-task-list-item"><input type="checkbox" disabled checked> done</li>');
   assert.equal(sanitizeHtml('<input type="text" value="x"><form action="https://evil"><input name="p"></form>'), "");

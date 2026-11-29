@@ -1133,6 +1133,7 @@ test("in a review worktree, reads and a COMMENT review on that pull request are 
     "gh api repos/acme/widgets/pulls/12/comments --paginate", "rg -n TODO src",
     "gh pr review 12 --repo acme/widgets --comment --body-file /tmp/review.md",
     "gh pr review https://github.com/acme/widgets/pull/12 -c -b 'Looks fine — reviewed by Claude Code via /irrevedi'",
+    "gh pr review 12 --comment=true --body-file - <<'EOF'\nLooks fine\nEOF",
     "gh api --method POST repos/acme/widgets/pulls/12/reviews -f event=COMMENT -f body=x",
     "gh api -X POST /repos/acme/widgets/pulls/12/reviews --input - <<'EOF'\n{\"event\": \"COMMENT\", \"body\": \"x\", \"comments\": [{\"path\": \"a.js\", \"line\": 3, \"body\": \"y\"}]}\nEOF",
   ]) await assertReviewAllowed("review-reads", command);
@@ -1162,6 +1163,16 @@ test("in a review worktree, approvals, change requests, other GitHub writes, git
     ["git merge main", /git merge writes/], ["git rebase main", /git rebase writes/], ["git reset HEAD~1", /git reset writes/],
     ["git switch -c fix", /git switch writes/], ["git branch fix", /git branch writes/],
     ["curl -X POST https://api.github.com/repos/acme/widgets/issues/12/comments -d '{}'", /curl sending a request body/],
+    // gh's other spellings: a short option with its value attached, and booleans written with =.
+    ["gh api -XPOST repos/acme/widgets/pulls/12/reviews -fevent=APPROVE", /event APPROVE is not a COMMENT review/],
+    ["gh api -XDELETE repos/acme/widgets/git/refs/heads/feature", /gh api DELETE \S+ writes to GitHub/],
+    ["gh api --method=PATCH repos/acme/widgets/pulls/12 -f state=closed", /gh api PATCH \S+ writes to GitHub/],
+    ["gh pr review 12 --comment --comment=false --approve=true", /--comment=false is not a COMMENT review|judges the pull request/],
+    ["gh pr review 12 --comment --approve=true -b x", /--approve or --request-changes judges the pull request/],
+    ["gh pr review 12 -ca -b x", /--approve or --request-changes judges the pull request/],
+    // Routes that aren't under the pull request's own repository.
+    ["gh api repositories/123/contents/x", /reaches beyond acme\/widgets/],
+    ["gh api user/repos", /reaches beyond acme\/widgets/],
   ]) await assertReviewRefused("review-writes", command, reason);
   // A merge stays a red line before review mode is even asked.
   const [claude] = await sessionVerdicts("review-merge", "gh pr merge 12");

@@ -30,13 +30,15 @@ export function githubImagePath(url) {
   const match = REPO_FILE.exec(url.pathname);
   if (!match) return null;
   let path;
+  let ref;
   try {
     path = decodeURIComponent(match[4]);
+    ref = decodeURIComponent(match[3]);
   } catch {
-    return null;
+    return null; // a malformed escape in a pull request body is just not an image
   }
   if (path.split("/").some((part) => part === ".." || part === "." || part === "")) return null;
-  return { kind: "repo-file", owner: match[1], repo: match[2], ref: decodeURIComponent(match[3]), path };
+  return { kind: "repo-file", owner: match[1], repo: match[2], ref, path };
 }
 
 const VOID = new Set(["br", "hr", "img", "input"]);

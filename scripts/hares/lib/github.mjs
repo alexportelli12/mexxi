@@ -17,7 +17,8 @@ const MAX_PAGES = 10;
 const FINE_GRAINED = /^github_pat_[A-Za-z0-9_]{20,255}$/;
 
 // A GitHub user or organisation name: what a fine-grained token belongs to.
-const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+// Underscores appear in Enterprise Managed User names (handle_shortcode).
+const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})$/;
 
 /**
  * Where a token is kept. A fine-grained token belongs to one owner, so each owner has its own file; the single file
@@ -25,7 +26,7 @@ const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
  */
 export function githubTokenFile(stateDir, owner = null) {
   if (owner === null) return path.join(stateDir, "segwi-github-token");
-  if (!OWNER.test(String(owner))) throw new Error(`"${owner}" is not a GitHub user or organisation name.`);
+  if (!OWNER.test(String(owner))) throw new GithubUnavailable(`"${owner}" is not a GitHub user or organisation name.`);
   return path.join(stateDir, "github-tokens", String(owner).toLowerCase());
 }
 

@@ -76,7 +76,7 @@ test("with hares on the settings gain one group per event, with the right matche
 test("turning hares on leaves the guard and post-tool groups in place beside the new ones", () => {
   const hooks = claudeHooks(config(true));
   assert.equal(hooks.PreToolUse.length, 2);
-  assert.ok(hooks.PreToolUse.some((group) => group.matcher === "Bash|Monitor"));
+  assert.ok(hooks.PreToolUse.some((group) => group.matcher === "Bash|Monitor|Edit|Write|MultiEdit|NotebookEdit"));
   assert.equal(hooks.PostToolUse.length, 2);
   assert.equal(hooks.PostToolUseFailure.length, 2);
 });

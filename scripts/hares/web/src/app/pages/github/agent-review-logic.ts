@@ -1,8 +1,8 @@
 import { reviewCommand } from '../../words';
 import type { PrDetail, ReviewAgent, ReviewAgentId } from './models';
 
-/** An agent's review is signed with the review command's name. */
-const SIGNED = new RegExp(`\\b${reviewCommand}\\b`, 'i');
+/** An agent's review ends with its signature, "reviewed by <agent> via /<review command>" (Codex: $mexxi-<review command>); a mere mention isn't one. */
+const SIGNED = new RegExp(`reviewed by [^\\n<]{1,40} via [/$](?:mexxi-)?${reviewCommand}\\b`, 'i');
 
 /**
  * Whether an agent has reviewed the pull request: a comment on it, general or on a line, signed by the review command.

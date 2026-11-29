@@ -6,12 +6,12 @@ const comment = (bodyHtml: string) => ({ id: 1, author: 'alex', createdAt: '2026
 const thread = (bodyHtml: string) => ({ id: 2, path: 'src/a.ts', line: 3, resolved: false, comments: [comment(bodyHtml)] });
 
 describe('agentReviewed', () => {
-  // Break caught: Address review never shows after an agent's review, or shows for any comment at all.
-  const capitalised = reviewCommand.charAt(0).toUpperCase() + reviewCommand.slice(1);
-  it('sees a review signed by the review command in a general comment or on a line, and nothing else', () => {
-    expect(agentReviewed({ comments: [comment(`<p>Looks fine.</p><p>— <em>${reviewCommand}</em>, Codex</p>`)], threads: [] })).toBe(true);
-    expect(agentReviewed({ comments: [], threads: [thread(`<p>Off by one here.</p><p><sub>${capitalised} (Claude Code)</sub></p>`)] })).toBe(true);
+  // Break caught: Address review never shows after an agent's review, or shows for any comment that names the command.
+  it('sees the signature the review command ends its review with, from any host, and nothing else', () => {
+    expect(agentReviewed({ comments: [comment(`<p>2 findings.</p><p>— reviewed by Claude Code via /${reviewCommand}</p>`)], threads: [] })).toBe(true);
+    expect(agentReviewed({ comments: [], threads: [thread(`<p>Off by one.</p><p>— reviewed by Codex via $mexxi-${reviewCommand}</p>`)] })).toBe(true);
     expect(agentReviewed({ comments: [comment('<p>Please review this.</p>')], threads: [thread('<p>Nit.</p>')] })).toBe(false);
+    expect(agentReviewed({ comments: [comment(`<p>Could you run /${reviewCommand} on this?</p>`)], threads: [] })).toBe(false);
     expect(agentReviewed({ comments: [comment(`<a href="https://x/${reviewCommand}">x</a> ${reviewCommand}ified`)], threads: [] })).toBe(false);
   });
 });

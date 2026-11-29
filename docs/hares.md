@@ -218,7 +218,7 @@ A pull request's page has **Ask an agent to review**, on a phone and a desktop. 
 4. The agent reviews with mexxi's review rules, and posts one review that only comments, with a comment on each finding's line, signed with its name.
 5. When the review is in, the **Comments** tab shows it, and **Address review** starts `/wettaq` on the pull request, which reads review comments and updates the same pull request.
 
-The reviewer never edits files, commits, pushes, approves, asks for changes or merges, and it reads only the pull request's own repository. The guard enforces this. Starting a review needs the repository's `ask` action, is written to the activity log, and can't be done over MCP. [Decision 0029](decisions/0029-agent-review-is-comment-only.md) records these limits.
+The reviewer never edits files, commits, pushes, approves, asks for changes or merges, and it reads only the pull request's own repository. Those are its command's rules, and the guard backs them up by refusing any other write while it reviews. Starting a review needs the repository's `ask` action, is written to the activity log, and can't be done over MCP. [Decision 0029](decisions/0029-agent-review-is-comment-only.md) records these limits.
 
 ## Is a pull request ready for you?
 

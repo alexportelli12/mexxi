@@ -96,7 +96,7 @@ const where = (review) => `in review mode for ${review.slug}#${review.number}`;
 
 // The fix every refusal names: the one write a review makes.
 export function commentReview(review) {
-  return `the only write a review makes is one COMMENT review on that pull request: gh pr review ${review.number} --repo ${review.slug} --comment --body-file <file>, or, with inline comments, gh api --method POST repos/${review.slug}/pulls/${review.number}/reviews --input - with a quoted heredoc holding {"event": "COMMENT", "body": ..., "comments": [...]}`;
+  return `the only write a review makes is one COMMENT review on that pull request: gh pr review ${review.number} --repo ${review.slug} --comment --body-file - with a quoted heredoc, or, with inline comments, gh api --method POST repos/${review.slug}/pulls/${review.number}/reviews --input - with a quoted heredoc holding {"event": "COMMENT", "body": ..., "comments": [...]}`;
 }
 
 export function reviewEditReason(review) {
@@ -140,6 +140,8 @@ const sameRepository = (a, b) => a.toLowerCase() === b.toLowerCase();
 const GH_VALUES = new Set(["-R", "--repo", "--hostname", "-b", "--body", "-F", "--body-file", "-X", "--method", "-H", "--header",
   "-f", "--raw-field", "--field", "--input", "-q", "--jq", "-t", "--template", "--cache", "-p", "--preview", "-L", "--limit",
   "-s", "--state", "-A", "--author", "-l", "--label", "-B", "--base", "--head", "-S", "--search", "--json"]);
+// The options gh pr review may carry in review mode, all of which take a value.
+const REVIEW_VALUE_OPTIONS = new Set(["-b", "--body", "-F", "--body-file", "-R", "--repo"]);
 const GH_READS = { pr: ["view", "diff", "checks", "list", "status"], issue: ["view", "list", "status"], run: ["view", "list"], repo: ["view"], workflow: ["view", "list"], release: ["view", "list"] };
 
 function ghWords(argv) {
@@ -147,7 +149,10 @@ function ghWords(argv) {
   const values = {};
   for (let index = 1; index < argv.length; index += 1) {
     const arg = argv[index];
-    const [option, inline] = arg.split(/=(.*)/s);
+    let [option, inline] = arg.split(/=(.*)/s);
+    // gh also takes a short option with its value attached: -XPOST, -fevent=APPROVE.
+    const attached = /^-([A-Za-z])(.+)$/s.exec(arg);
+    if (attached && GH_VALUES.has(`-${attached[1]}`)) [option, inline] = [`-${attached[1]}`, attached[2].replace(/^=/, "")];
     if (arg.startsWith("-") && GH_VALUES.has(option)) {
       const value = inline ?? argv[index + 1];
       (values[option] ??= []).push(value);
@@ -194,7 +199,8 @@ function ghApiReason(argv, review, simple, directory) {
     return `gh api ${endpoint} lets gh fill the repository from the current directory; name it: ${route.replace(/^repos\/[^/]+\/[^/]+/, `repos/${review.slug}`)}`;
   }
   if (named && !sameRepository(`${named[1]}/${named[2]}`, review.slug)) return `gh api ${endpoint} reaches ${named[1]}/${named[2]}, and a review reads only ${review.slug}`;
-  if (/^search\//.test(route)) return `gh api ${endpoint} searches beyond ${review.slug}, and a review reads only its own repository`;
+  // Routes outside repos/<slug>/ (search, repositories/<id>, user, orgs) reach beyond the pull request's repository.
+  if (!named) return `gh api ${endpoint} reaches beyond ${review.slug}, and a review reads only under repos/${review.slug}/`;
   const explicit = (values["-X"] ?? values["--method"])?.at(-1)?.toUpperCase();
   const sends = ["-f", "--raw-field", "-F", "--field", "--input"].some((option) => values[option]);
   const method = explicit ?? (sends ? "POST" : "GET");
@@ -220,8 +226,26 @@ function ghReason(argv, review, simple, directory) {
   const [group, action] = words;
   if (group === "api") return ghApiReason(argv, review, simple, directory);
   if (group === "pr" && action === "review") {
-    if (argv.some((arg) => /^(?:--approve|-a|--request-changes|-r)$/.test(arg))) return "gh pr review --approve or --request-changes judges the pull request, which stays with the human";
-    if (!argv.some((arg) => arg === "--comment" || arg === "-c")) return "gh pr review without --comment is not a COMMENT review";
+    // Only the options a comment review needs, in any spelling gh takes; anything else (--approve=true, -ca) is refused.
+    let comment = false;
+    for (let index = argv.indexOf("review") + 1; index < argv.length; index += 1) {
+      const arg = argv[index];
+      if (!arg.startsWith("-")) continue;
+      const [option, inline] = arg.split(/=(.*)/s);
+      if (option === "--comment" || option === "-c") {
+        if (inline !== undefined && inline !== "true") return "gh pr review --comment=false is not a COMMENT review";
+        comment = true;
+      } else if (REVIEW_VALUE_OPTIONS.has(option)) {
+        if (inline === undefined) index += 1;
+      } else if (!(/^-[A-Za-z]./s.test(arg) && REVIEW_VALUE_OPTIONS.has(arg.slice(0, 2)))) {
+        // Not --comment, and not -b, -F or -R with the value attached: an approval, a request for changes, or an
+        // option a comment review has no need for, in whatever spelling (--approve=true, -a, -ca).
+        return /^-(?:-approve|-request-changes|[A-Za-z]*[ar])/.test(option)
+          ? "gh pr review --approve or --request-changes judges the pull request, which stays with the human"
+          : `gh pr review ${option} is not an option a COMMENT review needs`;
+      }
+    }
+    if (!comment) return "gh pr review without --comment is not a COMMENT review";
     const target = words[2];
     const number = target?.match(/^(?:https?:\/\/[^\s]+\/pull\/)?#?(\d+)\/?$/)?.[1];
     if (number !== String(review.number)) return `gh pr review ${target ?? "(no pull request named)"} is not ${review.slug}#${review.number}`;
