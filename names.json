@@ -48,6 +48,14 @@
     "replaces": "qa"
   },
   {
+    "name": "irrevedi",
+    "kind": "command",
+    "partOfSpeech": "verb",
+    "meaning": ["to review"],
+    "job": "Reviews a pull request in its own worktree and posts the findings as one GitHub review that only comments.",
+    "replaces": null
+  },
+  {
     "name": "fassal",
     "kind": "command",
     "partOfSpeech": "verb",

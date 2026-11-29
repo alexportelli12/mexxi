@@ -1023,7 +1023,7 @@ test("settings.json gets only the keys mexxi owns, and --check notices a hand-re
   const unhooked = await read();
   delete unhooked.hooks.PreToolUse;
   await writeFile(settingsFile, JSON.stringify(unhooked));
-  await assert.rejects(install({ ...options, check: true }), /PreToolUse hook Bash\|Monitor -> node .*guard\.mjs --host claude is missing/);
+  await assert.rejects(install({ ...options, check: true }), /PreToolUse hook Bash\|Monitor\|Edit\|Write\|MultiEdit\|NotebookEdit -> node .*guard\.mjs --host claude is missing/);
   await install(options);
   assert.deepEqual((await read()).hooks.PreToolUse, ours.PreToolUse);
 
@@ -1096,24 +1096,24 @@ test("Codex's hooks.json gets the guard and loop breaker beside hooks it does no
   await writeFile(hooksFile, JSON.stringify({ hooks: herdr }));
   const options = { home, checkout };
 
-  await assert.rejects(install({ ...options, check: true }), /hooks\.json: PreToolUse hook Bash -> node .*guard\.mjs --host codex is missing/);
+  await assert.rejects(install({ ...options, check: true }), /hooks\.json: PreToolUse hook Bash\|apply_patch -> node .*guard\.mjs --host codex is missing/);
   assert.equal((await install(options)).codexHooksChanged, true);
   const { hooks } = JSON.parse(await readFile(hooksFile, "utf8"));
   assert.deepEqual(hooks.SessionStart, herdr.SessionStart);
-  assert.deepEqual(hooks.PreToolUse, [{ matcher: "Bash", hooks: [{ type: "command", command: `node ${path.join(checkout, "scripts/hooks/guard.mjs")} --host codex` }] }]);
+  assert.deepEqual(hooks.PreToolUse, [{ matcher: "Bash|apply_patch", hooks: [{ type: "command", command: `node ${path.join(checkout, "scripts/hooks/guard.mjs")} --host codex` }] }]);
   assert.match(hooks.PostToolUse[0].hooks[0].command, /post-tool\.mjs$/);
   assert.equal((await install(options)).codexHooksChanged, false);
   await install({ ...options, check: true });
 
   await writeFile(hooksFile, JSON.stringify({ hooks: { ...hooks, PreToolUse: [] } }));
-  await assert.rejects(install({ ...options, check: true }), /PreToolUse hook Bash -> .* is missing/);
+  await assert.rejects(install({ ...options, check: true }), /PreToolUse hook Bash\|apply_patch -> .* is missing/);
   await install(options);
   await install({ ...options, check: true });
 
   // Turning Codex off takes back only the hooks mexxi added (--check reports
   // them until then); the user's own stay. Turning it back on restores them.
   await configure(home, { hosts: { codex: false } });
-  await assert.rejects(install({ ...options, check: true }), /PreToolUse hook Bash -> node .*guard\.mjs --host codex was added by mexxi and is no longer wanted/);
+  await assert.rejects(install({ ...options, check: true }), /PreToolUse hook Bash\|apply_patch -> node .*guard\.mjs --host codex was added by mexxi and is no longer wanted/);
   await install(options);
   assert.deepEqual(JSON.parse(await readFile(hooksFile, "utf8")), { hooks: herdr });
   await install({ ...options, check: true });

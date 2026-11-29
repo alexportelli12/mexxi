@@ -24,7 +24,7 @@ export const COMMANDS = {
   },
   "github-token": {
     implemented: true,
-    summary: "Store or remove the read-only GitHub token that readiness reads pull requests with.",
+    summary: "Store or remove a read-only GitHub token, one per repository owner, that hares reads pull requests with.",
     why: "Whether a pull request is ready depends on CI and its state on GitHub, which hares can only read with a token you choose.",
   },
   doctor: {

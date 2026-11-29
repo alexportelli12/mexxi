@@ -154,3 +154,22 @@ export function request(server, method, urlPath, { headers = {}, body, origin = 
     req.end(payload);
   });
 }
+
+/**
+ * GitHub's Actions answers for a commit's checks, from fixtures/github/actions-checks.json: the workflow runs of a
+ * head_sha, and each run's jobs. Null for any other path, so a fake can fall through to its own routes.
+ * @param {string} p the path under /repos/<owner>/<name>
+ */
+export function actionsChecksRoute(p, url, checks = JSON.parse(readFileSync(new URL("./fixtures/github/actions-checks.json", import.meta.url), "utf8"))) {
+  const respond = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+  if (p === "/actions/runs" && url.searchParams.get("head_sha")) {
+    const runs = Object.values(checks).find((entry) => entry.workflow_runs[0]?.head_sha === url.searchParams.get("head_sha"))?.workflow_runs ?? [];
+    return respond({ total_count: runs.length, workflow_runs: runs });
+  }
+  const match = /^\/actions\/runs\/(\d+)\/jobs$/.exec(p);
+  if (match) {
+    const jobs = Object.values(checks).find((entry) => entry.jobs[match[1]])?.jobs[match[1]] ?? [];
+    return respond({ total_count: jobs.length, jobs });
+  }
+  return null;
+}

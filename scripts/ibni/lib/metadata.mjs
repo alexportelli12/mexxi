@@ -133,5 +133,7 @@ export function workspaceSummary(entry) {
     evidenceRecordedAt: metadata.evidenceRecordedAt,
     createdAt: metadata.createdAt,
     updatedAt: metadata.updatedAt,
+    // A review worktree (ibni review): the pull request it reviews.
+    ...(metadata.review ? { review: metadata.review } : {}),
   };
 }

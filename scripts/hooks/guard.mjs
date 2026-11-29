@@ -40,6 +40,13 @@
 //     as an argument (bash -c "cd $DIR && npm test"), is allowed.
 // npm publish --dry-run is allowed: it publishes nothing.
 //
+// In review mode (decision 0029, review-mode.mjs), a session working in a
+// review worktree that ibni review made may only read and post one COMMENT
+// review on that pull request: every other git or GitHub write, a read of
+// another repository and any file edit tool is refused. This is why the hosts
+// also run the guard before their edit tools; outside review mode an edit
+// passes untouched.
+//
 // Once a line crosses no red line, it is refused to help, with the corrected
 // command in the reason, when it would fail or mislead in a known way. These
 // back up written rules too, and say so in their message:

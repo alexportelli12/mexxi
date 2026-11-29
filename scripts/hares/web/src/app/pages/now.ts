@@ -13,6 +13,7 @@ import { Icon } from '../ui/icon';
 import { PermissionSummary } from '../ui/permission-summary';
 import { QuestionCard } from '../ui/question-card';
 import { SessionRow } from '../ui/session-row';
+import { StartButton } from '../ui/start-button';
 import { Skeleton } from '../ui/skeleton';
 import { TopBar } from '../ui/top-bar';
 import { statusOf } from './github/pr-logic';
@@ -27,7 +28,7 @@ import { CockpitPage } from './cockpit';
  * waiting for your review. On a desktop the same data is the cockpit.
  */
 @Component({
-  imports: [Banner, Button, CockpitPage, Icon, PermissionSummary, QuestionCard, RouterLink, SessionRow, Skeleton, StatusBar, TopBar],
+  imports: [Banner, Button, CockpitPage, Icon, PermissionSummary, QuestionCard, RouterLink, SessionRow, Skeleton, StartButton, StatusBar, TopBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'flex-1' },
   template: `
@@ -37,7 +38,7 @@ import { CockpitPage } from './cockpit';
       <hares-top-bar [brand]="true">
         <span actions class="flex items-center gap-1">
           <a routerLink="/settings" aria-label="Settings" class="inline-flex size-11 items-center justify-center rounded-full text-muted no-underline"><hares-icon name="gear" [size]="22" /></a>
-          <a routerLink="/start" aria-label="Start a session" class="inline-flex size-11 items-center justify-center rounded-full bg-amber text-on-amber no-underline shadow-[0_8px_24px_-10px_var(--amber)]"><hares-icon name="plus" [size]="22" /></a>
+          <hares-start-button />
         </span>
       </hares-top-bar>
 

@@ -112,6 +112,8 @@ export function createNotifier({ store, push, settings, sessions = null, board =
   const hasRow = store.db.prepare("SELECT 1 AS found FROM notification_prefs WHERE identity = ?");
   let timer = null;
   let detach = [];
+  // Set by stop(): a session lookup that resolves after it must not push, since the store may already be closed.
+  let stopped = false;
   /** What the last board poll saw: red repos, ready and bump pull requests. Null until the first poll. */
   let seen = null;
 
@@ -217,14 +219,17 @@ export function createNotifier({ store, push, settings, sessions = null, board =
 
     /** Follows the session service and polls the board; returns a stop function. */
     start() {
+      stopped = false;
       if (sessions) {
         detach.push(sessions.on("question.added", ({ sessionId, recordId, initial }) => {
           if (initial) return; // already waiting when ħares started: not news
-          void sessionFacts(sessionId, recordId).then((facts) => dispatch("asks", { sessionId, recordId, ...facts }));
+          void sessionFacts(sessionId, recordId).then((facts) => { if (!stopped) dispatch("asks", { sessionId, recordId, ...facts }); })
+            .catch((error) => log(`notify: asks push failed: ${error.message}`));
         }));
         detach.push(sessions.on("session.finished", ({ id, reason }) => {
           if (reason === "ended") return; // a person ended it from ħares
-          void sessionFacts(id).then((facts) => dispatch("finishes", { sessionId: id, ...facts }));
+          void sessionFacts(id).then((facts) => { if (!stopped) dispatch("finishes", { sessionId: id, ...facts }); })
+            .catch((error) => log(`notify: finishes push failed: ${error.message}`));
         }));
       }
       if (board) {
@@ -235,6 +240,7 @@ export function createNotifier({ store, push, settings, sessions = null, board =
       return () => this.stop();
     },
     stop() {
+      stopped = true;
       clearInterval(timer);
       timer = null;
       detach.forEach((off) => off());

@@ -4,7 +4,7 @@
 // query (for review-thread resolved state) with the read-only token (github.mjs); writes are in github-write.mjs and never here. Answers are
 // cached for about 30 s so a phone polling the board doesn't spend the rate limit.
 import { HttpError } from "./errors.mjs";
-import { GithubUnavailable, githubClient, readGithubToken, slugForRepository } from "./github.mjs";
+import { GithubUnavailable, githubClientFor, readGithubToken, slugForRepository, tokenSource } from "./github.mjs";
 import { sanitizeHtml } from "./html-sanitize.mjs";
 import { changesRequestedBy, ownReadiness } from "./own-readiness.mjs";
 
@@ -43,6 +43,40 @@ export function closingIssues(body, slug) {
     if (!match[1] || match[1].toLowerCase() === slug.toLowerCase()) numbers.add(Number(match[2]));
   }
   return [...numbers].sort((a, b) => a - b);
+}
+
+// The GitHub Actions app: a job is the check run Actions publishes, under the job's name, so a ciCheck names a job.
+const ACTIONS_APP_ID = 15368;
+
+/**
+ * The checks on a commit, read from what a fine-grained token can read: GitHub Actions' workflow runs and their jobs,
+ * plus commit statuses. GitHub's check-runs API takes only GitHub App tokens, so a fine-grained token gets an error
+ * for every request there; a check that a third-party app publishes only as a check run is therefore not seen.
+ * Jobs come back shaped like check runs, so everything that judged check runs judges them unchanged.
+ * @param {{ getAll: Function }} client a githubClient
+ * @param {{ attempts?: boolean }} [options] attempts: every attempt of each job (to spot a green rerun), else the latest
+ * @returns {Promise<{ runs: object[], statuses: object[] }>}
+ */
+export async function readChecks(client, sha, { attempts = false } = {}) {
+  const [workflowRuns, statuses] = await Promise.all([
+    client.getAll(`actions/runs?head_sha=${sha}&per_page=100`, "workflow_runs"),
+    client.getAll(`commits/${sha}/statuses?per_page=100`),
+  ]).catch((error) => {
+    if (error.status !== 403) throw error;
+    const denied = new Error(`${error.message}; the token needs read-only access to Actions and commit statuses`);
+    denied.status = 403;
+    throw denied;
+  });
+  const perRun = await Promise.all(workflowRuns.map(async (run) => {
+    const jobs = await client.getAll(`actions/runs/${run.id}/jobs?filter=${attempts ? "all" : "latest"}&per_page=100`, "jobs");
+    // A queued run has no jobs yet, and one that failed to start never gets any: the run itself stands in for them.
+    const items = jobs.length ? jobs : [{ ...run, head_sha: run.head_sha }];
+    return items.map((item) => ({
+      id: item.id, name: String(item.name), app: { id: ACTIONS_APP_ID }, head_sha: item.head_sha ?? run.head_sha,
+      status: item.status, conclusion: item.conclusion ?? null, html_url: item.html_url ?? null,
+    }));
+  }));
+  return { runs: perRun.flat(), statuses };
 }
 
 /** Latest check run per name (and app) with its verdict: "failing" if any ended red, "pending" if any is still running, else "passing". */
@@ -88,11 +122,8 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
     return value;
   }
 
-  async function clientFor(repository) {
-    const token = readToken(stateDir);
-    const slug = await slugForRepository(repository);
-    return githubClient({ token, slug, fetch });
-  }
+  // The repository owner's token: a fine-grained token reads one owner's repositories only.
+  const clientFor = (repository) => githubClientFor(repository, { stateDir, fetch, readToken });
 
   /** A GitHub failure becomes a reason on that repository's card, not a failed board. */
   async function guarded(repository, read) {
@@ -105,10 +136,7 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
   }
 
   async function checksFor(client, sha) {
-    const [runs, statuses] = await Promise.all([
-      client.getAll(`commits/${sha}/check-runs?filter=latest&per_page=100`, "check_runs"),
-      client.getAll(`commits/${sha}/statuses?per_page=100`),
-    ]);
+    const { runs, statuses } = await readChecks(client, sha);
     return summarizeChecks(runs, statuses);
   }
 
@@ -149,7 +177,8 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
     ]);
     const items = await Promise.all(raw.map(async (pull) => {
       const [checks, reviews, detail] = await Promise.all([
-        checksFor(client, pull.head.sha).catch(() => ({ state: "unknown", checks: [], failing: [], pending: [] })),
+        // Unknown keeps its reason, so the list can say why rather than show "passed".
+        checksFor(client, pull.head.sha).catch((error) => ({ state: "unknown", checks: [], failing: [], pending: [], error: `${error.message}.` })),
         client.get(`pulls/${pull.number}/reviews?per_page=100`).catch(() => null),
         // The list leaves out mergeable and the size of the change; one GET per pull request has them.
         client.get(`pulls/${pull.number}`).catch(() => null),
@@ -159,7 +188,7 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
       return {
         repo: repository.name, number: pull.number, title: pull.title, url: pull.html_url, draft: pull.draft === true, bump,
         author: person(pull.user), headSha: pull.head.sha, branch: pull.head.ref, baseRef: pull.base.ref, updatedAt: pull.updated_at,
-        labels: (pull.labels ?? []).map((label) => label.name), checks: { state: checks.state, failing: checks.failing, pending: checks.pending },
+        labels: (pull.labels ?? []).map((label) => label.name), checks: { state: checks.state, failing: checks.failing, pending: checks.pending, error: checks.error ?? null },
         checkList: checks.checks.map((check) => ({ name: check.name, status: check.status, conclusion: check.conclusion, url: check.url })),
         ciRunId: failedWorkflowRun(checks.checks),
         createdAt: pull.created_at ?? null, mergeable: typeof detail?.mergeable === "boolean" ? detail.mergeable : null,
@@ -255,6 +284,26 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
   }
 
   return {
+    /**
+     * Each owner of a configured repository, with whether it has a token of its own, falls back to the default one or
+     * has none, and its repositories. A repository whose owner can't be worked out is listed with its reason.
+     */
+    async tokenStatus() {
+      const owners = new Map();
+      const unknown = [];
+      for (const repository of repositories()) {
+        try {
+          const owner = (await slugForRepository(repository)).split("/")[0];
+          const key = owner.toLowerCase();
+          if (!owners.has(key)) owners.set(key, { owner, status: tokenSource(stateDir, owner), repos: [] });
+          owners.get(key).repos.push(repository.name);
+        } catch (error) {
+          unknown.push({ repo: repository.name, reason: error.message });
+        }
+      }
+      return { owners: [...owners.values()].sort((a, b) => a.owner.localeCompare(b.owner)), unknown };
+    },
+
     /** Every configured repository's board; one repository's failure shows on its own card. */
     async board(options = {}) {
       const repos = await Promise.all(repositories().map(async (repository) => ({ name: repository.name, ...(await repoBoard(repository, options)) })));

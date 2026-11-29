@@ -18,7 +18,8 @@ function command(checkout, script, args = []) {
 }
 
 // Claude Code: PreToolUse covers Bash and Monitor (a monitor's script is a
-// shell command). A failed command raises PostToolUseFailure, a successful
+// shell command), and the edit tools, which the guard refuses only in review
+// mode (decision 0029). A failed command raises PostToolUseFailure, a successful
 // one or an edit PostToolUse, so the post-tool entry listens to both. The guard
 // is told its host, since some of its help refusals depend on the host's
 // tools. A changed command string is a new group, so an install replaces the
@@ -26,7 +27,7 @@ function command(checkout, script, args = []) {
 export function claudeHooks(config) {
   const { checkout } = config.paths;
   const hooks = {
-    PreToolUse: [{ matcher: "Bash|Monitor", hooks: [command(checkout, "guard.mjs", ["--host", "claude"])] }],
+    PreToolUse: [{ matcher: "Bash|Monitor|Edit|Write|MultiEdit|NotebookEdit", hooks: [command(checkout, "guard.mjs", ["--host", "claude"])] }],
     PostToolUse: [{ matcher: "Bash|Edit|Write|MultiEdit|NotebookEdit", hooks: [command(checkout, "post-tool.mjs")] }],
     PostToolUseFailure: [{ matcher: "Bash", hooks: [command(checkout, "post-tool.mjs")] }],
   };
@@ -67,12 +68,12 @@ export async function writeHaresSettingsFile(file, checkout) {
   await writeFile(file, `${JSON.stringify({ hooks: haresHookGroups(checkout) }, null, 2)}\n`);
 }
 
-// Codex: shell commands match as Bash and edits as apply_patch; PostToolUse
-// fires for failures too.
+// Codex: shell commands match as Bash and edits as apply_patch, which the
+// guard refuses only in review mode; PostToolUse fires for failures too.
 export function codexHooks(config) {
   const { checkout } = config.paths;
   return {
-    PreToolUse: [{ matcher: "Bash", hooks: [command(checkout, "guard.mjs", ["--host", "codex"])] }],
+    PreToolUse: [{ matcher: "Bash|apply_patch", hooks: [command(checkout, "guard.mjs", ["--host", "codex"])] }],
     PostToolUse: [{ matcher: "Bash|apply_patch", hooks: [command(checkout, "post-tool.mjs")] }],
   };
 }

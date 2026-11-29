@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import type { CiRepo, Issue, IssueDetail, Label, PrDetail, PrSummary, RepoIssues, ReviewEvent, SessionAsk } from './models';
+import type { CiRepo, Issue, IssueDetail, Label, PrDetail, PrSummary, RepoIssues, ReviewAgent, ReviewAgentId, ReviewEvent, SessionAsk } from './models';
 
 /*
  * The server contract for the GitHub screens. Every call is same-origin JSON; a failure answers
@@ -18,6 +18,8 @@ import type { CiRepo, Issue, IssueDetail, Label, PrDetail, PrSummary, RepoIssues
  *                                         or status no-workflows / unavailable with the reason
  *   GET  /api/image?u=<url>            an image from a description, fetched by the server with the token (never sent here)
  *   POST /api/markdown                 { text } -> { html }                a preview, rendered as session messages are
+ *   GET  /api/agents                   -> { agents: ReviewAgent[] }         Claude Code, Codex, OpenCode and Antigravity: installed here, and
+ *                                         whether each can review (reason when not)
  *
  * Writes (a person in the web app only; each is audited, none is offered over MCP):
  *   POST /api/prs/:repo/:n/review      { event: 'COMMENT' | 'REQUEST_CHANGES' | 'APPROVE', body: string, startSession?: boolean }
@@ -31,6 +33,9 @@ import type { CiRepo, Issue, IssueDetail, Label, PrDetail, PrSummary, RepoIssues
  *                                      -> { issue: { number, url }, session?: { id }, sessionError? }   audited; MCP has no such tool;
  *                                         a start that fails after the issue opened comes back as sessionError, still 201
  *   POST /api/issues/:repo/:n/comment  { body: string }                     -> { ok: true }
+ *   POST /api/prs/:repo/:n/agent-review { agent: ReviewAgentId, note?: string, clientId?: uuid }
+ *                                      -> { session: { id: string } }       a review worktree, then the agent in a new herdr pane; 409 when
+ *                                         that agent isn't available here
  *   POST /api/sessions                 { kind: 'issue', repo, issue: number }
  *                                      | { kind: 'pr', repo, pr: number, ask?: SessionAsk }
  *                                      -> { session: { id: string } }       always a new herdr pane
@@ -150,6 +155,15 @@ export class GithubApi {
 
   rerun(repo: string, runId: number): Promise<unknown> {
     return this.call('POST', `/api/ci/${encodeURIComponent(repo)}/${runId}/rerun`, {});
+  }
+
+  async reviewAgents(): Promise<ReviewAgent[]> {
+    return (await this.call<{ agents: ReviewAgent[] }>('GET', '/api/agents')).agents;
+  }
+
+  /** Starts an agent's review of the pull request; returns the new session's id. clientId makes a retry start it once. */
+  async startAgentReview(repo: string, n: number, input: { agent: ReviewAgentId; note?: string; clientId: string }): Promise<string> {
+    return (await this.call<{ session: { id: string } }>('POST', `${pr(repo, n)}/agent-review`, input)).session.id;
   }
 
   async startFromIssue(repo: string, issue: number): Promise<string> {

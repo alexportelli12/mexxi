@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { ConfigError, configPath, loadConfig, resolveConfig } from "../lib/config.mjs";
 import { LEGACY_METADATA_FILE, METADATA_FILE } from "../ibni/lib/metadata.mjs";
+import { EDIT_TOOLS, editPlaces, reviewCommandReason, reviewEditReason, reviewFor } from "./review-mode.mjs";
 import { simpleCommands, sleepLoops } from "./shell.mjs";
 
 // Tools whose input.command is a shell command line, per host: Claude Code's
@@ -931,17 +932,49 @@ export function refusalMessage({ reason, help }) {
     : `mexxi guard blocked this command: ${reason}. Do not retry it in pieces, rephrase it or route around it; report what was blocked and why it was needed.`;
 }
 
+// Review mode (decision 0029, review-mode.mjs): every directory the line runs
+// in may put the session in review mode, and then each simple command must be
+// a read or the one COMMENT review. Red lines are checked first.
+function reviewModeReason(command, { cwd, sessionId, home = os.homedir() }) {
+  const simples = simpleCommands(command);
+  const places = [cwd];
+  let directory = cwd;
+  for (const { argv } of simples) {
+    const moved = changedDirectory(argv, directory, home);
+    if (moved !== null) places.push(directory = moved);
+  }
+  const review = reviewFor({ sessionId, places, home });
+  if (!review) return null;
+  directory = cwd;
+  for (const simple of simples) {
+    const moved = changedDirectory(simple.argv, directory, home);
+    if (moved !== null) {
+      directory = moved;
+      continue;
+    }
+    const reason = reviewCommandReason(simple, review, directory);
+    if (reason) return reason;
+  }
+  return null;
+}
+
 // Host-neutral entry: the tool call in Claude Code's PreToolUse shape, which
 // Codex shares and OpenCode's plugin builds. Returns null, or { reason, help }:
-// help is true for a refusal that only hands back a corrected command.
+// help is true for a refusal that only hands back a corrected command. Edit
+// tools reach it only to be refused in review mode; anywhere else they pass.
 export async function guardToolCall(input, { config, home, host = null } = {}) {
+  const cwd = input?.cwd || process.cwd();
+  if (EDIT_TOOLS.has(input?.tool_name)) {
+    const review = reviewFor({ sessionId: input.session_id, places: [cwd, ...editPlaces(input.tool_input, cwd)], home });
+    return review ? { reason: reviewEditReason(review), help: false } : null;
+  }
   if (!SHELL_TOOLS.has(input?.tool_name)) return null;
   const command = commandLine(input.tool_input?.command);
   if (command === null) {
     return { reason: `could not read the command (expected a string or an array of strings, got ${JSON.stringify(input.tool_input?.command) ?? "nothing"}); refusing it`, help: false };
   }
-  const cwd = input.cwd || process.cwd();
-  const reason = checkCommand(command, { cwd, config: config ?? await guardConfig(), home });
+  const reason = checkCommand(command, { cwd, config: config ?? await guardConfig(), home })
+    ?? reviewModeReason(command, { cwd, sessionId: input.session_id, home });
   if (reason) return { reason, help: false };
   const help = helpReason(command, { cwd, host, tool: input.tool_name, background: input.tool_input?.run_in_background === true, home });
   return help ? { reason: help, help: true } : null;

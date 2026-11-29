@@ -4,7 +4,8 @@
 // mexxi clone, so the relative imports below resolve there.
 //
 // A refused call throws, which OpenCode reports to the agent as the tool's
-// error. A third identical failure appends the loop breaker's message to the
+// error. Edit tools go to the guard too, which refuses them only in review
+// mode (decision 0029). A third identical failure appends the loop breaker's message to the
 // tool's output, and the session's first test-file edit appends the nudge to
 // load test-design.
 //
@@ -13,12 +14,15 @@
 // every shell call rather than leaving OpenCode running without its plugin.
 import path from "node:path";
 
+const EDIT_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch"]);
+
 // The plugin API's shape (@opencode-ai/plugin's Plugin type), written plainly
 // so nothing has to be installed for OpenCode to load it.
 async function server({ directory }) {
   return {
     "tool.execute.before": async (input, output) => {
-      if (input.tool !== "bash") return;
+      const editing = EDIT_TOOLS.has(input.tool);
+      if (input.tool !== "bash" && !editing) return;
       let guardToolCall;
       let refusalMessage;
       try {
@@ -26,12 +30,14 @@ async function server({ directory }) {
       } catch (error) {
         throw new Error(`mexxi guard could not load; refusing: ${error.message}`);
       }
-      const verdict = await guardToolCall({
-        tool_name: "bash",
-        tool_input: { command: output.args?.command },
-        cwd: path.resolve(directory, output.args?.workdir ?? "."),
-        session_id: input.sessionID,
-      }, { host: "opencode" });
+      const verdict = await guardToolCall(editing
+        ? { tool_name: input.tool, tool_input: output.args ?? {}, cwd: directory, session_id: input.sessionID }
+        : {
+          tool_name: "bash",
+          tool_input: { command: output.args?.command },
+          cwd: path.resolve(directory, output.args?.workdir ?? "."),
+          session_id: input.sessionID,
+        }, { host: "opencode" });
       if (verdict) throw new Error(refusalMessage(verdict));
     },
     "tool.execute.after": async (input, output) => {

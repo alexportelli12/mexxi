@@ -1,6 +1,7 @@
 // Every body and query is parsed by a strict zod schema: unknown fields are
 // rejected, lengths are capped, and repo and action must be configured.
 import { z } from "zod";
+import { REVIEW_AGENT_IDS } from "./agent-review.mjs";
 import { HttpError } from "./errors.mjs";
 
 const STATUSES = ["queued", "running", "needs_input", "needs_approval", "completed", "failed", "stopped", "timed_out"];
@@ -11,10 +12,22 @@ const STATUSES = ["queued", "running", "needs_input", "needs_approval", "complet
  */
 export function actionNeeded({ kind, command }) {
   if (kind === "build" || kind === "ready" || kind === "ask") return kind;
+  // An agent's review of a pull request changes nothing in the repository, as an ask doesn't (sessions.mjs startReview).
+  if (kind === "review") return "ask";
   if (kind === "command") return command === "lesti" ? "ready" : "build";
   if (kind === "session" || kind === "prompt" || kind === "issue" || kind === "pr") return "build";
   return null;
 }
+/**
+ * Commands no generic start may run: /irrevedi reviews a pull request and starts only from its review button in the
+ * web app, which is audited (decision 0029), so neither MCP's start_run nor the "start a command" path can start it.
+ */
+export const UNSTARTABLE_COMMANDS = new Set(["irrevedi"]);
+const refuseUnstartable = (value, ctx) => {
+  if ((value.action ?? value.kind) === "command" && UNSTARTABLE_COMMANDS.has(value.command)) {
+    ctx.addIssue({ code: "custom", path: ["command"], message: "this command starts only from a pull request's review button" });
+  }
+};
 /** Ways to start that need no task: a plain session, an issue or a pull request (their number says what to do). */
 const TASK_OPTIONAL = new Set(["session", "issue", "pr"]);
 const SESSION_STATUSES = ["blocked", "working", "idle", "done", "unknown"];
@@ -43,6 +56,7 @@ export function schemas(settings) {
     ask: z.enum(["review-comments", "failing-check"]).optional(),
   }).superRefine((value, ctx) => {
     repoAllows(value, ctx);
+    refuseUnstartable(value, ctx);
     if (value.task === undefined && !TASK_OPTIONAL.has(value.action)) ctx.addIssue({ code: "custom", path: ["task"], message: "task is required" });
     if (value.action === "command" && !value.command) ctx.addIssue({ code: "custom", path: ["command"], message: "command is required" });
     if (value.action === "issue" && !value.issue) ctx.addIssue({ code: "custom", path: ["issue"], message: "issue is required" });
@@ -75,7 +89,10 @@ export function schemas(settings) {
       issue: z.number().int().min(1).max(10_000_000).optional(),
       pr: z.number().int().min(1).max(10_000_000).optional(),
       ask: z.enum(["review-comments", "failing-check"]).optional(),
-    }).superRefine(repoAllows),
+    }).superRefine((value, ctx) => {
+      repoAllows(value, ctx);
+      refuseUnstartable(value, ctx);
+    }),
     answer: z.strictObject({ questionId: z.string().min(1).max(200), expect, answers: z.array(answer).min(1).max(20) }),
     steer: z.strictObject({ expect, text: z.string().min(1).max(limits.inputMaxChars) }),
     keys: z.strictObject({ expect, keys: z.array(z.string().min(1).max(20)).max(20).optional(), text: z.string().min(1).max(limits.inputMaxChars).optional() }),
@@ -89,6 +106,12 @@ export function schemas(settings) {
       quietHours: z.strictObject({ enabled: z.boolean(), start: hhmm, end: hhmm }),
     }),
     heldSeen: z.strictObject({ ids: z.array(z.string().min(1).max(40)).max(200) }),
+    // "Ask an agent to review" (the web app only); the server refuses an agent that isn't installed or can't review.
+    agentReview: z.strictObject({
+      agent: z.enum(REVIEW_AGENT_IDS),
+      note: z.string().max(limits.inputMaxChars).optional(),
+      clientId: z.uuid().optional(),
+    }),
     review: z.strictObject({ event: z.enum(["COMMENT", "REQUEST_CHANGES", "APPROVE"]), body: z.string().max(65_536), startSession: z.boolean().optional() }),
     merge: z.strictObject({ headSha: z.string().regex(/^[0-9a-f]{40}$/), method: z.enum(["squash", "merge", "rebase"]) }),
     reply: z.strictObject({ threadId: z.number().int().min(1), body }),

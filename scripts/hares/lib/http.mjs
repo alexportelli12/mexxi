@@ -313,7 +313,7 @@ export function createHandler({
       const mainRed = notifier?.mainRed?.() ?? null;
       return {
         ok: true, version, host: os.hostname(),
-        herdr: { connected: Boolean(status.connected), protocol: status.protocol ?? null, version: status.version ?? null, error: status.error ?? null, panes: panes.length, claudeSessions: panes.filter((pane) => pane.sessionId).length, lastSeenAt: status.lastSyncAt ?? null },
+        herdr: { connected: Boolean(status.connected), protocol: status.protocol ?? null, version: status.version ?? null, error: status.error ?? null, panes: panes.length, claudeSessions: panes.filter((pane) => pane.sessionId && (pane.agent ?? "claude") === "claude").length, lastSeenAt: status.lastSyncAt ?? null },
         ...(mainRed === null ? {} : { board: { mainRed } }),
       };
     }],
@@ -325,6 +325,8 @@ export function createHandler({
         return { name: repository.name, path: tilde(repository.path), github, defaultBranch: state.defaultBranch ?? "main", actions: repository.actions };
       })),
     })],
+    // Which owners have a GitHub token, for Settings: never the token itself.
+    ["GET", "/api/github-tokens", "none", async () => (board ? board.tokenStatus() : { owners: [], unknown: [] })],
     ["GET", "/api/extensions", "none", async () => ({ extensions: extensions.map(({ name, title }) => ({ name, title, url: `/ext/${name}/` })) })],
 
     // --- Sessions
@@ -427,6 +429,15 @@ export function createHandler({
         session = { id: started.session.launchId ?? started.session.id };
       }
       return { body: { ok: true, ...(session ? { session } : {}) }, ...githubAudit(identity, body.event, `${repo}#${number}`) };
+    }],
+    // The agents a review can run in on this machine; the sheet offers only the available ones.
+    ["GET", "/api/agents", "none", async () => ({ agents: await sessions.reviewAgents() })],
+    // "Ask an agent to review": a person's act here only, audited as a session start; no MCP tool reaches it.
+    ["POST", "/api/prs/:repo/:n/agent-review", "agentReview", async ({ params, body, identity }) => {
+      const repo = known(params.repo);
+      const number = prNumber(params);
+      const { session, created } = await sessions.startReview({ repo, pr: number, agent: body.agent, note: body.note, clientId: body.clientId }, by(identity));
+      return { status: created ? 201 : 200, body: { session: { id: session.launchId ?? session.id } }, ...githubAudit(identity, `agent review (${body.agent})`, `${repo}#${number}`) };
     }],
     // Merging asks the person to confirm the head commit first; GitHub refuses (409) if it moved since.
     ["POST", "/api/prs/:repo/:n/merge", "merge", async ({ params, body, identity }) => {

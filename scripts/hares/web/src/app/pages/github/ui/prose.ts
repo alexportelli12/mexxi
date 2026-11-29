@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, input, signal, viewChild } from '@angular/core';
 import { Lightbox, type LightboxImage } from '../../../ui/lightbox';
-import { prepareHtml } from '../render-html';
+import { imageOrigin, prepareHtml } from '../render-html';
 
 const SVG = 'http://www.w3.org/2000/svg';
 
@@ -108,11 +108,13 @@ export class Prose {
     const shots: LightboxImage[] = images.map((image) => ({ src: image.getAttribute('src') ?? '', alt: image.getAttribute('alt') ?? '' }));
     const open = (image: HTMLImageElement, alt: string): HTMLButtonElement => {
       const at = images.indexOf(image);
+      const src = image.getAttribute('src') ?? '';
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'gh-shot';
       button.setAttribute('aria-label', `Open screenshot ${at + 1} of ${images.length}${alt ? `: ${alt}` : ''}`);
-      button.addEventListener('click', () => this.openAt.set(at));
+      // Looked up when tapped: an image that failed to load has left the slides since.
+      button.addEventListener('click', () => this.openAt.set(Math.max(0, this.shots().findIndex((shot) => shot.src === src))));
       return button;
     };
     // Paragraphs of images in a row become one grid, so a before and an after sit side by side.
@@ -158,6 +160,31 @@ export class Prose {
       (link ?? image).replaceWith(button);
       button.append(image);
     }
+    for (const image of images) this.fallback(image);
     this.shots.set(shots);
+  }
+
+  /** An image GitHub won't send becomes a tappable line that opens it on GitHub, so a table row is never left blank. */
+  private fallback(image: HTMLImageElement): void {
+    const swap = () => {
+      const holder = image.closest('.gh-shot') ?? image;
+      const figure = holder.parentElement?.tagName === 'FIGURE' ? holder.parentElement : null;
+      const link = document.createElement('a');
+      link.className = 'gh-shot-missing';
+      link.href = imageOrigin(image.getAttribute('src') ?? '');
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      const alt = image.getAttribute('alt') ?? '';
+      link.textContent = `${alt || 'This image'} couldn’t load here. Open it on GitHub.`;
+      // A caption would repeat the alt text the link now says.
+      figure?.querySelector('figcaption')?.remove();
+      holder.replaceWith(link);
+      // The lightbox shows only images that loaded, so swiping never lands on an empty slide.
+      const failed = image.getAttribute('src');
+      this.shots.update((shots) => shots.filter((shot) => shot.src !== failed));
+    };
+    // An image that already failed (the browser tried a source and got no picture) won't fire error again.
+    if (image.complete && image.naturalWidth === 0 && image.currentSrc) swap();
+    else image.addEventListener('error', swap, { once: true });
   }
 }

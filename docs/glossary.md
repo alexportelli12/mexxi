@@ -12,7 +12,7 @@ sources:
   - docs/decisions/0020-segwi-local-extensions.md
   - docs/decisions/0021-hooks-refuse-with-the-fix.md
   - docs/decisions/0028-hares-herdr-sessions.md
-reviewed: 2026-11-28
+reviewed: 2026-11-29
 ---
 
 # Glossary

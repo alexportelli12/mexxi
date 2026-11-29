@@ -5,20 +5,18 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { closingIssues, createGithubBoard, summarizeChecks } from "../lib/github-board.mjs";
 import { githubClient, saveGithubToken } from "../lib/github.mjs";
-import { webCi } from "../lib/web-api.mjs";
-import { tempDir } from "./helpers.mjs";
+import { webCi, webPr } from "../lib/web-api.mjs";
+import { actionsChecksRoute, tempDir } from "./helpers.mjs";
 
 const fixture = (name) => JSON.parse(readFileSync(new URL("./fixtures/github/" + name, import.meta.url), "utf8"));
 const TOKEN = "github_pat_" + "A1b2C3d4E5".repeat(8);
 const REPOS = [{ name: "my-app", path: "/nonexistent/my-app", github: "example/my-app" }];
 
-function fakeGithub({ runs = "actions-runs-main-red.json", fail = {}, workflows = 2 } = {}) {
+function fakeGithub({ runs = "actions-runs-main-red.json", fail = {}, workflows = 2, checks = undefined } = {}) {
   // fail["/graphql"] = a status makes GraphQL answer with it; the REST paths work as before.
   const calls = [];
-  const checks = fixture("check-runs.json");
   const pulls = fixture("pulls-open.json");
   const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
-  const bySha = (sha) => Object.entries(checks).find(([number]) => pulls.find((entry) => entry.number === Number(number)).head.sha === sha)?.[1] ?? [];
   const fetch = async (input, init) => {
     const url = new URL(input);
     calls.push({ path: url.pathname, search: url.search, method: init.method, accept: init.headers.Accept, body: init.body });
@@ -30,8 +28,9 @@ function fakeGithub({ runs = "actions-runs-main-red.json", fail = {}, workflows 
     if (p === "/actions/workflows") return json({ total_count: workflows, workflows: [] });
     if (p === "/pulls") return json(url.searchParams.get("head") ? fixture("pulls-by-branch.json") : pulls);
     if (p === "/issues") return json(fixture("issues-open.json"));
+    const actions = actionsChecksRoute(p, url, ...(checks ? [checks] : []));
+    if (actions) return actions;
     if (p === "/actions/runs") return json(fixture(runs));
-    if ((match = /^\/commits\/([0-9a-f]{40})\/check-runs$/.exec(p))) return json({ total_count: 1, check_runs: bySha(match[1]) });
     if (/^\/commits\/[0-9a-f]{40}\/statuses$/.test(p)) return json([]);
     if ((match = /^\/pulls\/(\d+)\/reviews$/.exec(p))) return json(match[1] === "1" ? fixture("reviews-1.json") : match[1] === "4" ? [{ id: 1, state: "APPROVED" }] : []);
     if (p === "/pulls/1") return json(fixture("pull-1-html.json"));
@@ -154,7 +153,7 @@ test("one failing part shows its own error and the rest of the repository still 
 test("without a GitHub token every repository shows how to set it up and GitHub is not called", async (t) => {
   const { board, github } = boot(t, { token: null });
   const [repo] = (await board.board()).repos;
-  assert.match(repo.error, /GitHub data source isn't set up/);
+  assert.match(repo.error, /^No GitHub token is stored for example\. Run hares github-token set --owner example /);
   assert.equal(github.calls.length, 0);
 });
 
@@ -277,6 +276,35 @@ test("prForBranch matches the head branch exactly in this repository, preferring
   assert.equal(await board.prForBranch("my-app", "not a branch\n"), null);
 });
 
+test("checks come from Actions jobs and commit statuses, so a pull request's red verify job makes it failing and links its run", async (t) => {
+  const { board } = boot(t);
+  const failing = (await board.board()).repos[0].pulls.pulls.failing.find((item) => item.number === 2);
+  assert.deepEqual(failing.checkList.map((check) => [check.name, check.conclusion]), [["verify", "failure"]]);
+  assert.equal(failing.ciRunId, 9002, "rerun failed jobs needs the workflow run behind the job");
+  assert.equal(webPr(failing).checksUnknown, null);
+});
+
+test("checks GitHub won't return are unknown with GitHub's answer, never passed, and never ready", async (t) => {
+  const { board } = boot(t, { github: fakeGithub({ fail: { "/repos/example/my-app/actions/runs": 403 } }) });
+  const { pulls } = (await board.board()).repos[0].pulls;
+  const all = Object.values(pulls).flat();
+  assert.ok(all.length > 0);
+  for (const item of all) {
+    assert.equal(item.checks.state, "unknown");
+    assert.equal(item.ready, false);
+    const pr = webPr(item);
+    assert.deepEqual(pr.checks, []);
+    assert.equal(pr.checksUnknown, "GitHub didn't return the checks: GitHub answered 403 for /repos/example/my-app/actions/runs; the token needs read-only access to Actions and commit statuses.");
+  }
+});
+
+test("a pull request no check reported on has no checks, which is not unknown", async (t) => {
+  const { board } = boot(t, { github: fakeGithub({ checks: {} }) });
+  const item = Object.values((await board.board()).repos[0].pulls.pulls).flat().find((entry) => entry.number === 1);
+  assert.equal(item.checks.state, "none");
+  assert.equal(webPr(item).checksUnknown, null);
+});
+
 test("summarizeChecks reads the newest run of each check, so a green rerun clears an earlier red and a pending one is not green", () => {
   const run = (id, conclusion, status = "completed") => ({ id, name: "verify", app: { id: 1 }, status, conclusion });
   assert.equal(summarizeChecks([run(1, "failure"), run(2, "success")]).state, "passing");
@@ -340,4 +368,47 @@ test("a pull request's detail lists its changed files, and a files error leaves 
   const broken = await make(fakeGithub({ fail: { "/pulls/1/files": 502 } })).prDetail("my-app", 1);
   assert.deepEqual(broken.files, []);
   assert.ok(broken.threads.length > 0, "comments and threads still arrive");
+});
+
+test("each owner's repositories are read with that owner's token, and an owner without one falls back to the default", async (t) => {
+  const OTHER = "github_pat_" + "Z9y8X7w6V5".repeat(8);
+  const stateDir = tempDir(t, "hares-state-");
+  saveGithubToken(stateDir, TOKEN);
+  saveGithubToken(stateDir, OTHER, "Fabbrika-Malta");
+  const seen = [];
+  const fetch = async (input, init) => {
+    seen.push([new URL(input).pathname.split("/").slice(2, 4).join("/"), init.headers.Authorization]);
+    return new Response(JSON.stringify({ default_branch: "main" }), { status: 200 });
+  };
+  const repositories = [{ name: "my-app", path: "/x", github: "example/my-app" }, { name: "thats-fair", path: "/y", github: "fabbrika-malta/thats-fair" }];
+  const board = createGithubBoard({ settings: { hares: { repositories } }, stateDir, fetch });
+  await board.ci("my-app").catch(() => null);
+  await board.ci("thats-fair").catch(() => null);
+  assert.ok(seen.some(([slug, auth]) => slug === "example/my-app" && auth === `Bearer ${TOKEN}`));
+  assert.ok(seen.some(([slug, auth]) => slug === "fabbrika-malta/thats-fair" && auth === `Bearer ${OTHER}`), "the owner name matches whatever its case");
+  assert.ok(!seen.some(([slug, auth]) => slug === "fabbrika-malta/thats-fair" && auth === `Bearer ${TOKEN}`));
+  assert.deepEqual((await board.tokenStatus()).owners, [
+    { owner: "example", status: "default", repos: ["my-app"] },
+    { owner: "fabbrika-malta", status: "own", repos: ["thats-fair"] },
+  ]);
+});
+
+test("a repository whose owner has no token says exactly which command to run, and that the organisation may need to allow it", async (t) => {
+  const repositories = [{ name: "thats-fair", path: "/y", github: "fabbrika-malta/thats-fair" }];
+  const { board } = boot(t, { token: null, repositories });
+  const card = (await board.board()).repos[0];
+  assert.match(card.error, /^No GitHub token is stored for fabbrika-malta\. Run hares github-token set --owner fabbrika-malta /);
+  assert.match(card.error, /organisation may first need to allow fine-grained tokens/);
+  assert.deepEqual((await board.tokenStatus()).owners, [{ owner: "fabbrika-malta", status: "missing", repos: ["thats-fair"] }]);
+});
+
+test("GitHub's 404 for a repository read with another owner's default token names the command that fixes it", async (t) => {
+  const repositories = [{ name: "thats-fair", path: "/y", github: "fabbrika-malta/thats-fair" }];
+  const fetch = async () => new Response("{}", { status: 404 });
+  const stateDir = tempDir(t, "hares-state-");
+  saveGithubToken(stateDir, TOKEN);
+  const board = createGithubBoard({ settings: { hares: { repositories } }, stateDir, fetch });
+  await assert.rejects(board.ci("thats-fair"), (error) => /^GitHub answered 404 for \/repos\/fabbrika-malta\/thats-fair\. No token is stored for fabbrika-malta.*hares github-token set --owner fabbrika-malta/.test(error.message));
+  saveGithubToken(stateDir, TOKEN, "fabbrika-malta");
+  await assert.rejects(board.ci("thats-fair", { fresh: true }), (error) => /^GitHub answered 404 for \/repos\/fabbrika-malta\/thats-fair\.$/.test(error.message), "with its own token, GitHub's answer stands alone");
 });

@@ -170,6 +170,38 @@ e2e("the desktop header's links are each 44 pixels wide and tall, including CI w
   await close();
 });
 
+// Break caught: the pull request count on the phone's bottom bar or the desktop header breaks its digits onto two
+// lines, gets cut off by a fixed circle or an inherited line height, or grows past three characters.
+e2e("the pull request count badge shows 1, 10 and 99+ on one line, uncut, on the phone's bottom bar and the desktop header", async () => {
+  await scenario("waiting");
+  const seen = [];
+  for (const count of [1, 10, 100]) {
+    for (const width of [390, 1440]) {
+      const { page, close } = await open("/prs", { width, height: width > 800 ? 900 : 844 });
+      await page.route(/\/api\/prs$/, async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        const toReview = body.prs.find((pr) => pr.groups.includes("review"));
+        await route.fulfill({ response, json: { ...body, prs: Array.from({ length: count }, (_, i) => ({ ...toReview, number: 1000 + i })) } });
+      });
+      await page.reload();
+      const badge = page.locator(`${width > 800 ? "header" : "nav"} a[href="/prs"] :has(> .sr-only)`);
+      await badge.getByText(`${count} to review`).waitFor({ timeout: 5000 });
+      seen.push(await badge.evaluate((el, width_) => {
+        const box = el.getBoundingClientRect();
+        const digits = el.querySelector("[aria-hidden]");
+        const range = document.createRange();
+        range.selectNodeContents(digits);
+        const lines = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+        const uncut = el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight;
+        return `${width_}: "${digits.textContent}" ${lines} line${uncut ? "" : " cut"}${box.width >= box.height ? "" : " narrower than tall"}`;
+      }, width));
+      await close();
+    }
+  }
+  assert.deepEqual(seen, ['390: "1" 1 line', '1440: "1" 1 line', '390: "10" 1 line', '1440: "10" 1 line', '390: "99+" 1 line', '1440: "99+" 1 line']);
+});
+
 e2e("on a desktop the pull request puts description and conversation in the main column, and merge, checks, readiness and files in a right rail", async () => {
   await scenario("waiting");
   const { page, close } = await open("/prs/eduline-ai-shop/231", { width: 1440, height: 900 });

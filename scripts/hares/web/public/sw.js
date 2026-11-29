@@ -3,6 +3,10 @@
 // subscription current when the browser replaces it. It has no fetch handler, so it never
 // caches or intercepts anything; offline use is not supported yet.
 
+// Bump this whenever the app's icons, name or manifest change, or this file does. The browser installs a new worker
+// only when this file's bytes change, and an installed app checks its manifest again when it next opens.
+const VERSION = 2;
+
 const COPY = {
   asks: 'Needs your answer',
   finishes: 'Finished',

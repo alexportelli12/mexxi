@@ -114,10 +114,21 @@ test("refuses when the pane is gone", async (t) => {
   await assertRefused(guard.answer({ paneId: PANE, expect: seen, answer: question }), "pane_gone", fake);
 });
 
-test("refuses when the pane no longer runs Claude", async (t) => {
+test("refuses when the pane no longer runs an agent ħares follows", async (t) => {
   const { fake, guard } = await blockedOnQuestion(t);
   fake.state.agents[0].agent = null;
+  await assertRefused(guard.answer({ paneId: PANE, expect: seen, answer: question }), "not_an_agent", fake);
+});
+
+// Break caught: an answer reaches a Codex or OpenCode pane (a review), whose screen is not Claude's form, so the
+// digit read off it lands on something else. Closing that pane still works.
+test("answers go only to a Claude pane; a review's Codex pane can still be closed", async (t) => {
+  const { fake, guard } = await blockedOnQuestion(t);
+  fake.state.agents[0].agent = "codex";
   await assertRefused(guard.answer({ paneId: PANE, expect: seen, answer: question }), "not_claude", fake);
+  await assertRefused(guard.answerText({ paneId: PANE, expect: seen, answer: { question: question.question, text: "x" } }), "not_claude", fake);
+  await guard.close({ paneId: PANE, expect: seen });
+  assert.deepEqual(fake.writes().map((entry) => entry.method), [WRITE.paneClose]);
 });
 
 test("refuses when the chosen label is no longer on the screen", async (t) => {
@@ -243,6 +254,18 @@ test("starts sessions in one ħares-owned workspace: its first pane, then new ta
   assert.equal(fake.writes()[0].params.label, "ħares");
   assert.deepEqual(fake.writes()[1].params.args, ["/wettaq #12"]);
   assert.equal(fake.writes()[1].params.kind, "claude");
+});
+
+// Break caught: the agent kind is hard-coded, so a Codex or OpenCode review starts Claude with their arguments.
+test("starts a review agent as its own kind, and refuses a kind ħares doesn't follow before anything is sent", async (t) => {
+  const fake = await startFakeHerdr(t, {});
+  const guard = createGuard({ socket: fake.socket });
+  await assert.rejects(guard.startSession({ cwd: "/tmp/hares-fake/repo", kind: "agy" }), { status: 400 });
+  assert.deepEqual(fake.writes(), []);
+  await guard.startSession({ cwd: "/tmp/hares-fake/repo", kind: "codex", args: ["$mexxi-irrevedi https://github.com/me/app/pull/7"] });
+  const start = fake.writes().find((entry) => entry.method === WRITE.agentStart);
+  assert.equal(start.params.kind, "codex");
+  assert.deepEqual(start.params.args, ["$mexxi-irrevedi https://github.com/me/app/pull/7"]);
 });
 
 test("makes a new ħares workspace when the remembered id now belongs to someone else's workspace", async (t) => {

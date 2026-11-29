@@ -5,11 +5,11 @@ import { now } from '../core/clock';
 import { LiveService } from '../core/live';
 import { clockTime, dayLabel } from '../core/session-view';
 import { THEMES, ThemeService } from '../core/theme';
-import type { AuditRow, Extension, NotificationPrefs, RepoInfo } from '../models';
+import type { AuditRow, Extension, GithubTokens, NotificationPrefs, RepoInfo } from '../models';
 import { BackLink } from '../ui/back-link';
 import { TopBar } from '../ui/top-bar';
 import { Icon } from '../ui/icon';
-import { brand, workflowName } from '../words';
+import { brand, productName, workflowName } from '../words';
 
 /** The extension that shows the machine's health: its page is linked from here, whatever else is installed. */
 const HEALTH_EXTENSION = 'atlas-ops';
@@ -40,6 +40,30 @@ const HEALTH_EXTENSION = 'atlas-ops';
         </ul>
         <p class="mt-3 text-sm leading-[1.45] text-faint">Repos come from <code class="font-mono text-[13px] text-muted">~/.config/{{ workflow }}/config.json</code>. Add new ones there.</p>
       </section>
+
+      @if (tokens(); as t) {
+        <section class="flex flex-col" aria-labelledby="h-tokens">
+          <div class="sect-head"><h2 id="h-tokens">GitHub tokens</h2><span class="text-[13.5px] text-faint">One per owner</span></div>
+          <ul>
+            @for (entry of t.owners; track entry.owner) {
+              <li class="flex items-start gap-3.5 border-b border-line py-3.5">
+                <span aria-hidden="true" class="mx-1.5 mt-2 size-2 flex-none rounded-full" [class]="entry.status === 'own' ? 'bg-teal' : entry.status === 'default' ? 'bg-amber' : 'bg-red'"></span>
+                <span class="flex min-w-0 flex-1 flex-col gap-0.75">
+                  <span class="text-base font-medium break-words">{{ entry.owner }}</span>
+                  <span class="text-[13.5px] text-faint">{{ tokenLine(entry.status) }}, for {{ entry.repos.join(', ') }}</span>
+                  @if (entry.status !== 'own') {
+                    <code class="font-mono text-[13px] [overflow-wrap:break-word] text-muted">{{ product }} github-token set --owner {{ entry.owner }}</code>
+                  }
+                </span>
+              </li>
+            }
+            @for (entry of t.unknown; track entry.repo) {
+              <li class="flex flex-col gap-0.75 border-b border-line py-3.5"><span class="text-base font-medium">{{ entry.repo }}</span><span class="text-[13.5px] text-faint">{{ entry.reason }}</span></li>
+            }
+          </ul>
+          <p class="mt-3 text-sm leading-[1.45] text-faint">A fine-grained token reads one owner’s repos. An organisation may need to allow fine-grained tokens, or approve yours, before it works.</p>
+        </section>
+      }
 
       <section class="flex flex-col" aria-labelledby="h-general">
         <div class="sect-head"><h2 id="h-general">General</h2></div>
@@ -91,11 +115,15 @@ export class SettingsPage {
   protected readonly themeService = inject(ThemeService);
   protected readonly themes = THEMES;
   protected readonly brand = brand;
+  protected readonly product = productName;
   protected readonly workflow = workflowName;
   protected readonly repos = signal<RepoInfo[]>([]);
   protected readonly prefs = signal<NotificationPrefs | null>(null);
   protected readonly audit = signal<AuditRow[] | null>(null);
   protected readonly extensions = signal<Extension[]>([]);
+  protected readonly tokens = signal<GithubTokens | null>(null);
+  protected tokenLine = (status: 'own' | 'default' | 'missing') =>
+    status === 'own' ? 'Has its own token' : status === 'default' ? 'Uses the default token' : 'No token';
 
   protected host = () => this.live.health()?.host ?? 'atlas';
   protected readonly herdr = computed(() => this.live.health()?.herdr ?? null);
@@ -123,5 +151,6 @@ export class SettingsPage {
     this.api.notificationPrefs().then((answer) => this.prefs.set(answer.prefs), () => undefined);
     this.api.audit(200).then((rows) => this.audit.set(rows), () => undefined);
     this.api.extensions().then((list) => this.extensions.set(list), () => undefined);
+    this.api.githubTokens().then((answer) => this.tokens.set(answer), () => undefined);
   }
 }

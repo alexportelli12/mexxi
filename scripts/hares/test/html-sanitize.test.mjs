@@ -1,6 +1,7 @@
 // The allowlist sanitizer for GitHub's body_html. Each test names the injection or loss it guards.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { sanitizeHtml } from "../lib/html-sanitize.mjs";
 
 test("script, style, iframe and svg are dropped with their content, not left as visible text", () => {
@@ -32,6 +33,31 @@ test("an image loads only from GitHub's image hosts over https, so a pull reques
   for (const src of ["https://evil.example/p.png", "http://camo.githubusercontent.com/abc", "https://github.com/someone/repo/raw/x.png", "data:image/svg+xml,<svg/>", "javascript:1"]) {
     assert.equal(sanitizeHtml('<img src="' + src + '">'), "", src);
   }
+});
+
+// Break caught: #109's committed screenshots (github.com/<owner>/<repo>/blob/<sha>/...) were dropped, leaving a table
+// with an empty body.
+test("screenshots committed to the repository survive inside table cells, links and details", () => {
+  const html = sanitizeHtml(readFileSync(new URL("./fixtures/github/pr-109-screenshot-table.html", import.meta.url), "utf8"));
+  const sources = [...html.matchAll(/<img [^>]*src="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(sources, [
+    "https://github.com/alexportelli12/eduline-shopify-tools/blob/fb17803e91974f74d89e9b64a4db6995549937a5/agent/work-inbox-mvp/screens/nav-992-admin.png?raw=true",
+    "https://github.com/alexportelli12/eduline-shopify-tools/blob/fb17803e91974f74d89e9b64a4db6995549937a5/agent/work-inbox-mvp/screens/A01-Ask.png?raw=true",
+    "https://github.com/alexportelli12/eduline-shopify-tools/raw/fb17803e91974f74d89e9b64a4db6995549937a5/agent/work-inbox-mvp/screens/A02.png",
+  ]);
+  assert.match(html, /<td><a [^>]*><img /, "the image stays inside its cell's link");
+});
+
+test("other github.com pages are still refused as images, even when they look like a file path", () => {
+  for (const src of ["https://github.com/settings/tokens", "https://github.com/o/r/pulls", "https://github.com/o/r/blob/main/../../x.png", "https://github.com/o/r/issues/1/x.png"]) {
+    assert.doesNotMatch(sanitizeHtml(`<p><img src="${src}" alt="x"></p>`), /<img/, src);
+  }
+});
+
+// Break caught: a malformed escape in an image's commit or path throwing, so one pull request body takes its page down.
+test("an image URL with a malformed escape is dropped, never thrown on", () => {
+  assert.equal(sanitizeHtml('<p>a<img src="https://github.com/a/b/blob/%E0%A4%A/x.png">b</p>'), "<p>ab</p>");
+  assert.equal(sanitizeHtml('<p>a<img src="https://github.com/a/b/blob/main/%E0%A4%A.png">b</p>'), "<p>ab</p>");
 });
 
 test("a task-list checkbox stays but is always disabled, and any other input is dropped", () => {
