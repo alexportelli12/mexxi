@@ -119,6 +119,29 @@ export interface Issue {
   session: LinkedSession | null;
 }
 
+/** An issue in full, for its page in ħares. */
+export interface IssueDetail extends Issue {
+  state: 'open' | 'closed';
+  author: string;
+  /** Sanitised on the server, and rendered through Angular's sanitiser again. */
+  bodyHtml: string;
+  comments: { id: number; author: string; createdAt: string; url: string; bodyHtml: string }[];
+}
+
+/** How many open issues a configured repo has, or why it couldn't be read. */
+export interface RepoIssues {
+  repo: string;
+  status: 'ok' | 'unavailable';
+  open: number;
+  reason: string | null;
+}
+
+export interface Label {
+  name: string;
+  /** Hex without the hash, as GitHub gives it; null when it gave none. */
+  color: string | null;
+}
+
 export type RunState = 'pass' | 'fail' | 'running';
 
 export interface CiRun {
@@ -139,6 +162,10 @@ export interface CiRun {
 
 export interface CiRepo {
   repo: string;
+  /** ok: it has workflows (latest may still be null before its first run); no-workflows; unavailable: GitHub couldn't be read. */
+  status: 'ok' | 'no-workflows' | 'unavailable';
+  /** Why it is unavailable, in the server's words. */
+  reason: string | null;
   /** The newest run on the default branch; null when the repo has none. */
   latest: CiRun | null;
   /** Up to 20 runs on the default branch, oldest first. */

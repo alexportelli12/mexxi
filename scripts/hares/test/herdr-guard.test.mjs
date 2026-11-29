@@ -197,6 +197,30 @@ test("steers a working session by prompting its pane, and refuses once its seq m
   assert.equal(fake.writes().length, 1);
 });
 
+// Break caught: pasted text changed on its way to herdr (line breaks squashed, long text cut, emoji or curly quotes
+// mangled), or a control character such as Esc passed through, which would end herdr's bracketed paste early.
+test("steering sends long, multi-line and pasted text whole, keeps its line breaks, and drops control characters", async (t) => {
+  const fake = await startFakeHerdr(t, { agents: [claudeAgent({ paneId: PANE, terminalId: "term_t1", sessionId: SESSION, status: "idle", seq: 3 })] });
+  const guard = createGuard({ socket: fake.socket });
+  const idle = { terminalId: "term_t1", sessionId: SESSION, status: "idle", seq: 3 };
+  const long = Array.from({ length: 100 }, (_, i) => `line ${String(i).padStart(2, "0")} ${"x".repeat(91)}`).join("\n");
+  const kept = ["Two notes:\n\n1. Meta line\n2. Check bars", long, "Ship it \u{1F680} \u{1F469}\u{1F3FD}\u{200D}\u{1F4BB}", "\u{201C}double\u{201D} and \u{2018}single\u{2019} \u{2014} done\u{2026}", "col1\tcol2"];
+  for (const text of kept) await guard.steer({ paneId: PANE, expect: idle, text });
+  assert.equal(long.length, 9999);
+  assert.deepEqual(fake.writes().map((entry) => entry.params.text), kept);
+  await guard.steer({ paneId: PANE, expect: idle, text: "first\r\nsecond\rthird \x1b[201~ bell\x07 nul\x00" });
+  assert.equal(fake.writes().at(-1).params.text, "first\nsecond\nthird [201~ bell nul");
+});
+
+// Break caught: herdr refusing a message came back as "Something went wrong on the server." (500), which the app
+// could only show as a generic failure, never as herdr's own reason.
+test("herdr refusing a steer comes back as a 502 with herdr's reason", async (t) => {
+  const fake = await startFakeHerdr(t, { agents: [claudeAgent({ paneId: PANE, terminalId: "term_t1", sessionId: SESSION, status: "idle", seq: 3 })] });
+  fake.failNext(WRITE.agentPrompt, "invalid_params", "Invalid text.");
+  const guard = createGuard({ socket: fake.socket });
+  await assert.rejects(guard.steer({ paneId: PANE, expect: { terminalId: "term_t1", sessionId: SESSION, status: "idle", seq: 3 }, text: "hello" }), (error) => error.status === 502 && error.message === "herdr didn't accept the message: Invalid text.");
+});
+
 test("closes a pane only while it is the session the person saw", async (t) => {
   const fake = await startFakeHerdr(t, { agents: [claudeAgent({ paneId: PANE, terminalId: "term_t1", sessionId: SESSION, status: "idle", seq: 9 })] });
   const guard = createGuard({ socket: fake.socket });

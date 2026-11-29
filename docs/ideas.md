@@ -12,7 +12,7 @@ sources:
   - docs/decisions/*.md
   - config.schema.json
   - scripts/ibni/commands/record-evidence.mjs
-reviewed: 2026-11-28
+reviewed: 2026-11-29
 ---
 
 # The ideas behind mexxi

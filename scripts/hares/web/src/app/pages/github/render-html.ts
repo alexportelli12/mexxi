@@ -20,6 +20,8 @@ export function prepareHtml(html: string): string {
     // A wide table scrolls inside its own box instead of stretching the page.
     .replace(/<table\b/gi, '<div class="gh-table"><table')
     .replace(/<\/table>/gi, '</table></div>')
+    // Images come through the server (GET /api/image), which holds the GitHub token a private repository's attachments need.
+    .replace(/<img\b([^>]*?)\bsrc="(https:\/\/[^"]+)"/gi, (_tag, before: string, src: string) => `<img${before}src="/api/image?u=${encodeURIComponent(src.replace(/&amp;/g, '&'))}"`)
     .replace(/<a\b([^>]*)>/gi, (tag, attrs: string) =>
       /\bhref="https?:/i.test(attrs) && !/\btarget=/i.test(attrs) ? `<a${attrs} target="_blank" rel="noopener noreferrer">` : tag);
 }

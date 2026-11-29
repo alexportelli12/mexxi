@@ -4,6 +4,7 @@ import { NotificationsService, type NotificationState } from '../core/notificati
 import type { HeldNotification, NotificationEvents, NotificationPrefs } from '../models';
 import { Banner } from '../ui/banner';
 import { BackLink } from '../ui/back-link';
+import { TopBar } from '../ui/top-bar';
 import { Button } from '../ui/button';
 import { Sheet } from '../ui/sheet';
 import { Switch } from '../ui/switch';
@@ -30,14 +31,15 @@ const UNAVAILABLE: Partial<Record<NotificationState, string>> = {
  * opens the exact question or pull request. Changes save as you make them.
  */
 @Component({
-  imports: [Banner, BackLink, Button, Sheet, Switch],
+  imports: [Banner, BackLink, Button, Sheet, Switch, TopBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'flex-1' },
   template: `
-    <header class="flex items-center px-3.5 pt-2"><hares-back-link to="/settings" label="Settings" /></header>
+    <hares-top-bar title="Notifications" back="/settings" backLabel="Back to Settings" />
+    <header class="hidden items-center px-3.5 pt-2 lg:flex"><hares-back-link to="/settings" label="Settings" /></header>
     <main class="flex flex-col gap-8 px-5 pt-3 pb-12">
       <div>
-        <h1 class="text-[30px] leading-[1.1] font-semibold tracking-[-0.026em]">Notifications</h1>
+        <h1 class="hidden text-[30px] leading-[1.1] font-semibold tracking-[-0.026em] lg:block">Notifications</h1>
         <p class="mt-3 max-w-[32ch] text-base leading-[1.45] text-muted">Tapping one opens the exact question or pull request.</p>
       </div>
 

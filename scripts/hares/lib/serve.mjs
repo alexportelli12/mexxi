@@ -16,7 +16,9 @@ import { createGithubBoard } from "./github-board.mjs";
 import { createGithubWriter, runGh } from "./github-write.mjs";
 import { slugForRepository } from "./github.mjs";
 import { createHerdrAdapter } from "./herdr/adapter.mjs";
-import { createIbniLink } from "./ibni-link.mjs";
+import { createIbniLink, ibniSnapshot } from "./ibni-link.mjs";
+import { runTrack } from "./run-track.mjs";
+import { createImageProxy } from "./image-proxy.mjs";
 import { defaultSocket } from "./herdr/client.mjs";
 import { createLinkResolver } from "./links.mjs";
 import { createMcpHandler } from "./mcp.mjs";
@@ -56,6 +58,7 @@ function workspaceStoreFor(store) {
 export function createLinkIndex({ sessions, store, approvals, settings, ibni = createIbniLink(), log = () => {} }) {
   const links = new Map();
   let snapshots = new Map();
+  let runs = new Map();
   let latest = new Map();
   let timer = null;
   let running = null;
@@ -74,7 +77,7 @@ export function createLinkIndex({ sessions, store, approvals, settings, ibni = c
             log(`links for ${session.id}: ${error.message}`);
           }
         }
-        snapshots = await snapshotsFor(list);
+        ({ snapshots, runs } = await ibniFor(list));
       } finally {
         running = null;
       }
@@ -82,12 +85,16 @@ export function createLinkIndex({ sessions, store, approvals, settings, ibni = c
     return running;
   }
 
-  /** ibni's snapshot per session linked to a pull request, from the ibni workspace whose worktree holds the session's folder. */
-  async function snapshotsFor(list) {
+  /**
+   * From the ibni workspace whose worktree holds a session's folder: the run track the app draws for every such
+   * session (a mexxi run), and ibni's snapshot for one linked to a pull request, which readiness reads.
+   */
+  async function ibniFor(list) {
     const found = new Map();
+    const tracks = new Map();
     const byRepo = new Map();
     for (const session of list) {
-      if (!session.cwd || !links.get(session.id)?.pull) continue;
+      if (!session.cwd || !session.repo) continue;
       byRepo.set(session.repo, [...(byRepo.get(session.repo) ?? []), session]);
     }
     for (const [repo, group] of byRepo) {
@@ -104,14 +111,21 @@ export function createLinkIndex({ sessions, store, approvals, settings, ibni = c
         const workspace = workspaces.find((entry) => typeof entry?.worktreePath === "string" && typeof entry.sessionId === "string"
           && (session.cwd === entry.worktreePath || session.cwd.startsWith(entry.worktreePath + path.sep)));
         if (!workspace) continue;
+        const linkedToPull = Boolean(links.get(session.id)?.pull);
         try {
-          found.set(session.id, (await ibni.summary(repository.path, workspace.sessionId)).snapshot ?? null);
+          if (ibni.details) {
+            const { info, stats } = await ibni.details(repository.path, workspace.sessionId);
+            tracks.set(session.id, runTrack(info, stats));
+            if (linkedToPull) found.set(session.id, ibniSnapshot(info, stats));
+          } else if (linkedToPull) {
+            found.set(session.id, (await ibni.summary(repository.path, workspace.sessionId)).snapshot ?? null);
+          }
         } catch (error) {
           log(`ibni info for ${session.id}: ${error.message}`);
         }
       }
     }
-    return found;
+    return { snapshots: found, runs: tracks };
   }
 
   const sessionWhere = (test) => {
@@ -125,6 +139,8 @@ export function createLinkIndex({ sessions, store, approvals, settings, ibni = c
   return {
     refresh,
     linksOf: (id) => links.get(id) ?? null,
+    /** The mexxi run track of a session working in an ibni workspace; null for any other session. */
+    runOf: (id) => runs.get(id) ?? null,
     session: (id) => (id ? latest.get(id) ?? null : null),
     sessionForPr: (repo, number) => sessionWhere((session, linked) => session.repo === repo && linked?.pull?.number === number),
     sessionForIssue: (repo, number) => sessionWhere((session, linked) => session.repo === repo && linked?.issue?.number === number),
@@ -232,6 +248,7 @@ export async function startServer({
   const handler = createHandler({
     extensions, store, settings, authenticate: createAuthenticator(auth.web), sessions, approvals, readiness, board, writer, notifier, push, stream,
     herdr: adapter, linkIndex, staticRoot: staticRoot && readableDir(staticRoot) ? staticRoot : null, version, ...(checkout ? { checkout } : {}),
+    images: createImageProxy({ stateDir, fetch: githubFetch }),
     mcp: createMcpHandler({ store, settings, runs, approvals: { list: (query) => approvals.list(query) }, readiness, github: board, stateDir, confirmTtlMs: mcpConfirmTtlMs }),
   });
   // A request still running when the server closes may find the store shut; it has nobody left to answer.

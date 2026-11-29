@@ -12,6 +12,8 @@ export const productName: string = nameOf('hares');
 export const brand = 'ħ' + productName.slice(1);
 /** The workflow the product belongs to. */
 export const workflowName: string = nameOf('mexxi');
+/** The tool that runs a workflow's workspace and keeps the record of its run. */
+export const workspaceToolName: string = nameOf('ibni');
 
 /** The commands the Start screen offers, in the design's order, with what each one does. */
 export const startCommands: { name: string; what: string }[] = [

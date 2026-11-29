@@ -13,6 +13,8 @@ export const GITHUB_ROUTES: Routes = [
       { path: 'prs', title: 'Pull requests', loadComponent: () => import('./prs-page').then((m) => m.PrsPage) },
       { path: 'prs/:repo/:n', title: 'Pull request', loadComponent: () => import('./pr-detail-page').then((m) => m.PrDetailPage) },
       { path: 'issues', title: 'Issues', loadComponent: () => import('./issues-page').then((m) => m.IssuesPage) },
+      { path: 'issues/new', title: 'New issue', loadComponent: () => import('./new-issue-page').then((m) => m.NewIssuePage) },
+      { path: 'issues/:repo/:n', title: 'Issue', loadComponent: () => import('./issue-detail-page').then((m) => m.IssueDetailPage) },
       { path: 'ci', title: 'CI', loadComponent: () => import('./ci-page').then((m) => m.CiPage) },
     ],
   },

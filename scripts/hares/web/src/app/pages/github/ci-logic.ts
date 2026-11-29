@@ -1,16 +1,19 @@
 import type { CiRepo, CiRun, RunState } from './models';
 import { relativeTime } from '../../core/time';
 
-export type RepoState = 'failing' | 'running' | 'passing' | 'idle';
+/** idle: it has workflows but no run on the default branch yet; none: no workflows; unknown: GitHub couldn't be read. */
+export type RepoState = 'failing' | 'running' | 'passing' | 'idle' | 'none' | 'unknown';
 
 export function repoState(repo: CiRepo): RepoState {
+  if (repo.status === 'no-workflows') return 'none';
+  if (repo.status === 'unavailable') return 'unknown';
   const run = repo.latest;
   if (!run) return 'idle';
   if (run.status !== 'completed') return 'running';
   return run.conclusion === 'success' ? 'passing' : 'failing';
 }
 
-const ORDER: RepoState[] = ['failing', 'running', 'passing', 'idle'];
+const ORDER: RepoState[] = ['failing', 'running', 'passing', 'idle', 'unknown', 'none'];
 
 /** Failing repos first, then running, passing and idle; the server order holds inside each. */
 export function sortRepos(repos: readonly CiRepo[]): CiRepo[] {
@@ -21,7 +24,7 @@ export function sortRepos(repos: readonly CiRepo[]): CiRepo[] {
 }
 
 export function tally(repos: readonly CiRepo[]): Record<RepoState, number> {
-  const counts: Record<RepoState, number> = { failing: 0, running: 0, passing: 0, idle: 0 };
+  const counts: Record<RepoState, number> = { failing: 0, running: 0, passing: 0, idle: 0, none: 0, unknown: 0 };
   for (const repo of repos) counts[repoState(repo)]++;
   return counts;
 }
@@ -35,27 +38,41 @@ function names(list: string[]): string {
 }
 
 export interface CiSummary {
-  /** "Main is failing on verifika" */
+  /** "Main is red in one repo", "Main is green", or "No CI runs to show" when no repo has a run behind it. */
   headline: string;
-  /** "One run is in progress on thats-fair." or null */
-  running: string | null;
-  /** "The other four repos are green." or null */
+  /** "verifika failed at lint 40 min ago." or "One run is in progress on thats-fair." */
+  detail: string | null;
+  /** "Everything else is green." when it is. */
   others: string | null;
 }
 
-export function summarise(repos: readonly CiRepo[]): CiSummary {
-  const failing = repos.filter((r) => repoState(r) === 'failing').map((r) => r.repo);
+/**
+ * The CI screen's headline, from runs only: "Main is green" needs at least one green run and no red one, so a repo
+ * with no workflows, or one GitHub couldn't answer for, never reads as green.
+ */
+export function summarise(repos: readonly CiRepo[], now = Date.now()): CiSummary {
+  const failing = repos.filter((r) => repoState(r) === 'failing');
   const running = repos.filter((r) => repoState(r) === 'running').map((r) => r.repo);
   const passing = repos.filter((r) => repoState(r) === 'passing').length;
-  return {
-    headline: failing.length ? `Main is failing on ${names(failing)}` : 'Main is green',
-    running: running.length
-      ? `${word(running.length)} ${running.length === 1 ? 'run is' : 'runs are'} in progress on ${names(running)}.`
-      : null,
-    others: passing && failing.length + running.length
-      ? `The other ${word(passing).toLowerCase()} ${passing === 1 ? 'repo is' : 'repos are'} green.`
-      : null,
-  };
+  const unknown = repos.filter((r) => repoState(r) === 'unknown').map((r) => r.repo);
+  const withoutRuns = repos.some((r) => repoState(r) === 'none' || repoState(r) === 'idle');
+  // A repo GitHub couldn't answer for is said out loud, never folded into "green".
+  const unknownLine = unknown.length ? `${names(unknown)} couldn’t be read.` : null;
+  const runningLine = running.length ? `${word(running.length)} ${running.length === 1 ? 'run is' : 'runs are'} in progress on ${names(running)}.` : null;
+  if (failing.length) {
+    const first = failing[0].latest!;
+    const what = failing.length === 1
+      ? `${failing[0].repo} failed${first.failedJob ? ` at ${first.failedJob}` : ''} ${relativeTime(first.startedAt, now)}.`
+      : `${names(failing.map((r) => r.repo))} failed.`;
+    return {
+      headline: `Main is red in ${failing.length === 1 ? 'one repo' : `${word(failing.length).toLowerCase()} repos`}`,
+      detail: [what, runningLine, unknownLine].filter(Boolean).join(' '),
+      others: passing && !running.length ? (unknown.length || withoutRuns ? 'Every other repo with runs is green.' : 'Everything else is green.') : null,
+    };
+  }
+  if (passing) return { headline: 'Main is green', detail: [runningLine, unknownLine].filter(Boolean).join(' ') || null, others: null };
+  if (running.length) return { headline: 'Main is running', detail: runningLine, others: null };
+  return { headline: 'No CI runs to show', detail: 'No repo has a run on its default branch yet.', others: null };
 }
 
 export function formatDuration(seconds: number): string {
@@ -78,6 +95,18 @@ export function runLine(run: CiRun): string {
   const at = run.failedJob ? ` at ${run.failedJob}` : '';
   const step = run.failedStep ? `, step ${run.failedStep}` : '';
   return `${where} failed${at}${step}`;
+}
+
+/** The phone's line under a repo: "Failed at lint, 40 minutes ago", "Running deploy, 3 of 5 jobs", "Passed, 2 hours ago". */
+export function shortLine(repo: CiRepo, now: number): string {
+  const run = repo.latest;
+  if (!run) return 'No run on the default branch yet';
+  const ago = relativeTime(run.startedAt, now);
+  switch (repoState(repo)) {
+    case 'failing': return `${run.conclusion === 'cancelled' ? 'Cancelled' : run.conclusion === 'timed_out' ? 'Timed out' : 'Failed'}${run.failedJob ? ` at ${run.failedJob}` : ''}, ${ago}`;
+    case 'running': return `Running ${run.workflow}${run.jobsDone !== null && run.jobsTotal !== null ? `, ${run.jobsDone} of ${run.jobsTotal} jobs` : ''}`;
+    default: return `Passed, ${ago}`;
+  }
 }
 
 /** "40 min ago, 1m 52s" for a finished run, "started 2 min ago" for a running one. */

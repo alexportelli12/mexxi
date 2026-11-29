@@ -4,7 +4,9 @@
    Where a nested component used the same class name (a sheet inside a page), one of the two was renamed. */
 
 /* Shared */
-.gh-page{max-width:1280px;margin:0 auto;padding:12px 20px 120px;color:var(--text);font-family:var(--font);font-feature-settings:'ss01' 1}
+/* width:100%: in the app's flex column, auto margins turn off stretching, so without it the page took its widest
+   content's width (a row of filter chips) and grew wider than a phone: Issues opened zoomed out. */
+.gh-page{width:100%;box-sizing:border-box;max-width:1280px;margin:0 auto;padding:12px 20px 120px;color:var(--text);font-family:var(--font);font-feature-settings:'ss01' 1}
 .gh-page :where(button,input,textarea){font-family:inherit}
 .gh-page :focus-visible,.gh-sheet :focus-visible{outline:2px solid var(--amber);outline-offset:3px;border-radius:12px}
 .gh-page :where(h1,h2,h3){text-wrap:balance}
@@ -40,6 +42,8 @@
 .gh-sq.fail{background:var(--red)}
 .gh-sq.pending{background:var(--amber)}
 .gh-add{color:var(--teal)}
+/* Angular drops the space between the two spans, so the gap is drawn: "+120 −40", not "+120−40". */
+.gh-add+.gh-del{margin-left:.35em}
 .gh-del{color:var(--red)}
 .tone-good{color:var(--teal)}
 .tone-bad{color:var(--red)}
@@ -59,6 +63,9 @@
 .gh-prose :where(h2,h3,h4,h5,h6){margin:28px 0 0;font-size:19px;line-height:1.25;font-weight:600;letter-spacing:-.012em}
 .gh-prose :where(h4,h5,h6){font-size:16px}
 .gh-prose :where(ul,ol){padding-left:22px}
+.gh-prose ul{list-style:disc}
+.gh-prose ol{list-style:decimal}
+.gh-prose li::marker{color:var(--muted)}
 .gh-prose li+li{margin-top:6px}
 .gh-prose li.task-list-item{list-style:none;display:flex;gap:10px;align-items:flex-start;margin-left:-22px}
 .gh-prose ul:has(>li.task-list-item){padding-left:22px}
@@ -68,13 +75,31 @@
 .gh-prose a{color:var(--text);text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--strong)}
 .gh-prose a.anchor{display:none}
 .gh-prose code{font-family:var(--mono);font-size:.88em;padding:2px 6px;border-radius:6px;background:var(--raised)}
-.gh-prose pre{padding:14px 16px;border-radius:14px;background:var(--bg);border:1px solid var(--line);overflow-x:auto;font-family:var(--mono);font-size:13.5px;line-height:1.6}
+.gh-prose pre{padding:14px 16px;border-radius:14px;background:var(--bg);border:1px solid var(--line);overflow-x:auto;font-family:var(--mono);font-size:13.5px;line-height:1.6;max-width:100%}
+/* A code block: its file name (when the fence named one) and a copy button over the code, which scrolls inside itself. */
+.gh-prose .md-highlight{position:relative;margin:12px 0 0;border:1px solid var(--line);border-radius:14px;background:var(--bg);overflow:hidden;max-width:100%}
+.gh-prose .md-highlight pre{margin:0;border:0;border-radius:0}
+.gh-code-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;padding:0 0 0 16px;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.gh-code-head:has(>span:first-child:empty){position:absolute;top:0;right:0;border:0;padding:0;min-height:0}
+.gh-copy{flex:none;width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:10px;background:transparent;color:var(--muted);cursor:pointer}
+.gh-copy:hover{color:var(--text)}
+/* Screenshots: previews side by side (a before and an after), the odd one out across the row; each opens full size. */
+.gh-shots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:16px 0 0}
+.gh-shots figure{margin:0;display:flex;flex-direction:column;gap:6px;min-width:0}
+.gh-shots figure:last-child:nth-child(odd){grid-column:1 / -1}
+.gh-shot{display:block;width:100%;padding:0;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface);cursor:zoom-in}
+.gh-shot img,.gh-prose .gh-shot img{display:block;width:100%;height:auto;max-height:240px;object-fit:cover;object-position:top;border:0;border-radius:0}
+@media (min-width:1024px){.gh-shot img,.gh-prose .gh-shot img{max-height:420px}}
+.gh-shots figcaption{font-size:13.5px;line-height:1.35;color:var(--faint)}
+.gh-prose .gh-shots-note{margin:10px 0 0;font-size:13.5px;color:var(--faint)}
 .gh-prose pre code,.gh-prose .highlight pre code{padding:0;background:none;font-size:inherit}
 .gh-prose blockquote{margin-left:0;padding:2px 0 2px 16px;border-left:3px solid var(--amber);color:var(--muted);font-size:15.5px;line-height:1.55}
 .gh-table{margin:12px 0 0;overflow-x:auto;border-radius:14px;border:1px solid var(--line)}
 .gh-prose table{margin:0;border-collapse:collapse;font-size:15px;width:100%}
 .gh-prose th{text-align:left;padding:10px 14px;font-weight:600;background:var(--surface)}
 .gh-prose td{padding:10px 14px;border-top:1px solid var(--line)}
+/* A table scrolls inside its box, so its words keep whole rather than breaking mid-word. */
+.gh-prose :where(th,td){overflow-wrap:normal;word-break:normal}
 .gh-prose img{max-width:100%;height:auto;border-radius:14px;border:1px solid var(--line)}
 .gh-prose hr{border:0;border-top:1px solid var(--line);margin:24px 0}
 
@@ -90,23 +115,32 @@ hares-prs-page .head hares-gh-tabs{flex:1 1 100%;min-width:0}
   hares-prs-page .head .gh-tabs.bleed{margin:0;padding:0}
 }
 hares-prs-page .prs-list{border-top:1px solid transparent;margin-top:12px}
-hares-prs-page .row{display:flex;flex-direction:column;gap:8px;padding:20px 0;border-bottom:1px solid var(--line)}
-hares-prs-page .info{display:flex;flex-direction:column;gap:8px;min-width:0}
-hares-prs-page .meta{display:flex;align-items:center;gap:6px;order:1}
-hares-prs-page .stat{margin-left:6px}
-hares-prs-page .title{order:2;margin:0;font-size:17px;line-height:1.3;font-weight:600;letter-spacing:-.01em}
-hares-prs-page .title a{display:inline-block;padding:12px 0;margin:-12px 0;color:var(--text);text-decoration:none}
+/* A row on a phone: where and when, the title in up to two lines, then checks, state and size on one line; the
+   button is centred down the right edge. */
+hares-prs-page .row{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:16px;row-gap:6px;align-items:center;padding:16px 0;border-bottom:1px solid var(--line)}
+hares-prs-page .info{grid-column:1;display:flex;flex-direction:column;gap:4px;min-width:0}
+hares-prs-page .meta{display:flex;align-items:center;gap:6px;order:1;min-width:0}
+hares-prs-page .where{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+hares-prs-page .stat{margin-left:6px;white-space:nowrap}
+hares-prs-page .title{order:2;margin:0;font-size:16.5px;line-height:1.3;font-weight:600;letter-spacing:-.01em}
+/* The link's padding gives a 44 pixel target; the two-line clamp sits inside it, so no third line shows in the padding. */
+hares-prs-page .title a{display:block;padding:12px 0;margin:-12px 0;color:var(--text);text-decoration:none}
+hares-prs-page .title .clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 hares-prs-page .title a:hover{text-decoration:underline}
-hares-prs-page .state{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--muted)}
-hares-prs-page .state .stat{margin-left:0}
-hares-prs-page .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+hares-prs-page .state{grid-column:1;display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--muted);min-width:0}
+hares-prs-page .status{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+hares-prs-page .state .stat{margin-left:0;flex:none}
+hares-prs-page .acts{grid-column:2;grid-row:1 / span 2;display:flex;justify-content:flex-end;gap:8px}
 hares-prs-page .bot{display:inline-flex}
 @media (min-width:1024px){
   hares-prs-page .prs-list{border-top-color:var(--line);margin-top:24px}
-  hares-prs-page .row{display:grid;grid-template-columns:minmax(0,1fr) 200px 156px;gap:24px;align-items:center;padding:16px 0}
+  hares-prs-page .row{grid-template-columns:minmax(0,1fr) 200px 156px;gap:24px;padding:16px 0}
   hares-prs-page .info{gap:4px}
+  hares-prs-page .state{grid-column:2}
+  hares-prs-page .acts{grid-column:3;grid-row:1}
   hares-prs-page .title a{padding:4px 0;margin:-4px 0}
   hares-prs-page .title{order:1;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  hares-prs-page .title .clamp{display:inline}
   hares-prs-page .meta{order:2;font-size:13.5px}
   hares-prs-page .acts{margin-top:0}
 }
@@ -174,18 +208,67 @@ hares-pr-detail-page .grow2{flex:1.2}
   hares-pr-detail-page .pair .gh-btn{flex:1;min-height:46px;border-radius:14px;font-weight:500;font-size:15px}
 }
 
+/* hares-issue-detail-page */
+hares-issue-detail-page,hares-new-issue-page{display:block;width:100%}
+hares-issue-detail-page .back{min-height:44px;display:inline-flex;align-items:center;color:var(--muted);text-decoration:none;font-size:16px}
+hares-issue-detail-page .intro{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding-top:4px}
+hares-issue-detail-page .meta{font-size:14px;color:var(--faint)}
+hares-issue-detail-page .intro h1{margin:0;font-size:26px;line-height:1.15;font-weight:600;letter-spacing:-.024em}
+hares-issue-detail-page .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+hares-issue-detail-page .label{display:inline-flex;align-items:center;min-height:32px;padding:0 10px;border-radius:10px;background:var(--surface);font-size:13.5px;font-weight:500;color:var(--muted)}
+hares-issue-detail-page .label.bad{background:var(--red-soft);color:var(--red)}
+hares-issue-detail-page .session{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 12px 0 10px;border-radius:12px;background:var(--surface);color:var(--text);text-decoration:none;font-size:14.5px;font-weight:500}
+hares-issue-detail-page .dot{width:8px;height:8px;border-radius:4px;background:var(--teal);flex:none}
+hares-issue-detail-page .dot.waiting{background:var(--amber)}
+hares-issue-detail-page .dot.idle,hares-issue-detail-page .dot.done{background:var(--faint)}
+hares-issue-detail-page .body{margin-top:20px}
+hares-issue-detail-page .comments{margin-top:32px;display:flex;flex-direction:column;gap:16px}
+hares-issue-detail-page .comment{display:flex;flex-direction:column;gap:4px}
+hares-issue-detail-page .comment b{color:var(--text);font-weight:600}
+hares-issue-detail-page .none{margin:0}
+hares-issue-detail-page .compose{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+hares-issue-detail-page .compose textarea{width:100%;box-sizing:border-box}
+hares-issue-detail-page .barfix{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;gap:8px;padding:14px 20px calc(28px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
+hares-issue-detail-page .bar-big{flex:1;min-height:54px;border-radius:16px;font-size:16px}
+@media (min-width:1024px){
+  hares-issue-detail-page .intro,hares-issue-detail-page .body,hares-issue-detail-page .comments,hares-new-issue-page form>*{max-width:760px}
+  hares-issue-detail-page .intro h1{font-size:34px;line-height:1.08;letter-spacing:-.03em}
+  hares-issue-detail-page .barfix{position:static;padding:24px 0 0;border:0;background:none;justify-content:flex-start}
+  hares-issue-detail-page .bar-big{flex:none;min-height:46px;padding:0 20px}
+}
+
+/* hares-new-issue-page */
+hares-new-issue-page .field{display:flex;flex-direction:column;gap:8px;margin:20px 0 0;padding:0;border:0;min-width:0}
+hares-new-issue-page .label{padding:0;font-size:15px;font-weight:600;color:var(--text)}
+hares-new-issue-page .row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+hares-new-issue-page .gh-tabs.seg.mini{display:inline-grid;padding:3px}
+hares-new-issue-page .gh-tabs.seg.mini .gh-chip{padding:0 14px}
+hares-new-issue-page .gh-area{width:100%;box-sizing:border-box;resize:vertical;min-height:150px}
+hares-new-issue-page .preview{min-height:150px;padding:14px 16px;border-radius:16px;border:1px solid var(--line)}
+hares-new-issue-page .hint{margin:0}
+hares-new-issue-page .labels{display:flex;flex-wrap:wrap;gap:8px}
+hares-new-issue-page .gh-chip.outline{background:transparent;border:1px solid var(--strong)}
+hares-new-issue-page .gh-chip.outline[aria-checked=true]{background:var(--surface);border-color:var(--text);color:var(--text);font-weight:600}
+hares-new-issue-page .check{margin-top:20px;display:flex;align-items:center;gap:12px;min-height:44px;font-size:15.5px}
+hares-new-issue-page .check input{appearance:none;position:relative;flex:none;width:44px;height:44px;margin:0 -10px 0 -12px;cursor:pointer}
+hares-new-issue-page .check input::before{content:'';position:absolute;left:12px;top:12px;width:22px;height:22px;box-sizing:border-box;border-radius:6px;border:2px solid var(--strong)}
+hares-new-issue-page .check input:checked::before{background:var(--amber);border-color:var(--amber)}
+hares-new-issue-page .check input:checked::after{content:'';position:absolute;left:20px;top:15px;width:5px;height:10px;border:solid var(--on-amber);border-width:0 2px 2px 0;transform:rotate(45deg)}
+hares-new-issue-page .go{width:100%;margin-top:24px;min-height:56px;border-radius:16px;font-size:16.5px}
+
 /* hares-ci-page */
 hares-ci-page header{display:flex;flex-direction:column}
-hares-ci-page h1.gh-h1{min-height:48px;display:flex;align-items:center}
-hares-ci-page .big{margin:0;font-size:34px;line-height:1.08;font-weight:600;letter-spacing:-.03em}
+hares-ci-page .big{margin:8px 0 0;font-size:34px;line-height:1.06;font-weight:600;letter-spacing:-.03em}
 hares-ci-page header .gh-lede{max-width:32ch}
 hares-ci-page .bar{display:flex;gap:3px;height:48px;margin-top:24px}
 hares-ci-page .seg{flex:1 1 0;border-radius:4px;display:flex;align-items:center;gap:5px;padding:0 14px;font-size:14.5px;white-space:nowrap;background:var(--raised);color:var(--muted)}
 hares-ci-page .seg:first-child{border-radius:14px 4px 4px 14px}
 hares-ci-page .seg:last-child{border-radius:4px 14px 14px 4px}
 hares-ci-page .seg:only-child{border-radius:14px}
+hares-ci-page .seg b{font-weight:700}
 hares-ci-page .seg.failing{background:var(--red);color:var(--on-red)}
-hares-ci-page .seg.running{background:var(--teal);color:var(--on-teal)}
+hares-ci-page .seg.running{background:var(--amber);color:var(--on-amber)}
+hares-ci-page .seg.passing{background:var(--teal);color:var(--on-teal)}
 hares-ci-page .seg.failing,
 hares-ci-page .seg.running{flex-grow:1.4}
 hares-ci-page .seg.passing{flex-grow:3}
@@ -207,7 +290,7 @@ hares-ci-page .acts .gh-btn{flex:1 1 0;min-width:0;padding:0 10px}
 hares-ci-page .line{display:flex;align-items:center;gap:8px;font-size:14.5px;color:var(--muted)}
 hares-ci-page .dot{width:8px;height:8px;border-radius:4px;box-sizing:border-box;flex:none;border:2px solid currentColor}
 hares-ci-page .line.failing{color:var(--red)}
-hares-ci-page .line.running{color:var(--teal)}
+hares-ci-page .line.running{color:var(--amber-text)}
 hares-ci-page .line.failing .dot,
 hares-ci-page .line.running .dot{background:currentColor}
 hares-ci-page .prog{display:block;width:100%;height:4px;border:0;border-radius:2px;margin-top:4px;appearance:none;background:var(--raised);color:var(--teal)}
@@ -216,6 +299,13 @@ hares-ci-page .prog::-webkit-progress-value{background:var(--teal);border-radius
 hares-ci-page .prog::-moz-progress-bar{background:var(--teal);border-radius:2px}
 hares-ci-page .note{margin:16px 0 0}
 hares-ci-page .open{font-size:14.5px;color:var(--muted);text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
+hares-ci-page .acts:empty{display:none}
+hares-ci-page .fold{border-bottom:1px solid var(--line);font-size:14.5px;color:var(--muted)}
+hares-ci-page .fold summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;padding:8px 0;cursor:pointer;list-style:none;overflow-wrap:anywhere}
+hares-ci-page .fold summary::-webkit-details-marker{display:none}
+hares-ci-page .fold summary hares-icon{flex:none}
+hares-ci-page .fold[open] summary hares-icon{transform:rotate(180deg)}
+hares-ci-page .fold p{margin:0 0 12px;font-size:13.5px;color:var(--faint);overflow-wrap:anywhere}
 @media (min-width:1024px){
   hares-ci-page header{display:block}
   hares-ci-page .bar{height:44px;margin-top:0;flex:0 1 460px}
@@ -235,24 +325,30 @@ hares-ci-page .open{font-size:14.5px;color:var(--muted);text-decoration:none;min
 
 /* hares-issues-panel */
 hares-issues-panel .top{display:flex;justify-content:space-between;align-items:center;min-height:48px}
-hares-issues-panel .search{margin-top:20px;display:flex;align-items:center;gap:10px;min-height:52px;padding:0 16px;border-radius:16px;background:var(--surface);color:var(--faint)}
+hares-issues-panel .search{margin-top:12px;display:flex;align-items:center;gap:10px;min-height:52px;padding:0 16px;border-radius:16px;background:var(--surface);color:var(--faint)}
 hares-issues-panel .search:focus-within{outline:2px solid var(--amber);outline-offset:3px}
 hares-issues-panel .search input{flex:1;min-width:0;border:0;background:transparent;color:var(--text);font-size:16px;outline:none;min-height:44px}
 hares-issues-panel .search input::placeholder{color:var(--faint);opacity:1}
 hares-issues-panel .chips{display:block;margin-top:12px}
 hares-issues-panel .list{margin-top:16px;border-top:1px solid var(--line)}
-hares-issues-panel .list.page{margin-top:28px;border-top:0;display:flex;flex-direction:column;gap:32px}
+hares-issues-panel .list.page{margin-top:20px;border-top:0;display:flex;flex-direction:column;gap:32px}
 hares-issues-panel .group{display:flex;flex-direction:column}
-hares-issues-panel .item{display:flex;align-items:center;gap:16px;padding:14px 0;border-bottom:1px solid var(--line)}
+/* Each issue is one link to its page in ħares: the title wraps, never wider than the screen. */
+hares-issues-panel .item{display:flex;align-items:center;gap:12px;padding:14px 0;border-bottom:1px solid var(--line);color:var(--text);text-decoration:none;min-height:44px}
 hares-issues-panel .text{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
-hares-issues-panel .name{padding:12px 0;margin:-12px 0;font-size:16px;line-height:1.3;font-weight:500;color:var(--text);text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-hares-issues-panel .name:hover{text-decoration:underline}
-hares-issues-panel .line{display:flex;align-items:center;gap:6px;font-size:13.5px;color:var(--faint)}
+hares-issues-panel .name{font-size:16px;line-height:1.35;font-weight:500;overflow-wrap:anywhere}
+hares-issues-panel .item:hover .name{text-decoration:underline}
+hares-issues-panel .line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;font-size:13.5px;color:var(--faint)}
 hares-issues-panel .line.blocker{color:var(--red)}
-hares-issues-panel .line.live{color:var(--teal)}
+hares-issues-panel .live{display:inline-flex;align-items:center;gap:6px;color:var(--teal)}
 hares-issues-panel .dot{width:6px;height:6px;border-radius:3px;background:var(--teal);flex:none}
-hares-issues-panel .watch{color:var(--teal);flex:none}
-hares-issues-panel .item .gh-btn{flex:none}
+hares-issues-panel .chev{color:var(--faint);flex:none}
+hares-issues-panel .summary{margin:16px 0 0}
+hares-issues-panel .quiet{margin-top:4px;font-size:13.5px;color:var(--faint)}
+hares-issues-panel .quiet summary{display:flex;align-items:center;gap:6px;min-height:44px;cursor:pointer;list-style:none}
+hares-issues-panel .quiet summary::-webkit-details-marker{display:none}
+hares-issues-panel .quiet[open] summary hares-icon{transform:rotate(180deg)}
+hares-issues-panel .quiet p{margin:0 0 6px;overflow-wrap:anywhere}
 @media (min-width:1024px){
   hares-issues-panel .search{min-height:48px;border-radius:14px}
   hares-issues-panel .list.page{margin-top:32px}

@@ -13,9 +13,13 @@
 // decision, with an always-allow rule). While it runs:
 //   POST /__demo/scenario {name}   switch scenario; open pages reload
 //   POST /__demo/stale             the next change to a session is refused as stale (409)
+//   POST /__demo/refuse-steer      herdr refuses the next message to a session (502, in herdr's words)
+//   POST /__demo/message           {sessionId} a new agent message arrives in that session's transcript
 //   GET  /__demo/calls             every change the app sent, in order, with its JSON body
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { deflateSync } from "node:zlib";
 import { IMAGE_HOSTS } from "../lib/html-sanitize.mjs";
+import { renderMarkdown } from "../lib/markdown.mjs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -56,6 +60,54 @@ How should I handle Angular template linting?
 
 Enter to select, up and down to navigate, Esc to cancel`;
 
+/** Every configured repo, in config order: the Issues and CI screens cover this same list. */
+export const REPOS = ["thats-fair", "eduline-ai-shop", "mexxi", "verifika", "eduline-shopify-tools", "atlas-ops", "alexportelli", "household", "vot.mt"];
+
+/** A small PNG drawn in memory: a light card with a title bar and rows, like a screenshot in a description. */
+function screenshotPng(accent) {
+  const width = 360, height = 520;
+  const rows = [];
+  const paint = (x, y) => {
+    const inBar = (top, h, left, w) => y >= top && y < top + h && x >= left && x < left + w;
+    if (inBar(24, 14, 24, 140) || inBar(48, 8, 24, 220)) return [33, 42, 50];
+    if (inBar(70, 44, 24, 312)) return accent;
+    for (let i = 0; i < 5; i += 1) if (inBar(130 + i * 52, 36, 24, 312)) return [226, 232, 235];
+    return [246, 248, 249];
+  };
+  for (let y = 0; y < height; y += 1) {
+    const row = Buffer.alloc(1 + width * 3);
+    for (let x = 0; x < width; x += 1) row.set(paint(x, y), 1 + x * 3);
+    rows.push(row);
+  }
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (buffer) => { let c = 0xffffffff; for (const byte of buffer) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => { const length = Buffer.alloc(4); length.writeUInt32BE(data.length); const body = Buffer.concat([Buffer.from(type), data]); const sum = Buffer.alloc(4); sum.writeUInt32BE(crc(body)); return Buffer.concat([length, body, sum]); };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", deflateSync(Buffer.concat(rows))), chunk("IEND", Buffer.alloc(0))]);
+}
+const IMAGES = { "demo-before": screenshotPng([196, 205, 211]), "demo-after": screenshotPng([244, 184, 96]), "demo-sheet": screenshotPng([98, 200, 182]) };
+
+const FENCE = "\x60\x60\x60";
+const JOBS_REPLY = ["## Where the jobs page stands", "", "The list, filters and payment-link button work. Two things are left before I publish:", "",
+  "1. Move the Viva call behind \x60createPaymentLink()\x60 so the bot path reuses it.", "2. Add the empty state for a day with no jobs.", "",
+  FENCE + "ts src/jobs/viva.ts", "export async function createPaymentLink(job: Job) {", "  const order = await viva.orders.create({", "    amount: toCents(job.total),", "    // reference shows on the receipt", "    merchantTrns: job.ref,", "  });", "}", FENCE, "",
+  "| Check | Before | Now |", "| --- | --- | --- |", "| Verify | 2 m 41 s | Green |", "| Bundle | 4.03 MB | 4.06 MB |", "",
+  "> The bundle is 31 kB over its warning. I'll note it in the PR rather than block on it."].join("\n");
+
+/** A mexxi run's track, as the server reads it from ibni (run-track.mjs), for the demo's sessions in a worktree. */
+function demoRun(doneUpTo, { failed = false, pr = null, branch = "agent/work-inbox-jobs", worktree = "~/.mexxi/worktrees/eduline-shopify-tools/work-inbox-jobs" } = {}) {
+  const labels = [["prepared", "Prepared", "Worktree, ports 4310 to 4319, dependencies installed"], ["started", "Started green", "Verify passed before any change, 2m 41s"], ["built", "Built", "A change on 8c1f2e0"], ["checked", "Checked", "Verify passed on 8c1f2e0, rendered QA, review"], ["published", "Published", "Branch pushed, PR #109 opened"], ["ci", "CI green", "Every check passed"]];
+  const steps = labels.map(([key, label, detail], index) => ({
+    key, label, at: index < doneUpTo ? minutesAgo(60 - index * 10) : null, detail: index < doneUpTo ? detail : null,
+    state: index < doneUpTo ? "done" : index === doneUpTo ? (failed ? "failed" : "current") : "pending",
+  }));
+  return {
+    steps, current: doneUpTo >= 6 ? "done" : labels[doneUpTo][1].toLowerCase(), branch, worktree, port: 4312,
+    lastVerify: { passed: true, at: minutesAgo(8), durationMs: 178_000, headSha: "8c1f2e0" }, evidenceCommit: doneUpTo > 3 ? "8c1f2e0" : null, pr, ci: doneUpTo >= 6 ? "green" : null,
+  };
+}
+
 function transcriptFor(key) {
   const steps = (summary, titles) => ({ kind: "steps", summary, steps: titles.map((title) => ({ title, ok: true, detail: null })) });
   const entries = {
@@ -63,6 +115,7 @@ function transcriptFor(key) {
       { kind: "you", text: "/wettaq #147: move lint and format to oxlint and oxfmt, then pnpm" },
       { kind: "agent", text: "I measured the baseline first. Lint takes 41 seconds on CI, so I’ve swapped in oxlint for the TypeScript rules." },
       steps("Ran verify, edited 6 files, checked 23 rules", ["npm run verify", "Edit package.json", "Edit oxlint.json", "Edit .github/workflows/verify.yml"]),
+      { kind: "agent", text: JOBS_REPLY },
       { kind: "agent", text: "oxlint covers the TypeScript rules, but nothing handles Angular templates yet." },
     ],
     jev: [
@@ -77,7 +130,7 @@ function transcriptFor(key) {
     gifts: [{ kind: "agent", text: "The gift list has two layouts and I need to know which one opens first." }],
     bump: [{ kind: "agent", text: "TypeScript 7 removes a flag the build script uses." }],
   };
-  return entries[key].map((entry, index) => ({ seq: index + 1, at: minutesAgo(40 - index * 3), ...entry }));
+  return entries[key].map((entry, index) => ({ seq: index + 1, at: minutesAgo(40 - index * 3), ...entry, ...(entry.kind === "agent" ? { html: renderMarkdown(entry.text) } : {}) }));
 }
 
 // Pull request details (review threads and general comments) come from the shared demo fixture, so the list's
@@ -100,7 +153,7 @@ function buildState(scenario) {
   const base = (key, id, title, repo, status, line, minutes, extra = {}) => ({
     key, id, title, repo, status, alive: true, seq: 40 + Number(id.slice(-2)), terminalId: `term-${Number(id.slice(-2))}`,
     startedBy: "you", startedAt: minutesAgo(minutes + 30), lastActivityAt: minutesAgo(minutes), endedAt: null, line,
-    waitingOn: null, pendingCount: 0, links: { issue: null, branch: null, pr: null }, ...extra,
+    waitingOn: null, pendingCount: 0, links: { issue: null, branch: null, pr: null }, run: null, ...extra,
   });
   const thatsFair = base("thatsFair", SESSION_IDS.thatsFair, "Move lint to oxlint and oxfmt", "thats-fair", "blocked", "Asks how to handle template linting", 41, {
     waitingOn: "question", pendingCount: 1,
@@ -111,8 +164,9 @@ function buildState(scenario) {
   });
   const verifika = base("verifika", SESSION_IDS.verifika, "Fix verify:ci lint errors", "verifika", "working", "Editing src/reporters/human.ts", 6, {
     links: { issue: null, branch: { name: "agent/fix-lint", evidence: "git branch in the session folder" }, pr: null },
+    run: demoRun(3, { branch: "agent/fix-lint", worktree: "~/.mexxi/worktrees/verifika/fix-lint" }),
   });
-  const docs = base("docs", SESSION_IDS.docs, "mexxi docs pass", "mexxi", "idle", "Finished, ready for a new prompt", 120);
+  const docs = base("docs", SESSION_IDS.docs, "mexxi docs pass", "mexxi", "idle", "Finished, ready for a new prompt", 120, { run: demoRun(6, { pr: { url: link("mexxi", "pull", 109), number: 109 } }) });
   const gifts = base("gifts", SESSION_IDS.gifts, "Gift list default view", "eduline-ai-shop", "blocked", "Asks which view the gift list should use", 12, { waitingOn: "question", pendingCount: 1 });
   const bump = base("bump", SESSION_IDS.bump, "Bump typescript to 7.0", "verifika", "blocked", "Asks how to handle a removed build flag", 4, { waitingOn: "question", pendingCount: 1 });
   const expectOf = (s) => ({ terminalId: s.terminalId, sessionId: s.id, status: s.status, seq: s.seq });
@@ -187,11 +241,21 @@ const ISSUES = () => [
   ["thats-fair", 146, "Map pins overlap on phones", ["ux"]], ["thats-fair", 139, "Admin role audit", ["launch blocker"]],
   ["eduline-ai-shop", 88, "Gift list loads slowly", ["performance"]],
 ].map(([repo, number, title, labels]) => ({ repo, number, title, url: link(repo, "issues", number), labels, createdAt: minutesAgo(60 * 24 * (number % 9 + 1)), session: null }));
-const CI = () => ["thats-fair", "eduline-ai-shop", "mexxi", "verifika"].map((repo, index) => ({
-  repo,
+// Every configured repo is answered for: four have runs, three have no workflows, and GitHub couldn't read one.
+const NO_WORKFLOWS = ["alexportelli", "vot.mt", "atlas-ops"];
+const UNREADABLE = { household: "GitHub answered 404 for /repos/example/household." };
+const CI = () => [...["thats-fair", "eduline-ai-shop", "mexxi", "verifika"].map((repo, index) => ({
+  repo, status: "ok", reason: null,
   latest: { id: 5000 + index, workflow: "verify", branch: "main", status: "completed", conclusion: repo === "verifika" ? "failure" : "success", startedAt: minutesAgo(20 + index * 30), durationSeconds: 240, jobsDone: 4, jobsTotal: 4, failedJob: repo === "verifika" ? "verify" : null, failedStep: repo === "verifika" ? "lint" : null, url: link(repo, "actions/runs", 5000 + index) },
   history: Array.from({ length: 20 }, (_, i) => (repo === "verifika" && i > 16 ? "fail" : "pass")),
-}));
+})), { repo: "eduline-shopify-tools", status: "ok", reason: null, latest: { id: 5100, workflow: "deploy", branch: "main", status: "in_progress", conclusion: null, startedAt: minutesAgo(2), durationSeconds: null, jobsDone: 3, jobsTotal: 5, failedJob: null, failedStep: null, url: link("eduline-shopify-tools", "actions/runs", 5100) }, history: ["pass", "pass", "fail", "pass", "running"] },
+...NO_WORKFLOWS.map((repo) => ({ repo, status: "no-workflows", reason: null, latest: null, history: [] })),
+...Object.entries(UNREADABLE).map(([repo, reason]) => ({ repo, status: "unavailable", reason, latest: null, history: [] }))];
+const ISSUE_REPOS = () => REPOS.map((repo) => (UNREADABLE[repo] ? { repo, status: "unavailable", open: 0, reason: UNREADABLE[repo] } : { repo, status: "ok", open: ISSUES().filter((issue) => issue.repo === repo).length, reason: null }));
+const issueBody = (issue) => renderMarkdown(issue.number === 146
+  ? "On a phone the pins sit on top of each other near the harbour.\n\n## To reproduce\n\n1. Open the map at 390 px.\n2. Zoom to the harbour.\n3. Tap where the pins overlap: only one opens.\n\nSeen on iPhone, \x60hares 0.1.0\x60."
+  : `${issue.title}.`);
+const LABELS = [{ name: "bug", color: "d73a4a" }, { name: "feature", color: "a2eeef" }, { name: "documentation", color: "0075ca" }, { name: "launch blocker", color: "b60205" }];
 
 /**
  * @param {{ port?: number, scenario?: string }} [options]
@@ -200,6 +264,7 @@ const CI = () => ["thats-fair", "eduline-ai-shop", "mexxi", "verifika"].map((rep
 export async function startDemoServer({ port = 0, scenario = "waiting" } = {}) {
   let state = buildState(scenario);
   let staleNext = false;
+  let refuseSteer = false;
   let current = scenario;
   const calls = [];
   const transcripts = new Map();
@@ -252,7 +317,15 @@ export async function startDemoServer({ port = 0, scenario = "waiting" } = {}) {
     const session = head === "sessions" && id ? state.sessions.find((entry) => entry.id === id) : null;
 
     if (head === "health") return send(res, 200, { ok: true, version: "0.1.0", host: "atlas", herdr: state.herdr, board: { mainRed: current !== "clear" } });
-    if (head === "repos") return send(res, 200, { repos: ["thats-fair", "eduline-ai-shop", "mexxi", "verifika", "eduline-shopify-tools", "atlas-ops"].map((name) => ({ name, path: `~/work/${name}`, github: `example/${name}`, defaultBranch: "main" })) });
+    if (head === "repos" && id && action === "labels") return send(res, 200, { labels: LABELS });
+    if (head === "repos") return send(res, 200, { repos: REPOS.map((name) => ({ name, path: `~/work/${name}`, github: `example/${name}`, defaultBranch: "main" })) });
+    if (head === "image") {
+      const name = /\/user-attachments\/assets\/([\w-]+)$/.exec(url.searchParams.get("u") ?? "")?.[1];
+      if (!IMAGES[name]) return send(res, 404, { error: "No such image." });
+      res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "private, max-age=600", "Content-Security-Policy": CSP });
+      return res.end(IMAGES[name]);
+    }
+    if (head === "markdown" && method === "POST") return send(res, 200, { html: renderMarkdown(body.text ?? "") });
     if (head === "extensions") return send(res, 200, { extensions: [{ name: "atlas-ops", title: "Machine health", url: "/ext/atlas-ops/" }] });
     // A well-formed key, so the notifications screen can show its normal state; no push is ever sent.
     if (head === "push") return send(res, 200, { publicKey: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSfcBrTgg5NQ1ehtd8NYbgcp0DM1sNqYGo" });
@@ -270,7 +343,20 @@ export async function startDemoServer({ port = 0, scenario = "waiting" } = {}) {
       if (method !== "GET") return send(res, 200, { ok: true });
       return send(res, 200, { pr: { ...found, state: "open", changedFiles: 4, issue: 147, bodyHtml: "<p>Moves lint to oxlint. Closes #147.</p>", checkRuns: found.checks.map((check, index) => ({ name: `check ${index + 1}`, state: check, duration: "1m 2s", url: null })), files: [{ path: "package.json", additions: 4, deletions: 2 }], threads: [], comments: [], readiness: { ready: found.groups.includes("ready"), checks: [] }, previewUrl: null, ...detailOf(found) } });
     }
-    if (head === "issues") return send(res, 200, { issues: ISSUES() });
+    if (head === "issues" && method === "POST" && !id) {
+      const number = 200 + calls.length;
+      const session = body.startSession ? { id: ID(300 + calls.length) } : undefined;
+      if (session) state.sessions.unshift({ key: "started", id: session.id, title: body.title, repo: body.repo, status: "working", alive: true, seq: 1, terminalId: "term-new", startedBy: "app", startedAt: new Date().toISOString(), lastActivityAt: new Date().toISOString(), endedAt: null, line: "Starting up", waitingOn: null, pendingCount: 0, links: { issue: { number, url: link(body.repo, "issues", number), evidence: "the first prompt names it" }, branch: null, pr: null }, run: null });
+      return send(res, 201, { issue: { number, url: link(body.repo, "issues", number) }, ...(session ? { session } : {}) });
+    }
+    if (head === "issues" && id && action) {
+      const issue = ISSUES().find((entry) => entry.repo === id && entry.number === Number(action));
+      if (!issue) return send(res, 404, { error: "No such issue." });
+      if (method === "POST") return send(res, 200, { ok: true });
+      const comments = issue.number === 146 ? [{ id: 1, author: "alex", createdAt: minutesAgo(2 * 1440), url: issue.url, bodyHtml: renderMarkdown("Seen again on the listing page.") }] : [];
+      return send(res, 200, { issue: { ...issue, state: "open", author: "alex", bodyHtml: issueBody(issue), comments } });
+    }
+    if (head === "issues") return send(res, 200, { issues: ISSUES(), repos: ISSUE_REPOS() });
     if (head === "ci") return send(res, method === "GET" ? 200 : 200, method === "GET" ? { repos: CI() } : { ok: true });
 
     if (head === "sessions" && !id && method === "POST") {
@@ -292,6 +378,10 @@ export async function startDemoServer({ port = 0, scenario = "waiting" } = {}) {
     if (session && method === "POST") {
       if (action === "rename") { names.set(session.id, String(body.title)); touch(session, {}); return send(res, 200, { session: row(session) }); }
       if (action === "resume") { touch(session, { alive: true, status: "idle", endedAt: null }); return send(res, 200, { session: { id: session.id } }); }
+      if (action === "steer" && refuseSteer) {
+        refuseSteer = false;
+        return send(res, 502, { error: "herdr didn't accept the message: Invalid text." });
+      }
       if (refusesStale(session, body.expect)) return send(res, 409, { error: "The session changed since you looked; check it again", code: "stale" });
       if (action === "answer") {
         const asked = state.questions.find((entry) => entry.id === body.questionId && entry.sessionId === session.id);
@@ -347,6 +437,18 @@ export async function startDemoServer({ port = 0, scenario = "waiting" } = {}) {
       if (url.pathname.startsWith("/api/")) return await api(req, res, url);
       if (url.pathname === "/__demo/calls") return send(res, 200, { calls });
       if (url.pathname === "/__demo/stale") { staleNext = true; return send(res, 200, { ok: true }); }
+      if (url.pathname === "/__demo/refuse-steer") { refuseSteer = true; return send(res, 200, { ok: true }); }
+      if (url.pathname === "/__demo/message") {
+        const { sessionId } = await readBody(req);
+        const session = state.sessions.find((entry) => entry.id === sessionId);
+        if (!session) return send(res, 404, { error: "No such session." });
+        const list = transcriptOf(session);
+        const text = `Another update, number ${list.length + 1}: the checks are running again on the new commit.`;
+        list.push({ seq: list.length + 1, at: new Date().toISOString(), kind: "agent", text, html: renderMarkdown(text) });
+        touch(session, {});
+        emit("transcript", { sessionId: session.id, seq: list.length, at: new Date().toISOString() });
+        return send(res, 200, { ok: true });
+      }
       if (url.pathname === "/__demo/scenario") {
         const wanted = (await readBody(req)).name;
         if (!SCENARIOS.includes(wanted)) return send(res, 400, { error: "Unknown scenario." });

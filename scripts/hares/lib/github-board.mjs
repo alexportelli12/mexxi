@@ -6,10 +6,12 @@
 import { HttpError } from "./errors.mjs";
 import { GithubUnavailable, githubClient, readGithubToken, slugForRepository } from "./github.mjs";
 import { sanitizeHtml } from "./html-sanitize.mjs";
+import { changesRequestedBy, ownReadiness } from "./own-readiness.mjs";
 
 const CACHE_MS = 30_000;
 const LIST_PAGE = 50;
-const RUNS_PER_REPO = 10;
+// Runs on the default branch the CI screen draws: the newest one and a history of up to 20.
+const RUNS_PER_REPO = 20;
 const HTML = "application/vnd.github.html+json";
 const BOT_AUTHORS = /^(?:dependabot(?:\[bot\])?|renovate(?:\[bot\])?|app\/(?:dependabot|renovate))$/i;
 // Verdicts a rerun on the same commit can turn green (cancelled is not one: a newer push cancels). "error" is a commit status's.
@@ -163,6 +165,7 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
         createdAt: pull.created_at ?? null, mergeable: typeof detail?.mergeable === "boolean" ? detail.mergeable : null,
         additions: detail?.additions ?? 0, deletions: detail?.deletions ?? 0, commits: detail?.commits ?? 0, changedFiles: detail?.changed_files ?? 0,
         unresolvedThreads: unresolved.get(pull.number) ?? null, needsReview, ready: false, sessionId: null, groups: [],
+        changesRequested: changesRequestedBy(reviews),
       };
     }));
     if (linkedSession) {
@@ -170,9 +173,11 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
         try { item.sessionId = (await linkedSession({ repo: repository.name, number: item.number, branch: item.branch })) ?? null; } catch { item.sessionId = null; }
       }));
     }
-    // A pull request no session made has no run, review or approval to wait for: GitHub's own facts decide.
+    // A pull request no session made has no run, review or approval to wait for: GitHub's own facts decide (own-readiness.mjs).
     const ownFacts = (item) => linkedSession !== null && item.sessionId === null;
-    for (const item of items.filter(ownFacts)) item.ready = !item.draft && item.mergeable === true && item.checks.state === "passing";
+    for (const item of items.filter(ownFacts)) {
+      item.ready = ownReadiness({ draft: item.draft, mergeable: item.mergeable, headSha: item.headSha, checks: item.checks, changesRequested: item.changesRequested }).ready;
+    }
     // Readiness is the expensive read (seven calls), so only for a pull request that could be ready.
     if (readiness) {
       await Promise.all(items.filter((item) => !ownFacts(item) && !item.draft && item.checks.state === "passing").map(async (item) => {
@@ -212,9 +217,13 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
   }
 
   async function readActions(repository, client) {
-    const info = await client.get("");
+    const info = await client.repository();
     const defaultBranch = info.default_branch;
-    const body = await client.get(`actions/runs?per_page=${RUNS_PER_REPO}`);
+    // Asked for the default branch only: the newest runs of a busy repository are often all on pull request branches.
+    const [body, workflows] = await Promise.all([
+      client.get(`actions/runs?branch=${encodeURIComponent(defaultBranch)}&per_page=${RUNS_PER_REPO}`),
+      client.get("actions/workflows?per_page=1"),
+    ]);
     const runs = (body.workflow_runs ?? []).map((run) => ({
       id: run.id, workflowId: run.workflow_id, name: run.name, branch: run.head_branch, sha: run.head_sha, event: run.event,
       status: run.status, conclusion: run.conclusion ?? null, url: run.html_url, createdAt: run.created_at,
@@ -224,7 +233,10 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
     const latest = new Map();
     for (const run of runs.filter((entry) => entry.branch === defaultBranch && entry.status === "completed").sort((a, b) => a.id - b.id)) latest.set(run.workflowId, run);
     const redRuns = [...latest.values()].filter((run) => RED.has(run.conclusion));
-    return { defaultBranch, runs, main: { red: redRuns.length > 0, failing: redRuns.map((run) => ({ name: run.name, runId: run.id, url: run.url, sha: run.sha })) } };
+    return {
+      defaultBranch, runs, workflows: typeof workflows?.total_count === "number" ? workflows.total_count : null,
+      main: { red: redRuns.length > 0, failing: redRuns.map((run) => ({ name: run.name, runId: run.id, url: run.url, sha: run.sha })) },
+    };
   }
 
   async function repoBoard(repository, options) {
@@ -331,6 +343,53 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
           changedFiles: pull.changed_files ?? (files ?? []).length,
           additions: pull.additions ?? null, deletions: pull.deletions ?? null,
         };
+      });
+    },
+
+    /** One issue in full: its sanitised description, labels and conversation. A pull request's number is refused here. */
+    async issueDetail(repo, number, { fresh = false } = {}) {
+      if (!Number.isSafeInteger(number) || number <= 0) throw new HttpError(400, "The issue number must be a positive whole number.");
+      const repository = repositoryNamed(repo);
+      return cached(`issue:${repo}#${number}`, { fresh }, async () => {
+        let client;
+        try {
+          client = await clientFor(repository);
+        } catch (error) {
+          if (error instanceof GithubUnavailable) throw new HttpError(503, error.message);
+          throw error;
+        }
+        const read = async (promise) => {
+          try {
+            return await promise;
+          } catch (error) {
+            if (error.status === 404 || error.status === 410) throw new HttpError(404, "No such issue.");
+            throw new HttpError(502, `${error.message}.`);
+          }
+        };
+        const issue = await read(client.get(`issues/${number}`, { accept: HTML }));
+        if (issue.pull_request) throw new HttpError(404, "That number is a pull request, not an issue.");
+        const comments = await read(client.getAll(`issues/${number}/comments?per_page=100`, null, { accept: HTML }));
+        return {
+          repo, number, title: issue.title, url: issue.html_url, state: issue.state, author: person(issue.user), createdAt: issue.created_at ?? null,
+          labels: (issue.labels ?? []).map((label) => (typeof label === "string" ? label : label.name)),
+          bodyHtml: sanitizeHtml(issue.body_html),
+          comments: comments.map((comment) => ({ id: comment.id, author: person(comment.user), createdAt: comment.created_at, url: comment.html_url, bodyHtml: sanitizeHtml(comment.body_html) })),
+        };
+      });
+    },
+
+    /** The labels a repository has, for a new issue. */
+    async labels(repo, options = {}) {
+      const repository = repositoryNamed(repo);
+      return cached(`labels:${repo}`, options, async () => {
+        const client = await clientFor(repository).catch((error) => {
+          throw error instanceof GithubUnavailable ? new HttpError(503, error.message) : error;
+        });
+        try {
+          return (await client.getAll("labels?per_page=100")).map((label) => ({ name: String(label.name), color: /^[0-9a-f]{6}$/i.test(label.color ?? "") ? label.color : null }));
+        } catch (error) {
+          throw new HttpError(502, `${error.message}.`);
+        }
       });
     },
 

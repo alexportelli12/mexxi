@@ -26,7 +26,8 @@ function fakeGithub() {
     calls.push({ path: url.pathname, method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : null });
     const p = url.pathname.replace("/repos/example/my-app", "");
     let match;
-    if (p === "/") return json({ default_branch: "main" });
+    if (p === "") return json({ default_branch: "main" });
+    if (p === "/actions/workflows") return json({ total_count: 2, workflows: [] });
     if (p === "/pulls") return json(url.searchParams.get("head") ? [] : pulls);
     if (p === "/issues") return json(fixture("issues-open.json"));
     if (p === "/actions/runs") return json(fixture("actions-runs-main-red.json"));

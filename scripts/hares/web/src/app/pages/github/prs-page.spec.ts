@@ -12,7 +12,7 @@ const prs = [
 ];
 
 describe('PrsPage', () => {
-  const api = { prs: vi.fn(async () => prs), merge: vi.fn(async () => ({})), startFromPr: vi.fn(async () => 'sess-9'), rerun: vi.fn(async () => ({})) };
+  const api = { cached: () => null, prs: vi.fn(async () => prs), merge: vi.fn(async () => ({})), startFromPr: vi.fn(async () => 'sess-9'), rerun: vi.fn(async () => ({})) };
 
   beforeAll(() => {
     // jsdom has no modal dialogs; the sheet only needs open state to be visible to the test.
@@ -65,7 +65,7 @@ describe('PrsPage', () => {
     (element.querySelectorAll('[role="tab"]')[2] as HTMLElement).click();
     await settle();
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
-    ([...element.querySelectorAll('.row button')].find((b) => b.textContent?.trim() === 'Fix in a session') as HTMLElement).click();
+    ([...element.querySelectorAll('.row button')].find((b) => b.textContent?.includes('Fix in a session')) as HTMLElement).click();
     await settle();
     expect(api.startFromPr).toHaveBeenCalledWith('eduline-ai-shop', 3, 'failing-check');
     expect(navigate).toHaveBeenCalledWith(['/s', 'sess-9']);

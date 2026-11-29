@@ -1,5 +1,5 @@
 import type { PrSummary, Thread, ThreadComment } from './models';
-import { actionsFor, awaitingReply, checksAria, conversation, countFor, effectiveFilter, filterPrs, fixAsk, mergeNote, openedLine, statusOf, visibleFilters } from './pr-logic';
+import { actionsFor, awaitingReply, checksAria, conversation, countFor, effectiveFilter, filterPrs, fixAsk, mergeNote, openedLine, statusOf, visibleFilters, shortCount } from './pr-logic';
 
 const pr = (over: Partial<PrSummary>): PrSummary => ({
   repo: 'thats-fair', number: 1, title: 't', url: 'https://github.com/x/y/pull/1', author: 'alex', bot: false, draft: false,
@@ -150,5 +150,12 @@ describe('conversation summaries', () => {
     const session = { id: 's', title: 't', state: 'done' as const };
     expect(openedLine({ author: 'alex', session, issue: 28 }, '1 hour ago')).toBe('Opened 1 hour ago by a session from issue #28');
     expect(openedLine({ author: 'dependabot', session: null, issue: null }, '2 days ago')).toBe('Opened 2 days ago by dependabot');
+  });
+});
+
+describe('shortCount', () => {
+  // Break caught: a big diff printed in full (+68344), which pushes the row's status off the line on a phone.
+  it('shortens sizes the way the list shows them, never rounding up past the real number', () => {
+    expect([118, 999, 1000, 4250, 68_344, 99_999, 412_000, 1_250_000].map(shortCount)).toEqual(['118', '999', '1k', '4.2k', '68.3k', '99.9k', '412k', '1.2M']);
   });
 });

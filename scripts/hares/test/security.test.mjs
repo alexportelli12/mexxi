@@ -224,7 +224,10 @@ test("an unlisted repo or action, an extra field, and over-length input are 400 
   assert.equal((await request(server, "POST", "/api/runs", { raw: JSON.stringify({ task: "x".repeat(70 * 1024) }) })).status, 413);
   const session = (await request(server, "GET", "/api/sessions")).json.sessions[0];
   const expect = { terminalId: session.terminalId, sessionId: session.id, status: session.status, seq: session.seq };
-  assert.equal((await request(server, "POST", `/api/sessions/${session.id}/steer`, { body: { expect, text: "x".repeat(11) } })).status, 400);
+  const tooLong = await request(server, "POST", `/api/sessions/${session.id}/steer`, { body: { expect, text: "x".repeat(11) } });
+  assert.equal(tooLong.status, 400);
+  // Break caught: the refusal read "Invalid text.", which looked like herdr rejecting the paste rather than a length limit.
+  assert.equal(tooLong.json.error, "The text is 11 characters, and the most hares sends is 10. Shorten it, or send it in parts.");
   assert.equal((await request(server, "POST", `/api/sessions/${session.id}/end`, { body: { expect } })).status, 400, "ending needs confirm: true");
 });
 

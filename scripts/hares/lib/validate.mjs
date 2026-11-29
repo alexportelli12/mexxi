@@ -93,6 +93,15 @@ export function schemas(settings) {
     merge: z.strictObject({ headSha: z.string().regex(/^[0-9a-f]{40}$/), method: z.enum(["squash", "merge", "rebase"]) }),
     reply: z.strictObject({ threadId: z.number().int().min(1), body }),
     comment: z.strictObject({ body }),
+    markdown: z.strictObject({ text: z.string().max(65_536) }),
+    image: z.strictObject({ u: z.string().min(1).max(4000) }),
+    // A new issue (the web app only). Starting /wettaq on it needs the repository's build action, as starting from any issue does.
+    createIssue: z.strictObject({
+      repo: z.string(), title: z.string().trim().min(1).max(256), body: z.string().max(65_536), labels: z.array(z.string().min(1).max(100)).max(20), startSession: z.boolean().optional(),
+    }).superRefine((value, ctx) => {
+      if (value.startSession) return repoAllows({ repo: value.repo, kind: "issue" }, ctx);
+      if (!repositories.some((candidate) => candidate.name === value.repo)) ctx.addIssue({ code: "custom", path: ["repo"], message: "repo is not configured" });
+    }),
     rerun: z.strictObject({}),
     input: z.strictObject({ text: z.string().min(1).max(limits.inputMaxChars) }),
     stop: z.strictObject({ confirm: z.literal(true) }),
@@ -125,10 +134,17 @@ export function schemas(settings) {
   };
 }
 
-/** Parses `value` or throws a 400 that names the fields, never their values. */
+/** Parses `value` or throws a 400 that names the fields, never their values. A text that is too long says by how much. */
 export function parse(schema, value) {
   const result = schema.safeParse(value);
   if (result.success) return result.data;
+  const tooLong = result.error.issues.find((issue) => issue.code === "too_big" && issue.origin === "string");
+  if (tooLong) {
+    const given = tooLong.path.reduce((at, key) => at?.[key], value);
+    const length = typeof given === "string" ? given.length : null;
+    const count = (n) => n.toLocaleString("en-GB");
+    throw new HttpError(400, `The ${tooLong.path.at(-1) ?? "text"} is ${length === null ? "too long" : `${count(length)} characters`}, and the most hares sends is ${count(tooLong.maximum)}. Shorten it, or send it in parts.`);
+  }
   const fields = [...new Set(result.error.issues.flatMap((issue) => {
     const path = issue.path.join(".");
     return issue.code === "unrecognized_keys" ? issue.keys.map((key) => `${path ? `${path}.` : ""}${key}`) : [path || "body"];

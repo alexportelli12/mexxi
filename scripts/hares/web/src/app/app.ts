@@ -3,9 +3,10 @@ import { Title } from '@angular/platform-browser';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
 import { LiveService } from './core/live';
+import { ScrollMemory } from './core/scroll-memory';
+import { clockTime } from './core/session-view';
 import { ThemeService } from './core/theme';
 import { Viewport } from './core/viewport';
-import { Banner } from './ui/banner';
 import { Icon, type IconName } from './ui/icon';
 import { Lantern } from './ui/lantern';
 import { brand, documentTitle } from './words';
@@ -18,13 +19,14 @@ interface NavItem {
 }
 
 /**
- * The screens the bottom bar belongs to on a phone; a session, Start, Settings and a pull request's detail
- * (which has its own Review and Merge bar) use the whole screen.
+ * The screens the bottom bar belongs to on a phone: the four main tabs and nothing else. A session, Start,
+ * Settings, an issue, a new issue and a pull request's detail (which has its own Review and Merge bar) use the
+ * whole screen.
  */
-const NAV_PATHS = /^\/(?:$|\?|prs(?:$|[?#])|issues|ci)/;
+export const NAV_PATHS = /^\/(?:prs|issues|ci)?\/?(?:$|[?#])/;
 
 @Component({
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, Banner, Icon, Lantern],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, Icon, Lantern],
   selector: 'hares-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'flex min-h-dvh flex-col' },
@@ -32,7 +34,7 @@ const NAV_PATHS = /^\/(?:$|\?|prs(?:$|[?#])|issues|ci)/;
     <a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-xl focus:bg-amber focus:px-4 focus:py-3 focus:text-on-amber">Skip to content</a>
 
     @if (viewport.desktop()) {
-      <header class="border-b border-line">
+      <header class="sticky top-0 z-30 border-b border-line bg-bg">
         <div class="mx-auto flex max-w-[1280px] items-center gap-10 px-8">
           <a routerLink="/" class="inline-flex min-h-11 items-center gap-2.5 text-text no-underline" [attr.aria-label]="brand + ', Now'">
             <hares-lantern [phase]="live.counts().waiting ? 'waiting' : live.counts().working ? 'working' : 'idle'" />
@@ -61,13 +63,15 @@ const NAV_PATHS = /^\/(?:$|\?|prs(?:$|[?#])|issues|ci)/;
             <hares-icon name="plus" [size]="18" />Start a session<span class="ml-1 font-medium opacity-60" aria-hidden="true">N</span>
           </a>
         </div>
+        @if (strip()) {
+          <div role="status" class="flex h-7 items-center bg-red-soft text-[13px] font-medium text-text">
+            <span class="mx-auto flex w-full max-w-[1280px] items-center gap-2 px-8"><span aria-hidden="true" class="size-1.5 rounded-full bg-red"></span>{{ strip() }}</span>
+          </div>
+        }
       </header>
     }
 
-    <main id="main" tabindex="-1" class="flex w-full flex-1 flex-col outline-none lg:mx-auto lg:max-w-[1280px] lg:px-8 lg:pt-10 lg:pb-12" [class.pb-[calc(5.5rem+env(safe-area-inset-bottom))]]="showNav() && !viewport.desktop()">
-      @if (live.connection() === 'reconnecting') {
-        <hares-banner class="mx-5 mt-4 lg:mx-0" kind="error">Reconnecting…</hares-banner>
-      }
+    <main id="main" tabindex="-1" class="flex w-full min-w-0 flex-1 flex-col outline-none lg:mx-auto lg:max-w-[1280px] lg:px-8 lg:pt-10 lg:pb-12" [class.pb-[calc(5.5rem+env(safe-area-inset-bottom))]]="showNav() && !viewport.desktop()">
       <router-outlet />
     </main>
 
@@ -106,9 +110,16 @@ export class App {
   private readonly router = inject(Router);
   protected readonly showNav = signal(NAV_PATHS.test(this.router.url));
   protected host = () => this.live.health()?.host ?? 'atlas';
+  /** The desktop header's thin strip while atlas can't be reached; on a phone each screen's top bar carries it. */
+  protected readonly strip = () => {
+    if (!this.live.offline() && this.live.connection() !== 'reconnecting') return '';
+    const at = this.live.lastSeenLabel();
+    return `Reconnecting to ${this.host()}.${at ? ` What you see is from ${clockTime(at)}.` : ''}`;
+  };
 
   constructor() {
     inject(ThemeService);
+    inject(ScrollMemory).start();
     const title = inject(Title);
     effect(() => title.setTitle(documentTitle(this.live.needsCount())));
     this.live.start();

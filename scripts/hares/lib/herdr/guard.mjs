@@ -15,7 +15,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { HttpError } from "../errors.mjs";
-import { HERDR_PROTOCOL, herdrRequest, herdrWrite } from "./client.mjs";
+import { HERDR_PROTOCOL, HerdrError, herdrRequest, herdrWrite } from "./client.mjs";
 import { parseScreen } from "./screen.mjs";
 
 export const STALE_MESSAGE = "The session changed since you looked; check it again";
@@ -34,6 +34,17 @@ export class StaleStateError extends HttpError {
 }
 
 const squash = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
+
+/**
+ * A message as herdr should paste it. herdr wraps it in bracketed paste and Enter, and passes every byte through
+ * (proved live with herdr 0.9.5: line breaks, 10,000 characters, emoji and smart quotes arrive whole), so the line
+ * breaks stay. What goes: a carriage return becomes a line break, and every other control character but the tab
+ * is dropped, because an Esc in the text would end the paste early and the rest would arrive as keys.
+ */
+export function pasteSafe(text) {
+  // eslint-disable-next-line no-control-regex
+  return String(text).replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
+}
 /** The fewest characters of a long typed answer the row must show before Enter goes. */
 const TYPED_PREFIX_MIN = 20;
 
@@ -126,10 +137,16 @@ export function createGuard({ socket, request = herdrRequest, write = herdrWrite
 
     /** Steer a session that is not waiting on a form: herdr types the message and submits it. */
     async steer({ paneId, expect, text }) {
-      if (typeof text !== "string" || text.trim() === "") throw new HttpError(400, "The message must not be empty");
+      if (typeof text !== "string" || pasteSafe(text).trim() === "") throw new HttpError(400, "The message must not be empty");
       if (expect?.status === "blocked") throw new StaleStateError("blocked", "The session is waiting on a question; answer it instead");
       await preflight(paneId, expect);
-      await send("agent.prompt", { target: paneId, text });
+      try {
+        await send("agent.prompt", { target: paneId, text: pasteSafe(text) });
+      } catch (error) {
+        // herdr's refusal in its own words, as a refusal (502), so the app shows it as an error and keeps the text.
+        if (error instanceof HerdrError) throw new HttpError(502, `herdr didn't accept the message: ${error.message}`);
+        throw error;
+      }
       return { ok: true };
     },
 

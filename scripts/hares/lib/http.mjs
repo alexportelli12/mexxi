@@ -19,9 +19,10 @@ import { cleanDeep } from "./clean.mjs";
 import { HttpError } from "./errors.mjs";
 import { parsePullUrl, slugForRepository } from "./github.mjs";
 import { IMAGE_HOSTS } from "./html-sanitize.mjs";
+import { renderMarkdown } from "./markdown.mjs";
 import { createRunView } from "./run-view.mjs";
 import { parse, schemas as schemasFor } from "./validate.mjs";
-import { labelsFor, webAudit, webCi, webIssue, webPending, webPr, webPrDetail, webSession, webTranscript } from "./web-api.mjs";
+import { ciUnavailable, labelsFor, webAudit, webCi, webIssue, webPending, webPr, webPrDetail, webSession, webTranscript } from "./web-api.mjs";
 
 const BODY_LIMIT = 64 * 1024;
 const AUDIT_DAYS = 90;
@@ -123,11 +124,11 @@ const keyName = (key) => key.replace(/^(shift|ctrl)-/, "$1+");
 /**
  * @param {{ store: object, settings: object, authenticate: Function, sessions: object, approvals: object, readiness: object,
  *   board?: object|null, writer?: object|null, notifier?: object|null, push: object, stream: object, herdr: object, linkIndex: object,
- *   staticRoot: string|null, version: string, mcp?: Function|null, extensions?: object[], checkout?: Function }} deps
+ *   staticRoot: string|null, version: string, mcp?: Function|null, extensions?: object[], checkout?: Function, images?: object|null }} deps
  */
 export function createHandler({
   store, settings, authenticate, sessions, approvals, readiness, board = null, writer = null, notifier = null, push, stream, herdr, linkIndex,
-  staticRoot, version, mcp = null, extensions = [], checkout = checkoutState,
+  staticRoot, version, mcp = null, extensions = [], checkout = checkoutState, images = null,
 }) {
   const parsers = schemasFor(settings);
   const by = (identity) => ({ actor: identity, origin: "web" });
@@ -143,7 +144,7 @@ export function createHandler({
   const repoNames = () => settings.hares.repositories.map((repository) => repository.name);
 
   /** A session in the web shape, with the links ħares last derived for it. */
-  const sessionRow = (session) => webSession(session, linkIndex.linksOf(session.id));
+  const sessionRow = (session) => webSession(session, linkIndex.linksOf(session.id), linkIndex.runOf?.(session.id) ?? null);
   async function sessionById(id) {
     const { session } = await sessions.get(id, { limit: 0 });
     return session;
@@ -153,7 +154,7 @@ export function createHandler({
     const page = await sessions.get(id, { limit: 5000 });
     const byRecord = new Map((page.approvals ?? []).map((approval) => [approval.recordId, approval]));
     return {
-      ...webSession(page.session, page.links),
+      ...webSession(page.session, page.links, linkIndex.runOf?.(page.session.id) ?? null),
       transcript: webTranscript(page.transcript.rows),
       nextSince: page.transcript.nextSince,
       pending: page.pending.items.map((item) => webPending(item, page.session, byRecord.get(item.id) ?? null)),
@@ -284,6 +285,11 @@ export function createHandler({
     if (!isPositive(number)) throw new HttpError(400, "The pull request number must be a positive whole number.");
     return number;
   };
+  const issueNumber = (params) => {
+    const number = Number(params.n);
+    if (!isPositive(number)) throw new HttpError(400, "The issue number must be a positive whole number.");
+    return number;
+  };
   const known = (repo) => {
     if (!repoNames().includes(repo)) throw new HttpError(404, "No such repository in hares.repositories.");
     return repo;
@@ -368,6 +374,8 @@ export function createHandler({
     }],
     ["POST", "/api/sessions/:id/rename", "rename", async ({ params, body, identity }) => ({ session: sessionRow(await sessions.rename(params.id, body.title, by(identity))) })],
     ["GET", "/api/questions", "none", async () => ({ questions: await questions() })],
+    // A preview of markdown a person is writing (a new issue), rendered as session messages are. Reads nothing.
+    ["POST", "/api/markdown", "markdown", async ({ body }) => ({ html: renderMarkdown(body.text) })],
     // Only a person decides a permission, here; MCP lists approvals and never reaches this (decision 0016, guardrails).
     ["GET", "/api/approvals", "listApprovals", async ({ query }) => ({ approvals: approvals.list({ status: query.status }) })],
     ["POST", "/api/approvals/:id", "decideApproval", async ({ params, body, identity }) => ({
@@ -402,6 +410,12 @@ export function createHandler({
 
     // --- GitHub: reads with the read-only token; writes only here, with a person's identity.
     ["GET", "/api/prs", "none", async () => ({ prs: (await pullRequests()).map(({ summary }) => summary) })],
+    // An image from a description, fetched by the server (image-proxy.mjs): the token stays here.
+    ["GET", "/api/image", "image", async ({ query }) => {
+      if (!images) throw new HttpError(503, "Images from GitHub aren't set up for hares.");
+      const { type, body } = await images.get(query.u);
+      return { raw: { type, body } };
+    }],
     ["GET", "/api/prs/:repo/:n", "none", async ({ params }) => ({ pr: await prDetail(known(params.repo), prNumber(params)) })],
     ["POST", "/api/prs/:repo/:n/review", "review", async ({ params, body, identity }) => {
       const repo = known(params.repo);
@@ -440,18 +454,60 @@ export function createHandler({
       const result = await readiness.accept({ repo, number, sessionId: linkIndex.sessionForPr(repo, number) }, body.headSha, identity);
       return { body: { readiness: result }, detail: `accepted ${body.headSha.slice(0, 12)}` };
     }],
+    // Issues and CI cover the same list, hares.repositories, and say for each repository what it has, so a repository
+    // with no issues, no workflows, or that GitHub couldn't answer for is named rather than left out.
     ["GET", "/api/issues", "none", async () => {
       const issues = [];
+      const repos = [];
       for (const name of repoNames()) {
         try {
           const listed = await needsBoard().listIssues(name);
           issues.push(...listed.issues.map((issue) => webIssue(issue, linkIndex.session(linkIndex.sessionForIssue(name, issue.number)))));
+          repos.push({ repo: name, status: "ok", open: listed.issues.length, reason: null });
         } catch (error) {
           if (error instanceof HttpError && error.status === 503) throw error;
+          repos.push({ repo: name, status: "unavailable", open: 0, reason: error.message });
         }
       }
-      return { issues: issues.sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? ""))) };
+      return { issues: issues.sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? ""))), repos };
     }],
+    // An issue in full, for its page in ħares; the linked session comes from the same evidence as the list's.
+    ["GET", "/api/issues/:repo/:n", "none", async ({ params }) => {
+      const repo = known(params.repo);
+      const number = issueNumber(params);
+      const detail = await needsBoard().issueDetail(repo, number);
+      const session = linkIndex.session(linkIndex.sessionForIssue(repo, number));
+      const comment = (entry) => ({ id: entry.id, author: entry.author?.login ?? "", createdAt: entry.createdAt, url: entry.url ?? "", bodyHtml: entry.bodyHtml ?? "" });
+      return { issue: { ...webIssue({ ...detail, createdAt: detail.createdAt }, session), state: detail.state, author: detail.author?.login ?? "", bodyHtml: detail.bodyHtml, comments: detail.comments.map(comment) } };
+    }],
+    ["POST", "/api/issues/:repo/:n/comment", "comment", async ({ params, body, identity }) => {
+      const repo = known(params.repo);
+      const number = issueNumber(params);
+      await needsWriter().comment(repo, number, body.body, { actor: identity });
+      await needsBoard().issueDetail(repo, number, { fresh: true }).catch(() => null);
+      return { body: { ok: true }, ...githubAudit(identity, "comment", `${repo}#${number}`) };
+    }],
+    // Opening an issue is a person's act in the web app, audited; MCP has no tool for it. With startSession,
+    // /wettaq starts on it straight away, as Start on any issue does.
+    ["POST", "/api/issues", "createIssue", async ({ body, identity }) => {
+      const created = await needsWriter().createIssue(body.repo, { title: body.title, body: body.body, labels: body.labels }, { actor: identity });
+      // The issue exists now, whatever happens next: a start that fails is reported beside it, never as a failed
+      // create, so pressing Create again can't open the same issue twice.
+      let session;
+      let sessionError = null;
+      if (body.startSession) {
+        try {
+          const started = await sessions.start({ kind: "issue", repo: body.repo, issue: created.number }, by(identity));
+          session = { id: started.session.launchId ?? started.session.id };
+        } catch (error) {
+          if (!(error instanceof HttpError)) console.error(`hares: starting a session on ${body.repo}#${created.number}: ${error.stack ?? error}`);
+          sessionError = error instanceof HttpError ? error.message : "The session didn't start.";
+        }
+      }
+      const started = session ? "and started /wettaq" : sessionError ? `but /wettaq didn't start: ${sessionError}` : "";
+      return { status: 201, body: { issue: created, ...(session ? { session } : {}), ...(sessionError ? { sessionError } : {}) }, ...githubAudit(identity, "create issue", `${body.repo}#${created.number}`, started) };
+    }],
+    ["GET", "/api/repos/:repo/labels", "none", async ({ params }) => ({ labels: await needsBoard().labels(known(params.repo)) })],
     ["GET", "/api/ci", "none", async () => {
       const repos = [];
       for (const name of repoNames()) {
@@ -459,7 +515,7 @@ export function createHandler({
           repos.push(webCi(await needsBoard().ci(name)));
         } catch (error) {
           if (error instanceof HttpError && error.status === 503) throw error;
-          repos.push({ repo: name, latest: null, history: [] });
+          repos.push(ciUnavailable(name, error.message));
         }
       }
       return { repos };
@@ -526,7 +582,11 @@ export function createHandler({
       const status = result.status ?? 200;
       audit(store, { actor: identity, origin: "web", action: template, target, outcome: "ok", detail: result.detail ?? "" });
       if (status === 204) res.writeHead(204, { "Cache-Control": "no-store" }).end();
-      else sendJson(res, status, result.body ?? result);
+      else if (result.raw) {
+        // Private to this person, and kept briefly so a lightbox and a scroll back don't fetch it again.
+        res.writeHead(200, { "Content-Type": result.raw.type, "Content-Length": result.raw.body.length, "Cache-Control": "private, max-age=600", "Content-Disposition": "inline" });
+        res.end(result.raw.body);
+      } else sendJson(res, status, result.body ?? result);
     } catch (error) {
       const known = error instanceof HttpError;
       if (!known) console.error(`hares: ${template}: ${error.stack ?? error}`);

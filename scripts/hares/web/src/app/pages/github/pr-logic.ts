@@ -105,6 +105,16 @@ export function actionsFor(pr: PrSummary): { main: PrAction; second: PrAction | 
   };
 }
 
+/** A diff size as a list shows it: 118, 4.2k, 68.3k, 412k, 1.2M. */
+export function shortCount(n: number): string {
+  const value = Math.max(0, Math.round(n));
+  const trim = (text: string) => text.replace(/\.0(?=[kM]$)/, '');
+  if (value < 1000) return String(value);
+  if (value < 100_000) return trim(`${(Math.floor(value / 100) / 10).toFixed(1)}k`);
+  if (value < 1_000_000) return `${Math.floor(value / 1000)}k`;
+  return trim(`${(Math.floor(value / 100_000) / 10).toFixed(1)}M`);
+}
+
 export function shortSha(sha: string): string {
   return sha.slice(0, 7);
 }

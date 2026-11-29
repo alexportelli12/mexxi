@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import type { CiRepo, Issue, PrDetail, PrSummary, ReviewEvent, SessionAsk } from './models';
+import type { CiRepo, Issue, IssueDetail, Label, PrDetail, PrSummary, RepoIssues, ReviewEvent, SessionAsk } from './models';
 
 /*
  * The server contract for the GitHub screens. Every call is same-origin JSON; a failure answers
@@ -10,8 +10,14 @@ import type { CiRepo, Issue, PrDetail, PrSummary, ReviewEvent, SessionAsk } from
  *   GET  /api/prs                      -> { prs: PrSummary[] }              open pull requests of every configured repo, newest first,
  *                                         each with its "groups" (review | ready | failing | bumps)
  *   GET  /api/prs/:repo/:n             -> { pr: PrDetail }                  description, threads, checks, files, readiness, linked session
- *   GET  /api/issues                   -> { issues: Issue[] }               open issues (no pull requests), newest first
- *   GET  /api/ci                       -> { repos: CiRepo[] }               newest run and run history on each repo's default branch
+ *   GET  /api/issues                   -> { issues: Issue[], repos: RepoIssues[] }  open issues (no pull requests), newest first, and for every
+ *                                         configured repo how many it has or why it couldn't be read
+ *   GET  /api/issues/:repo/:n          -> { issue: IssueDetail }            description, labels, comments and the linked session
+ *   GET  /api/repos/:repo/labels       -> { labels: Label[] }               the labels a new issue can take
+ *   GET  /api/ci                       -> { repos: CiRepo[] }               every configured repo: its newest default-branch run and history,
+ *                                         or status no-workflows / unavailable with the reason
+ *   GET  /api/image?u=<url>            an image from a description, fetched by the server with the token (never sent here)
+ *   POST /api/markdown                 { text } -> { html }                a preview, rendered as session messages are
  *
  * Writes (a person in the web app only; each is audited, none is offered over MCP):
  *   POST /api/prs/:repo/:n/review      { event: 'COMMENT' | 'REQUEST_CHANGES' | 'APPROVE', body: string, startSession?: boolean }
@@ -21,6 +27,10 @@ import type { CiRepo, Issue, PrDetail, PrSummary, ReviewEvent, SessionAsk } from
  *   POST /api/prs/:repo/:n/reply       { threadId: number, body: string }   -> { ok: true }   threadId is Thread.id
  *   POST /api/prs/:repo/:n/comment     { body: string }                     -> { ok: true }   a conversation comment
  *   POST /api/ci/:repo/:runId/rerun    {}                                   -> { ok: true }   rerun failed jobs
+ *   POST /api/issues                   { repo, title, body, labels: string[], startSession?: boolean }
+ *                                      -> { issue: { number, url }, session?: { id }, sessionError? }   audited; MCP has no such tool;
+ *                                         a start that fails after the issue opened comes back as sessionError, still 201
+ *   POST /api/issues/:repo/:n/comment  { body: string }                     -> { ok: true }
  *   POST /api/sessions                 { kind: 'issue', repo, issue: number }
  *                                      | { kind: 'pr', repo, pr: number, ask?: SessionAsk }
  *                                      -> { session: { id: string } }       always a new herdr pane
@@ -41,6 +51,17 @@ const pr = (repo: string, n: number) => `/api/prs/${encodeURIComponent(repo)}/${
 
 @Injectable({ providedIn: 'root' })
 export class GithubApi {
+  /**
+   * The last answer of each list, so a tab you come back to shows what it showed (at the same height, so its scroll
+   * place can be restored) while it reloads. Stale for a moment, never invented.
+   */
+  private readonly last = new Map<string, unknown>();
+
+  /** The last list read for `key` (prs, issues, ci), or null before the first. */
+  cached<T>(key: 'prs' | 'issues' | 'ci'): T | null {
+    return (this.last.get(key) as T | undefined) ?? null;
+  }
+
   private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
     let response: Response;
     try {
@@ -67,19 +88,47 @@ export class GithubApi {
   }
 
   async prs(): Promise<PrSummary[]> {
-    return (await this.call<{ prs: PrSummary[] }>('GET', '/api/prs')).prs;
+    const prs = (await this.call<{ prs: PrSummary[] }>('GET', '/api/prs')).prs;
+    this.last.set('prs', prs);
+    return prs;
   }
 
   async pr(repo: string, n: number): Promise<PrDetail> {
     return (await this.call<{ pr: PrDetail }>('GET', pr(repo, n))).pr;
   }
 
-  async issues(): Promise<Issue[]> {
-    return (await this.call<{ issues: Issue[] }>('GET', '/api/issues')).issues;
+  async issues(): Promise<{ issues: Issue[]; repos: RepoIssues[] }> {
+    const answer = await this.call<{ issues: Issue[]; repos?: RepoIssues[] }>('GET', '/api/issues');
+    const list = { issues: answer.issues, repos: answer.repos ?? [] };
+    this.last.set('issues', list);
+    return list;
+  }
+
+  async issue(repo: string, n: number): Promise<IssueDetail> {
+    return (await this.call<{ issue: IssueDetail }>('GET', `/api/issues/${encodeURIComponent(repo)}/${n}`)).issue;
+  }
+
+  async labels(repo: string): Promise<Label[]> {
+    return (await this.call<{ labels: Label[] }>('GET', `/api/repos/${encodeURIComponent(repo)}/labels`)).labels;
+  }
+
+  async preview(text: string): Promise<string> {
+    return (await this.call<{ html: string }>('POST', '/api/markdown', { text })).html;
+  }
+
+  /** sessionError: the issue was opened but its session didn't start, in the server's words. */
+  createIssue(input: { repo: string; title: string; body: string; labels: string[]; startSession: boolean }): Promise<{ issue: { number: number; url: string | null }; session?: { id: string }; sessionError?: string }> {
+    return this.call('POST', '/api/issues', input);
+  }
+
+  commentOnIssue(repo: string, n: number, body: string): Promise<unknown> {
+    return this.call('POST', `/api/issues/${encodeURIComponent(repo)}/${n}/comment`, { body });
   }
 
   async ci(): Promise<CiRepo[]> {
-    return (await this.call<{ repos: CiRepo[] }>('GET', '/api/ci')).repos;
+    const repos = (await this.call<{ repos: CiRepo[] }>('GET', '/api/ci')).repos;
+    this.last.set('ci', repos);
+    return repos;
   }
 
   review(repo: string, n: number, input: { event: ReviewEvent; body: string; startSession: boolean }): Promise<{ session?: { id: string } }> {

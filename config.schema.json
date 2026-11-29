@@ -294,8 +294,8 @@
           "properties": {
             "concurrentRuns": { "description": "Sessions hares started that may be open at the same time.", "type": "integer", "minimum": 1, "default": 2 },
             "runsPerDay": { "description": "Sessions hares may start in one day.", "type": "integer", "minimum": 1, "default": 20 },
-            "taskMaxChars": { "description": "Longest task text a run accepts.", "type": "integer", "minimum": 1, "default": 8000 },
-            "inputMaxChars": { "description": "Longest reply a run accepts.", "type": "integer", "minimum": 1, "default": 4000 }
+            "taskMaxChars": { "description": "Longest task text a run accepts.", "type": "integer", "minimum": 1, "default": 20000 },
+            "inputMaxChars": { "description": "Longest reply or message to a session that hares sends.", "type": "integer", "minimum": 1, "default": 20000 }
           }
         },
         "push": { "description": "Send push notifications at all; which events push is hares.notifications.", "type": "boolean", "default": true },

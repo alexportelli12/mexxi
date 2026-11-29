@@ -25,4 +25,4 @@ export const ciRun = (over: Partial<CiRun> = {}): CiRun => ({
   jobsDone: null, jobsTotal: null, failedJob: 'lint', failedStep: 'oxlint', url: 'https://github.com/alex/verifika/actions/runs/77', ...over,
 });
 
-export const ciRepo = (over: Partial<CiRepo> = {}): CiRepo => ({ repo: 'verifika', latest: ciRun(), history: ['pass', 'pass', 'fail'], ...over });
+export const ciRepo = (over: Partial<CiRepo> = {}): CiRepo => ({ repo: 'verifika', status: 'ok', reason: null, latest: ciRun(), history: ['pass', 'pass', 'fail'], ...over });

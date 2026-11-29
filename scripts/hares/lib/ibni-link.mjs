@@ -11,7 +11,9 @@ const execFileAsync = promisify(execFile);
 export const IBNI_FIELDS = {
   prepare: ["sessionId", "worktreePath", "branch"],
   list: ["sessionId", "worktreePath", "branch", "createdAt"],
-  info: ["sessionId", "worktreePath", "branch", "prUrl", "state", "createdAt"],
+  info: ["sessionId", "worktreePath", "branch", "prUrl", "state", "createdAt",
+    // The run track (run-track.mjs): the base the first verify ran on, when evidence was recorded, what was published, and the ports.
+    "baseSha", "evidenceRecordedAt", "publishedSha", "port", "ports"],
   stats: [
     "verify.history", "verify.history.0.at", "verify.attempts", "verify.passed", "verify.failed",
     "steps.0.step", "steps.0.outcome", "steps.0.durationMs", "steps.0.endedAt",
@@ -26,6 +28,8 @@ export const IBNI_FIELDS = {
     "review.history.0.headSha",
     // The commit the latest ibni verify run checked, and whether it passed.
     "verification.headSha", "verification.passed",
+    // ci-wait's verdict, for the track's last step.
+    "ci.state",
   ],
 };
 
@@ -134,7 +138,8 @@ export function createIbniLink({ command = ["ibni"], timeoutMs = 20_000 } = {}) 
      * @returns {Promise<{ branch: string, prUrl: string|null, verify: "pass"|"fail"|null, worktreePath: string,
      *   snapshot: ReturnType<typeof ibniSnapshot> }>}
      */
-    async summary(repoPath, sessionId) {
+    /** ibni's own answers for one workspace, unchanged: `info`, and `stats` or null when it has none yet. */
+    async details(repoPath, sessionId) {
       const info = await run(repoPath, ["info", "--session", sessionId]);
       let stats = null;
       try {
@@ -142,6 +147,10 @@ export function createIbniLink({ command = ["ibni"], timeoutMs = 20_000 } = {}) 
       } catch {
         // No stats yet is the same as no verify result.
       }
+      return { info, stats };
+    },
+    async summary(repoPath, sessionId) {
+      const { info, stats } = await this.details(repoPath, sessionId);
       const verify = stats?.verify?.history?.at(-1)?.outcome ?? null;
       return {
         branch: info.branch, prUrl: info.prUrl ?? null, verify: verify === "pass" || verify === "fail" ? verify : null, worktreePath: info.worktreePath,

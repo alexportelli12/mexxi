@@ -1,5 +1,5 @@
 // The web app's writes to GitHub (decision 0027, amended): rerun failed jobs,
-// submit a review, reply to a review thread, comment, merge. Each is one
+// submit a review, reply to a review thread, comment, merge, open an issue. Each is one
 // "gh api" call with a fixed argument list, validated parameters and the JSON
 // body on stdin, so nothing a person or a pull request typed ever reaches a
 // shell. It uses the person's own gh login, never the read-only token, and the
@@ -128,6 +128,17 @@ export function createGithubWriter({ settings, exec = runGh, audit = () => {}, r
       const words = text(body, "The comment", { required: true });
       const created = await call({ action: "github.comment", repo, method: "POST", pathAfterSlug: `issues/${number}/comments`, body: { body: words }, what: "post the comment", actor });
       return { id: created.id ?? null };
+    },
+
+    /** Opens an issue with the labels the person picked from the repository's own. */
+    async createIssue(repo, { title, body, labels = [] } = {}, { actor } = {}) {
+      const heading = text(title, "The title", { required: true });
+      if (heading.length > 256) throw new HttpError(400, "The title is longer than 256 characters.");
+      const words = text(body, "The description", { required: false });
+      if (!Array.isArray(labels) || labels.length > 20 || labels.some((label) => typeof label !== "string" || !label.trim() || label.length > 100)) throw new HttpError(400, "Labels must be up to 20 names.");
+      const created = await call({ action: "github.create-issue", repo, method: "POST", pathAfterSlug: "issues", body: { title: heading, ...(words ? { body: words } : {}), ...(labels.length ? { labels } : {}) }, what: "open the issue", actor });
+      if (!Number.isSafeInteger(created.number)) throw new HttpError(502, "GitHub didn't say which issue it opened.");
+      return { number: created.number, url: created.html_url ?? null };
     },
 
     /**

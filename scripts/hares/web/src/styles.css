@@ -83,6 +83,10 @@
 @layer base {
   html {
     background: var(--bg);
+    /* No double-tap zoom and no tap delay: a tap on a tab or a button is a tap. */
+    touch-action: manipulation;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
   }
   body {
     margin: 0;
@@ -104,6 +108,15 @@
   h3 {
     text-wrap: balance;
   }
+  /* A long word (a path, a branch, a URL) breaks rather than widening the page past the screen. */
+  h1,
+  h2,
+  h3,
+  p,
+  li,
+  a {
+    overflow-wrap: anywhere;
+  }
   p {
     text-wrap: pretty;
   }
@@ -123,6 +136,35 @@
   router-outlet + * {
     display: flex;
     flex-direction: column;
+  }
+}
+
+/* Every field is at least 16px, so focusing one never makes a phone zoom in. Unlayered, so no utility can undercut it. */
+input,
+textarea,
+select {
+  font-size: max(16px, 1em);
+}
+
+/* Skeletons: grey shapes where rows will be, shimmering slowly; still under reduced motion. */
+@keyframes sk {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+.sk {
+  display: block;
+  border-radius: 8px;
+  background: linear-gradient(90deg, var(--surface) 0%, var(--raised) 50%, var(--surface) 100%);
+  background-size: 200% 100%;
+  animation: sk 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sk {
+    animation: none;
   }
 }
 

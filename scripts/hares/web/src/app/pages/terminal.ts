@@ -5,7 +5,7 @@ import { LiveService } from '../core/live';
 import { readSetting, writeSetting } from '../core/draft';
 import type { Screen } from '../models';
 import { Banner } from '../ui/banner';
-import { BackLink } from '../ui/back-link';
+import { TopBar } from '../ui/top-bar';
 import { Button } from '../ui/button';
 
 interface Key {
@@ -41,17 +41,16 @@ const SIZE_SETTING = 'terminal-size';
  * keystroke never lands on a prompt that changed after you looked.
  */
 @Component({
-  imports: [Banner, BackLink, Button],
+  imports: [Banner, Button, TopBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'h-dvh flex-1' },
   template: `
-    <header class="flex items-center justify-between border-b border-line px-3.5 py-2">
-      <hares-back-link [to]="['/s', id()]" label="Readable view" />
-      <div role="group" aria-label="Text size" class="flex gap-1">
+    <hares-top-bar title="Terminal" [back]="['/s', id()]" backLabel="Back to the readable view" [desktop]="true">
+      <div actions role="group" aria-label="Text size" class="flex gap-1">
         <button type="button" class="size-11 cursor-pointer rounded-[10px] border-0 bg-raised text-[13px] font-semibold text-text disabled:opacity-50" aria-label="Smaller text" [disabled]="size() === 0" (click)="resize(-1)">A</button>
         <button type="button" class="size-11 cursor-pointer rounded-[10px] border-0 bg-raised text-[17px] font-semibold text-text disabled:opacity-50" aria-label="Larger text" [disabled]="size() === sizes.length - 1" (click)="resize(1)">A</button>
       </div>
-    </header>
+    </hares-top-bar>
     <pre class="m-0 min-h-0 flex-1 overflow-auto bg-(--hares-term-bg) p-4 pb-6 font-mono leading-[1.6] whitespace-pre text-(--hares-term-fg)" tabindex="0" [attr.aria-label]="'Terminal output, ' + label()" [style.font-size.px]="sizes[size()]"><code>@for (line of lines(); track $index) {<span class="block min-h-[1.6em]" [class.text-amber]="line.startsWith('❯')">{{ line }}</span>}</code></pre>
     <div class="flex flex-col gap-3 border-t border-line bg-surface px-3 pt-3 pb-[calc(1.75rem+env(safe-area-inset-bottom))]">
       @if (failure(); as message) {

@@ -130,9 +130,10 @@ const nextLink = (header) => /<([^>]+)>;\s*rel="next"/.exec(header ?? "")?.[1] ?
  * @param {{ token: string, slug: string, fetch?: typeof globalThis.fetch }} options
  */
 export function githubClient({ token, slug, fetch = globalThis.fetch }) {
+  const base = `${API}/repos/${slug}`;
   async function request(url, accept = "application/vnd.github+json") {
-    // The URL is always hares's own, under the repository hares was told to read.
-    if (!url.startsWith(`${API}/repos/${slug}/`)) throw new Error(`hares refused to read ${url} outside ${slug}`);
+    // The URL is always hares's own: the repository hares was told to read, or something under it.
+    if (url !== base && !url.startsWith(`${base}/`)) throw new Error(`hares refused to read ${url} outside ${slug}`);
     let response;
     try {
       response = await fetch(url, {
@@ -151,9 +152,13 @@ export function githubClient({ token, slug, fetch = globalThis.fetch }) {
     }
     return { body: await response.json(), next: nextLink(response.headers.get("link")) };
   }
-  const urlFor = (pathAndQuery) => `${API}/repos/${slug}/${pathAndQuery}`;
+  const urlFor = (pathAndQuery) => `${base}/${pathAndQuery}`;
   return {
     slug,
+    /** The repository itself (its default branch, say). Its own URL: GitHub answers 404 for /repos/owner/name/ with the slash. */
+    async repository() {
+      return (await request(base)).body;
+    },
     /** One GET; `accept` asks for another media type, such as application/vnd.github.html+json for body_html. */
     async get(pathAndQuery, { accept } = {}) {
       return (await request(urlFor(pathAndQuery), accept)).body;
