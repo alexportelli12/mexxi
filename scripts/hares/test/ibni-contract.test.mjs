@@ -7,7 +7,7 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { createIbniLink, IBNI_FIELDS, ibniSnapshot, parsePrepareOutput } from "../lib/ibni-link.mjs";
+import { createIbniLink, IBNI_FIELDS, ibniSnapshot, parseWorkspaceOutput } from "../lib/ibni-link.mjs";
 import { runTrack } from "../lib/run-track.mjs";
 import { tempDir } from "./helpers.mjs";
 
@@ -50,10 +50,10 @@ test("the ibni fields hares reads exist in prepare, list, info and stats output"
   const prepareText = execFileSync(process.execPath, [ibniEntry, "prepare", "--slug", "hares contract"], { cwd: control, env, encoding: "utf8" });
   const prepared = JSON.parse(prepareText);
   for (const field of IBNI_FIELDS.prepare) assert.ok(hasField(prepared, field), `prepare prints ${field}`);
-  assert.deepEqual(parsePrepareOutput(`output:\n${prepareText}\n`, worktrees), {
-    sessionId: prepared.sessionId, worktreePath: prepared.worktreePath, branch: prepared.branch,
+  assert.deepEqual(parseWorkspaceOutput(`output:\n${prepareText}\n`, worktrees), {
+    operation: "prepare", sessionId: prepared.sessionId, worktreePath: prepared.worktreePath, branch: prepared.branch,
   });
-  assert.equal(parsePrepareOutput(prepareText, path.join(worktrees, "elsewhere")), null, "a worktree outside the root is not linked");
+  assert.equal(parseWorkspaceOutput(prepareText, path.join(worktrees, "elsewhere")), null, "a worktree outside the root is not linked");
 
   const listed = ibni("list");
   const entry = listed.workspaces.find((workspace) => workspace.sessionId === prepared.sessionId);

@@ -130,9 +130,11 @@ The app is built for a phone first, and the same changes apply on a desktop:
 
 ### A workflow run's progress
 
-A session running a mexxi workflow, such as `/wettaq`, can work for an hour, and its messages don't say how far it has got. So a session whose folder is inside an `ibni` worktree shows six steps: prepared, started green, built, checked, published and CI green. They show on its **Now** row and under its header. Tap them for each step's time, the branch, the worktree, the development server's port, the last verify, the commit the evidence is for, the pull request and CI.
+A session running a mexxi workflow, such as `/wettaq`, can work for an hour, and its messages don't say how far it has got. So a session working in an `ibni` workspace shows six steps: prepared, started green, built, checked, published and CI green. They show on its **Now** row and under its header. Tap them for each step's time, the branch, the worktree, the development server's port, the last verify, the commit the evidence is for, the pull request and CI.
 
-The steps come from `ibni info` and `ibni stats`, the run's own record, never from what the session writes. ħares reads them each minute and whenever a session changes. Any other session shows no steps.
+A session usually starts in the repository's checkout and works in its worktree by full paths, so herdr reports the checkout as its folder. ħares therefore finds the workspace in the session's transcript, from the JSON that `ibni prepare` or `ibni adopt` printed. Only a call that ran one of them counts, and only for a worktree under `paths.worktreeRoot`. A later prepare or adopt in the same session replaces the link. ħares keeps the link in its database, so it survives a restart. A session that never ran either command is matched by its folder, as before.
+
+The steps come from `ibni info` and `ibni stats`, the run's own record, never from what the session writes. ħares reads them each minute and whenever a session changes. The worktree's branch also links the session to its pull request, so readiness reads the same record. Any other session shows no steps.
 
 ## Answer a session
 
@@ -152,9 +154,26 @@ A call too long to show in full on a phone gets no Allow button. The card says s
 
 A session that isn't waiting on a question takes a message. The box grows as you write, up to seven lines, and the expand button opens a full-screen editor for longer text. Enter starts a new line, and **Send** sends it. On a keyboard, Control or Command with Enter sends it too.
 
-A pasted message arrives as you wrote it, line breaks and all. herdr pastes it into Claude Code as one block and then presses Enter. That was checked against herdr 0.9.5 in a throwaway workspace with 10,000 characters, emoji and curly quotes. ħares drops control characters other than tabs and line breaks first, because an Escape inside the text would end the paste early.
+A pasted message arrives as you wrote it, line breaks and all. It goes into Claude Code as one bracketed paste, followed by Enter. ħares drops control characters other than tabs and line breaks first, because an Escape inside the text would end the paste early.
+
+A session ħares started has a name in herdr. While herdr calls it active, ħares sends the message with herdr's `agent.prompt`, by that name. Any other session gets the same paste typed into its pane with `pane.send_text`, then Enter. That covers a session you started by hand, and a session still on the task it was started with. Either way, ħares first checks that the session is the one you saw and is not waiting on a question.
 
 A message can be up to `hares.limits.inputMaxChars` characters, 20,000 by default. A longer one is refused with its length and the limit. When herdr refuses a message, the box shows that as an error with herdr's reason, and your text stays in the box. A lost connection shows only as the header's strip.
+
+#### What herdr accepts
+
+Without these checks, a message to a session ħares started with a task failed with "agent … is not an active named agent". The table records what herdr 0.9.5 (protocol 22) does. It was tested in a separate herdr session, with a stand-in for Claude Code that logs each byte it receives. No real pane and no real `~/.claude` were touched.
+
+| What was sent | What herdr did |
+| --- | --- |
+| `agent.prompt` to an agent herdr found itself, by pane id or by a name given later | Accepted, as one bracketed paste, then Enter |
+| `agent.prompt` to an agent started with `agent.start`, while it is still on its first task | Refused with `agent_not_ready`, by its name and by its pane id: herdr keeps the launch pending until the agent first goes idle |
+| `agent.prompt` to that agent once its first turn ends | Accepted by pane id; herdr has dropped its name |
+| `pane.send_text` with paste markers, then `pane.send_keys` Enter, to any agent, pending or not | Every byte passed through: line breaks, 12,000 characters, emoji and curly quotes arrived whole, as one message |
+| `pane.send_keys` to a pending launch | Accepted, so answering questions and permissions works for every session |
+| `agent.prompt` to an agent waiting on a question | Refused with `agent_blocked`; ħares never sends then |
+
+The test fake herdr refuses `agent.prompt` the same way, so a test catches a return to the old route.
 
 ### The stale-state refusal
 

@@ -100,22 +100,52 @@ function passes(gate) {
   };
 }
 
-/** The workspace `ibni prepare` printed, from the text of a tool result, or null. */
-export function parsePrepareOutput(text, worktreeRoot) {
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start === -1 || end <= start) return null;
-  let value;
-  try {
-    value = JSON.parse(text.slice(start, end + 1));
-  } catch {
-    return null;
+/** The commands whose JSON names the workspace a session goes on to work in. */
+const SETS_UP_WORKSPACE = new Set(["prepare", "adopt"]);
+
+/** The JSON object that opens at `start`, read to its matching brace (braces inside strings don't count), or null. */
+function objectAt(text, start) {
+  let depth = 0;
+  let inString = false;
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
+    if (inString) {
+      if (char === "\\") index += 1;
+      else if (char === '"') inString = false;
+    } else if (char === '"') {
+      inString = true;
+    } else if (char === "{") {
+      depth += 1;
+    } else if (char === "}" && --depth === 0) {
+      try {
+        return JSON.parse(text.slice(start, index + 1));
+      } catch {
+        return null;
+      }
+    }
   }
-  const { sessionId, worktreePath, branch } = value ?? {};
-  if (value?.operation !== "prepare" || typeof sessionId !== "string" || typeof worktreePath !== "string" || typeof branch !== "string") return null;
-  // A path outside the worktree root is not one hares should work with.
-  if (!path.resolve(worktreePath).startsWith(`${path.resolve(worktreeRoot)}${path.sep}`)) return null;
-  return { sessionId, worktreePath, branch };
+  return null;
+}
+
+/**
+ * The workspace `ibni prepare` or `ibni adopt` printed, from the text of a tool result, or null. The result may
+ * wrap ibni's JSON in other text (a script's log lines, a shell's notices), so each object in it is tried in turn.
+ * An adopt of a merged pull request names no workspace and links nothing.
+ */
+export function parseWorkspaceOutput(text, worktreeRoot) {
+  const source = String(text ?? "");
+  // Most results carry no such JSON; this saves trying every brace in a long one.
+  if (typeof worktreeRoot !== "string" || !worktreeRoot || !/"operation"\s*:\s*"(?:prepare|adopt)"/.test(source)) return null;
+  for (let start = source.indexOf("{"); start !== -1; start = source.indexOf("{", start + 1)) {
+    const value = objectAt(source, start);
+    if (!value || !SETS_UP_WORKSPACE.has(value.operation)) continue;
+    const { operation, sessionId, worktreePath, branch } = value;
+    if (typeof sessionId !== "string" || !sessionId || typeof worktreePath !== "string" || typeof branch !== "string") continue;
+    // A path outside the worktree root is not one hares should work with.
+    if (!path.resolve(worktreePath).startsWith(`${path.resolve(worktreeRoot)}${path.sep}`)) continue;
+    return { operation, sessionId, worktreePath, branch };
+  }
+  return null;
 }
 
 /** @param {{ command?: string[], timeoutMs?: number }} [options] `command` lets the contract test run the repo's own ibni. */

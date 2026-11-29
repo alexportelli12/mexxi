@@ -312,7 +312,7 @@ test("a session that waits takes a reply through the old input route, and stop e
   const id = (await startRun(server, { action: "build", task: "add a flag" })).json.run.id;
   await launched(server, id);
   assert.equal((await request(server, "POST", `/api/runs/${id}/input`, { body: { text: "Default to off." } })).status, 200);
-  assert.ok(fake.writes().some((entry) => entry.params.text === "Default to off."));
+  assert.deepEqual(fake.steers(), ["Default to off."]);
   const stopped = await request(server, "POST", `/api/runs/${id}/stop`, { body: { confirm: true } });
   assert.equal(stopped.json.run.status, "stopped");
   assert.equal(fake.state.agents.length, 0, "the pane is closed");

@@ -51,9 +51,9 @@ function workspaceStoreFor(store) {
  * synchronously. It is also readiness.mjs's store interface: sessionForPr, sessionFacts,
  * gateAcceptance and acceptGateChange, over store.mjs and the session service.
  *
- * sessionFacts carries ibni's snapshot of the workspace a session works in (the worktree its folder is in),
- * read through ibni-link.mjs on each refresh, for the sessions linked to a pull request: readiness's
- * reviewed-head and review-findings-closed checks read it. `ibni` is injected by tests.
+ * sessionFacts carries ibni's snapshot of the workspace a session works in, read through ibni-link.mjs on each
+ * refresh, for the sessions linked to a pull request: readiness's reviewed-head and review-findings-closed checks
+ * read it. `ibni` is injected by tests.
  */
 export function createLinkIndex({ sessions, store, approvals, settings, ibni = createIbniLink(), log = () => {} }) {
   const links = new Map();
@@ -86,8 +86,21 @@ export function createLinkIndex({ sessions, store, approvals, settings, ibni = c
   }
 
   /**
-   * From the ibni workspace whose worktree holds a session's folder: the run track the app draws for every such
-   * session (a mexxi run), and ibni's snapshot for one linked to a pull request, which readiness reads.
+   * The ibni workspace a session works in: the one its transcript shows it set up with `ibni prepare` or `ibni adopt`
+   * (kept in the store by the session service), else the one whose worktree holds the folder herdr reports. herdr
+   * reports where Claude Code started, usually the checkout, so the folder alone rarely finds it. Only a workspace
+   * `ibni list` still has counts, so a workspace cleaned up after its merge links nothing.
+   */
+  function workspaceOf(session, workspaces) {
+    const known = workspaces.filter((entry) => typeof entry?.worktreePath === "string" && typeof entry.sessionId === "string");
+    const linked = store.sessionWorkspace(session.id);
+    const set = linked && known.find((entry) => entry.sessionId === linked.sessionId && entry.worktreePath === linked.worktreePath);
+    return set ?? known.find((entry) => session.cwd === entry.worktreePath || session.cwd.startsWith(entry.worktreePath + path.sep)) ?? null;
+  }
+
+  /**
+   * From the ibni workspace a session works in (workspaceOf): the run track the app draws for every such session
+   * (a mexxi run), and ibni's snapshot for one linked to a pull request, which readiness reads.
    */
   async function ibniFor(list) {
     const found = new Map();
@@ -108,8 +121,7 @@ export function createLinkIndex({ sessions, store, approvals, settings, ibni = c
         continue;
       }
       for (const session of group) {
-        const workspace = workspaces.find((entry) => typeof entry?.worktreePath === "string" && typeof entry.sessionId === "string"
-          && (session.cwd === entry.worktreePath || session.cwd.startsWith(entry.worktreePath + path.sep)));
+        const workspace = workspaceOf(session, workspaces);
         if (!workspace) continue;
         const linkedToPull = Boolean(links.get(session.id)?.pull);
         try {

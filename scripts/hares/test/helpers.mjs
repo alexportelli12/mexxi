@@ -65,8 +65,9 @@ const FAST = { debounceMs: 5, backoff: { minMs: 5, maxMs: 20 } };
 /**
  * Makes the fake herdr behave like herdr with Claude Code in it: each agent start runs fake-host.mjs
  * (the fake claude) with the start's arguments, which writes the session's transcript under `home`,
- * and adds the new pane as a Claude agent in `status`; each agent prompt (a steer) appends the
- * text to that transcript as the person's message. Returns the reports of every start.
+ * and adds the new pane as a Claude agent in `status`, under the start's name; a start with a task stays a
+ * pending launch, as herdr keeps one through its first turn. Each steer (an agent prompt, or a message pasted
+ * into the pane) appends the text to that transcript as the person's message. Returns the reports of every start.
  */
 export function armFakeClaude(fake, { home, cwd, scenario = "asks", status = "idle" }) {
   const scenarioFile = path.isAbsolute(scenario) ? scenario : path.join(fixturesDir, "fake-claude", `${scenario}.json`);
@@ -80,21 +81,33 @@ export function armFakeClaude(fake, { home, cwd, scenario = "asks", status = "id
     const report = JSON.parse(readFileSync(reportFile, "utf8"));
     starts.push(report);
     terminal += 1;
-    state.agents.push(claudeAgent({ paneId: params.pane_id, terminalId: `term_fake_${terminal}`, sessionId, status, seq: 1, cwd, workspaceId: params.pane_id.split(":")[0], title: "" }));
+    state.agents.push(claudeAgent({
+      paneId: params.pane_id, terminalId: `term_fake_${terminal}`, sessionId, status, seq: 1, cwd, workspaceId: params.pane_id.split(":")[0], title: "",
+      name: params.name, launchPending: (params.args ?? []).length > 0,
+    }));
     fake.afterNext(WRITE.agentStart, onStart);
+  };
+  const said = (agent, text) => {
+    const report = starts.find((entry) => entry.sessionId === agent?.agent_session?.value);
+    if (!report) return;
+    const entry = { isSidechain: false, sessionId: report.sessionId, cwd, timestamp: new Date().toISOString(), type: "user", message: { role: "user", content: text } };
+    writeFileSync(report.transcript, `${JSON.stringify(entry)}\n`, { flag: "a" });
   };
   const onPrompt = (state) => {
     const { params } = fake.requests.findLast((entry) => entry.method === WRITE.agentPrompt);
-    const agent = state.agents.find((candidate) => candidate.pane_id === params.target);
-    const report = starts.find((entry) => entry.sessionId === agent?.agent_session?.value);
-    if (report) {
-      const entry = { isSidechain: false, sessionId: report.sessionId, cwd, timestamp: new Date().toISOString(), type: "user", message: { role: "user", content: params.text } };
-      writeFileSync(report.transcript, `${JSON.stringify(entry)}\n`, { flag: "a" });
-    }
+    said(state.agents.find((candidate) => candidate.name === params.target || candidate.pane_id === params.target), params.text);
     fake.afterNext(WRITE.agentPrompt, onPrompt);
+  };
+  // A steer pasted into the pane: the text between the bracketed-paste markers is the message.
+  const onPaste = (state) => {
+    const { params } = fake.requests.findLast((entry) => entry.method === WRITE.paneSendText);
+    const pasted = /^\x1b\[200~([\s\S]*)\x1b\[201~$/.exec(params.text ?? "");
+    if (pasted) said(state.agents.find((candidate) => candidate.pane_id === params.pane_id), pasted[1]);
+    fake.afterNext(WRITE.paneSendText, onPaste);
   };
   fake.afterNext(WRITE.agentStart, onStart);
   fake.afterNext(WRITE.agentPrompt, onPrompt);
+  fake.afterNext(WRITE.paneSendText, onPaste);
   return { starts };
 }
 

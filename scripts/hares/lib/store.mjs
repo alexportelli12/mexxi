@@ -16,7 +16,8 @@ export const DEFAULT_NOTIFICATION_EVENTS = { asks: true, finishes: true, mainRed
 // version 4 the content a file tool would write, version 5 what a run waits on and its ibni snapshot,
 // version 6 a person's acceptance of a pull request's gate-weakening changes (decision 0027),
 // version 7 the herdr era (sessions ħares starts, renames, hook-fed approvals, notification
-// settings, gate acceptances keyed by pull request), version 8 the 90-day audit retention.
+// settings, gate acceptances keyed by pull request), version 8 the 90-day audit retention, version 9 the
+// ibni workspace each session set up.
 const MIGRATIONS = [
   `CREATE TABLE runs (
      id TEXT PRIMARY KEY, repo TEXT NOT NULL, action TEXT NOT NULL, task TEXT NOT NULL, status TEXT NOT NULL,
@@ -110,6 +111,11 @@ const MIGRATIONS = [
    CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit
      WHEN OLD.at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${AUDIT_RETENTION_DAYS} days')
      BEGIN SELECT RAISE(ABORT, 'audit is append-only: rows are kept for ${AUDIT_RETENTION_DAYS} days'); END;`,
+  // Version 9: the ibni workspace a Claude session set up last, from the JSON `ibni prepare` or `ibni adopt` printed
+  // in its transcript. One row per session; a later prepare or adopt replaces it.
+  `CREATE TABLE IF NOT EXISTS session_workspaces (
+     session_id TEXT PRIMARY KEY, ibni_session_id TEXT NOT NULL, worktree_path TEXT NOT NULL, branch TEXT NOT NULL, at TEXT NOT NULL
+   );`,
 ];
 
 const RUN_COLUMNS = {
@@ -214,6 +220,10 @@ export function openStore(file, { now = () => new Date() } = {}) {
     setName: db.prepare(`INSERT INTO session_names (session_id, title, by, at) VALUES (?, ?, ?, ?)
                          ON CONFLICT (session_id) DO UPDATE SET title = excluded.title, by = excluded.by, at = excluded.at`),
     getName: db.prepare("SELECT * FROM session_names WHERE session_id = ?"),
+    setWorkspace: db.prepare(`INSERT INTO session_workspaces (session_id, ibni_session_id, worktree_path, branch, at) VALUES (?, ?, ?, ?, ?)
+                              ON CONFLICT (session_id) DO UPDATE SET ibni_session_id = excluded.ibni_session_id,
+                              worktree_path = excluded.worktree_path, branch = excluded.branch, at = excluded.at`),
+    getWorkspace: db.prepare("SELECT * FROM session_workspaces WHERE session_id = ?"),
     getPrefs: db.prepare("SELECT * FROM notification_prefs WHERE identity = ?"),
     savePrefs: db.prepare(`INSERT INTO notification_prefs (identity, events, quiet_start, quiet_end, tz, updated_at) VALUES (?, ?, ?, ?, ?, ?)
                            ON CONFLICT (identity) DO UPDATE SET events = excluded.events, quiet_start = excluded.quiet_start,
@@ -382,6 +392,17 @@ export function openStore(file, { now = () => new Date() } = {}) {
       statements.setName.run(sessionId, cleanText(title, 200), cleanText(by, 200), stamp());
     },
     sessionName: (sessionId) => statements.getName.get(sessionId)?.title ?? null,
+
+    // --- The ibni workspace a session set up last ({sessionId, worktreePath, branch}: ibni's names), by Claude session id.
+    setSessionWorkspace(sessionId, { sessionId: ibniSessionId, worktreePath, branch }) {
+      const current = statements.getWorkspace.get(sessionId);
+      if (current?.ibni_session_id === ibniSessionId && current.worktree_path === worktreePath && current.branch === branch) return;
+      statements.setWorkspace.run(sessionId, ibniSessionId, worktreePath, branch, stamp());
+    },
+    sessionWorkspace(sessionId) {
+      const row = statements.getWorkspace.get(sessionId);
+      return row ? { sessionId: row.ibni_session_id, worktreePath: row.worktree_path, branch: row.branch } : null;
+    },
 
     // --- Notification settings per identity, and pushes held during quiet hours.
     notificationPrefs(identity) {

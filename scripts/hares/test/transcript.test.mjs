@@ -150,3 +150,53 @@ test("a fixture copied into a project folder is located by session id and read w
   const found = locateTranscript({ sessionId: SESSION, home });
   assert.equal(openTail(found).read().length, fixtureEntries().length);
 });
+
+// --- The ibni workspace a session set up --------------------------------------------------------------------------
+const ROOT = "/home/me/.local/share/mexxi/worktrees";
+const PREPARED = { operation: "prepare", sessionId: "ibni-1", worktreePath: `${ROOT}/app-1f/fix-login`, branch: "agent/fix-login", ports: { first: 4450, last: 4459 } };
+const ADOPTED = { operation: "adopt", sessionId: "ibni-2", worktreePath: `${ROOT}/app-1f/fix-login-2`, branch: "agent/fix-login", pr: { state: "OPEN" } };
+let callNumber = 0;
+/** One tool call and its result, as Claude Code writes them to the transcript. */
+function call(name, input, content, { isError = false } = {}) {
+  const id = `toolu_ibni_${++callNumber}`;
+  return [
+    { type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name, input }] } },
+    { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, ...(isError ? { is_error: true } : {}) }] } },
+  ];
+}
+const workspaceOf = (entries) => {
+  const folder = new TranscriptFolder({ worktreeRoot: ROOT });
+  for (const entry of entries) folder.push(entry);
+  return folder.workspace;
+};
+const linked = (value) => ({ operation: value.operation, sessionId: value.sessionId, worktreePath: value.worktreePath, branch: value.branch });
+
+// Break caught: issue #89. A session started in the checkout that works in an ibni worktree by full paths was never
+// tied to it, so its run track never showed; the transcript's prepare or adopt output is the evidence.
+test("a session's workspace is the one ibni prepare or adopt printed, from a Bash command or from a script's output", () => {
+  assert.deepEqual(workspaceOf(call("Bash", { command: "ibni prepare --slug fix-login" }, JSON.stringify(PREPARED))), linked(PREPARED));
+  // A script returns ibni's JSON among its own log lines, and a block list rather than a string.
+  const scripted = call("REPL", { code: "const out = await $`ibni adopt --pr 7`.text(); out" }, [{ type: "text", text: `started {x}\n${JSON.stringify(ADOPTED, null, 2)}\ndone` }]);
+  assert.deepEqual(workspaceOf(scripted), linked(ADOPTED));
+});
+
+// Break caught: a stale link, the track following the first workspace after the session moved on to a new one.
+test("a later prepare or adopt replaces the workspace, and an adopt of a merged pull request keeps the one before", () => {
+  const prepare = call("Bash", { command: "ibni prepare --slug fix-login" }, JSON.stringify(PREPARED));
+  const adopt = call("Bash", { command: "ibni adopt --pr 7" }, JSON.stringify(ADOPTED));
+  assert.deepEqual(workspaceOf([...prepare, ...adopt]), linked(ADOPTED));
+  const merged = call("Bash", { command: "ibni adopt --pr 7" }, JSON.stringify({ operation: "adopt", merged: true, adopted: false, worktreePath: null }));
+  assert.deepEqual(workspaceOf([...prepare, ...merged]), linked(PREPARED));
+});
+
+// Break caught: any text that looks like ibni's JSON (a file read, a failed run, a worktree elsewhere) links a session
+// to a run it never set up, and readiness then judges its pull request by that run's record.
+test("ibni's JSON links nothing unless a call that ran ibni prepare or adopt returned it, without error, for a worktree under the root", () => {
+  assert.equal(workspaceOf(call("Read", { file_path: "/tmp/prepare.json" }, JSON.stringify(PREPARED))), null);
+  assert.equal(workspaceOf(call("Bash", { command: "ibni prepare --slug x" }, JSON.stringify(PREPARED), { isError: true })), null);
+  assert.equal(workspaceOf(call("Bash", { command: "ibni prepare --slug x" }, JSON.stringify({ ...PREPARED, worktreePath: "/tmp/elsewhere/fix" }))), null);
+  assert.equal(workspaceOf(call("Bash", { command: "ibni prepare --slug x" }, "fatal: not a git repository")), null);
+  const unrooted = new TranscriptFolder();
+  for (const entry of call("Bash", { command: "ibni prepare --slug x" }, JSON.stringify(PREPARED))) unrooted.push(entry);
+  assert.equal(unrooted.workspace, null, "without a worktree root nothing links");
+});

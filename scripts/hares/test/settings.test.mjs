@@ -81,7 +81,7 @@ test("segwi's data still moves to mexxi/hares when only the hook's pending folde
 
 test("the store versions its schema and keeps run ids, event sequences and client ids unique", () => {
   const store = openStore(":memory:");
-  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 8);
+  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 9);
   store.createRun({ id: "r1", repo: "a", action: "ask", task: "t", clientId: "c1" });
   assert.throws(() => store.createRun({ id: "r2", repo: "a", action: "ask", task: "t", clientId: "c1" }));
   const first = store.addEvent("r1", "text", { text: "a" });
@@ -100,7 +100,7 @@ test("a version 4 database gains waitingOn, the ibni snapshot and gate acceptanc
   old.close();
   const store = openStore(file);
   t.after(() => store.close());
-  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 8);
+  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 9);
   assert.equal(store.getRun("r1").waitingOn, null);
   const updated = store.updateRun("r1", { waitingOn: "Waiting on npm run verify", snapshot: { steps: [{ step: "prepare", outcome: "succeeded" }] } });
   assert.deepEqual([updated.waitingOn, updated.snapshot], ["Waiting on npm run verify", { steps: [{ step: "prepare", outcome: "succeeded" }] }]);

@@ -201,7 +201,7 @@ test("steering an idle session that shows a dialog is refused; a plain idle sess
   assert.deepEqual(box.fake.writes(), []);
   box.fake.state.screens[PANE] = liveText("idle-prompt.live-redacted.txt");
   await box.service.steer(SESSION, { text: "carry on", expect: idle }, { origin: "mcp" });
-  assert.deepEqual(box.fake.writes(), [{ method: WRITE.agentPrompt, params: { target: PANE, text: "carry on" } }]);
+  assert.deepEqual(box.fake.steers(), ["carry on"]);
 });
 
 test("raw keys and Esc come only from the web app, and only the terminal row's keys", async (t) => {

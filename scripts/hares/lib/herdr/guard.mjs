@@ -41,15 +41,26 @@ export class StaleStateError extends HttpError {
 const squash = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
 
 /**
- * A message as herdr should paste it. herdr wraps it in bracketed paste and Enter, and passes every byte through
- * (proved live with herdr 0.9.5: line breaks, 10,000 characters, emoji and smart quotes arrive whole), so the line
- * breaks stay. What goes: a carriage return becomes a line break, and every other control character but the tab
- * is dropped, because an Esc in the text would end the paste early and the rest would arrive as keys.
+ * A message as it should be pasted. Both ways ħares sends one wrap it in bracketed paste, and herdr passes every
+ * byte through (proved live with herdr 0.9.5: line breaks, 12,000 characters, emoji and smart quotes arrive whole),
+ * so the line breaks stay. What goes: a carriage return becomes a line break, and every other control character
+ * but the tab is dropped, because an Esc in the text would end the paste early and the rest would arrive as keys.
  */
 export function pasteSafe(text) {
   // eslint-disable-next-line no-control-regex
   return String(text).replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
 }
+const PASTE_START = "\x1b[200~";
+const PASTE_END = "\x1b[201~";
+
+/**
+ * Whether herdr's agent.prompt takes this agent. herdr 0.9.5 accepts it only for an agent it calls active: a name
+ * given at agent.start is refused with agent_not_ready ("is not an active named agent") while that launch is still
+ * pending, which lasts as long as the first turn of a session started with a task. Such a launch, and any agent
+ * without a name, gets the message through the pane instead (docs/hares.md, "What herdr accepts").
+ */
+const promptable = (agent) => typeof agent.name === "string" && agent.name !== "" && agent.launch_pending !== true;
+
 /** The fewest characters of a long typed answer the row must show before Enter goes. */
 const TYPED_PREFIX_MIN = 20;
 
@@ -147,13 +158,23 @@ export function createGuard({ socket, request = herdrRequest, write = herdrWrite
       return { ok: true };
     },
 
-    /** Steer a session that is not waiting on a form: herdr types the message and submits it. */
+    /**
+     * Steer a session that is not waiting on a form. A named, active agent gets herdr's agent.prompt by its name;
+     * any other agent gets the message pasted into its pane, then Enter, as agent.prompt itself does it, so Claude
+     * Code receives it as one message with its line breaks.
+     */
     async steer({ paneId, expect, text }) {
       if (typeof text !== "string" || pasteSafe(text).trim() === "") throw new HttpError(400, "The message must not be empty");
       if (expect?.status === "blocked") throw new StaleStateError("blocked", "The session is waiting on a question; answer it instead");
-      await preflight(paneId, expect);
+      const agent = await preflight(paneId, expect);
+      const message = pasteSafe(text);
       try {
-        await send("agent.prompt", { target: paneId, text: pasteSafe(text) });
+        if (promptable(agent)) {
+          await send("agent.prompt", { target: agent.name, text: message });
+        } else {
+          await send("pane.send_text", { pane_id: paneId, text: `${PASTE_START}${message}${PASTE_END}` });
+          await send("pane.send_keys", { pane_id: paneId, keys: ["enter"] });
+        }
       } catch (error) {
         // herdr's refusal in its own words, as a refusal (502), so the app shows it as an error and keeps the text.
         if (error instanceof HerdrError) throw new HttpError(502, `herdr didn't accept the message: ${error.message}`);
