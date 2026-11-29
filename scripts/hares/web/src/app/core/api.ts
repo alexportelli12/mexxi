@@ -14,7 +14,7 @@ import type {
  *   GET  /api/repos                       -> { repos: RepoInfo[] }
  *   GET  /api/github-tokens               -> GithubTokens
  *   GET  /api/extensions                  -> { extensions: Extension[] }
- *   GET  /api/sessions                    -> { sessions: Session[] }   every Claude Code session, newest activity first
+ *   GET  /api/sessions                    -> { sessions: Session[] }   every live Claude Code session and, for a day, the finished ones not removed; newest activity first
  *   GET  /api/sessions/:id                -> { session: SessionDetail } :id is a session id or a launch id
  *   GET  /api/sessions/:id/screen         -> { screen: Screen }        the terminal as plain text, with the expect to send back
  *   GET  /api/questions                   -> { questions: Pending[] }  the queue: every pending question or permission, oldest first
@@ -38,6 +38,9 @@ import type {
  *   POST /api/sessions/:id/end            body { confirm: true, expect: Expect }     -> { session: Session }
  *   POST /api/sessions/:id/resume         body { prompt?: string }                   -> { session: { id: string } }   a new pane running the same session
  *   POST /api/sessions/:id/rename         body { title: string }                     -> { session: Session }
+ *   POST /api/sessions/:id/remove         body {}   -> { id: string, leftoverClosed: boolean }   a finished session leaves Now; its transcript and activity stay,
+ *                                         and the shell its pane left behind closes when this app made that pane
+ *   POST /api/sessions/clear-finished     body {}   -> { removed: number, leftoversClosed: number }   removes every finished session Now lists
  *   POST /api/approvals/:id               :id is a Pending id of kind permission, plan or trust
  *        body { decision: "once" | "always" | "deny", expect: Expect, reason?: string,
  *               rule?: string, confirm?: true }
@@ -170,6 +173,15 @@ export class ApiService {
 
   rename(sessionId: string, title: string): Promise<unknown> {
     return this.call('POST', `/api/sessions/${ApiService.id(sessionId)}/rename`, { title });
+  }
+
+  /** Takes a finished session off Now; nothing of it is deleted. */
+  remove(sessionId: string): Promise<{ id: string; leftoverClosed: boolean }> {
+    return this.call('POST', `/api/sessions/${ApiService.id(sessionId)}/remove`, {});
+  }
+
+  clearFinished(): Promise<{ removed: number; leftoversClosed: number }> {
+    return this.call('POST', '/api/sessions/clear-finished', {});
   }
 
   /** Approve once, deny, or always allow; "always" must carry confirm and the rule text the person saw. */

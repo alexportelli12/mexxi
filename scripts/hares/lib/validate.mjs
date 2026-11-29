@@ -100,6 +100,8 @@ export function schemas(settings) {
     end: z.strictObject({ confirm: z.literal(true), expect }),
     resume: z.strictObject({ prompt: z.string().min(1).max(limits.inputMaxChars).optional() }),
     rename: z.strictObject({ title: z.string().min(1).max(200) }),
+    removeSession: z.strictObject({}),
+    clearFinished: z.strictObject({}),
     sessionList: z.strictObject({}),
     notificationPrefs: z.strictObject({
       events: z.strictObject({ asks: z.boolean(), finishes: z.boolean(), mainRed: z.boolean(), prReady: z.boolean(), newBump: z.boolean() }),

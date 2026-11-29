@@ -280,6 +280,27 @@ export function createGuard({ socket, request = herdrRequest, write = herdrWrite
     },
 
     /**
+     * Close the shell a finished session left behind. agent.start types the agent into a tab's shell, so when the
+     * agent exits, herdr drops it from agent.list but the pane stays open at a shell prompt (seen live on herdr 0.9.5).
+     * Only a pane ħares made is closed: it must still be in the ħares workspace, on the terminal ħares saw the agent
+     * in, with no agent running in it. Anything else is left alone. Returns {closed: true} or {closed: false, reason}.
+     */
+    async closeLeftover({ paneId, terminalId }) {
+      if (typeof paneId !== "string" || !paneId || typeof terminalId !== "string" || !terminalId) return { closed: false, reason: "unknown_pane" };
+      await checkProtocol();
+      const { snapshot } = await read("session.snapshot", {});
+      const pane = (snapshot?.panes ?? []).find((candidate) => candidate.pane_id === paneId);
+      if (!pane) return { closed: false, reason: "pane_gone" };
+      const owned = store.get();
+      const workspace = (snapshot?.workspaces ?? []).find((candidate) => candidate.workspace_id === pane.workspace_id);
+      if (!owned || pane.workspace_id !== owned || workspace?.label !== OWNED_WORKSPACE_LABEL) return { closed: false, reason: "not_hares_workspace" };
+      if (pane.terminal_id !== terminalId) return { closed: false, reason: "terminal_changed" };
+      if (pane.agent || (snapshot?.agents ?? []).some((agent) => agent.pane_id === paneId)) return { closed: false, reason: "agent_running" };
+      await send("pane.close", { pane_id: paneId });
+      return { closed: true };
+    },
+
+    /**
      * Start an agent (Claude unless `kind` names one of SESSION_AGENTS) in a new tab of the ħares-owned
      * workspace (created once, labelled "ħares"). Never splits a pane the person has open. Returns
      * {paneId, workspaceId, name, state: "started"|"needs_trust", argv?}.

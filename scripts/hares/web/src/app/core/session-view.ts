@@ -4,15 +4,18 @@ import { brand, numberWord, sessionsPhrase } from '../words';
 /** Which of the three groups a status counts in: only blocked waits on you. */
 export const phaseOf = (status: SessionStatus): Phase => (status === 'blocked' ? 'waiting' : status === 'working' ? 'working' : 'idle');
 
+/** A session whose pane is gone. It is listed under Finished, never in a group the status bar counts. */
+export const isFinished = (session: Pick<Session, 'alive' | 'endedBy'>): boolean => !session.alive && Boolean(session.endedBy);
+
 export interface Counts {
   waiting: number;
   working: number;
   idle: number;
 }
 
-export function countPhases(sessions: readonly Pick<Session, 'status' | 'alive'>[]): Counts {
+export function countPhases(sessions: readonly Pick<Session, 'status' | 'alive' | 'endedBy'>[]): Counts {
   const counts: Counts = { waiting: 0, working: 0, idle: 0 };
-  for (const session of sessions) counts[phaseOf(session.status)] += 1;
+  for (const session of sessions) if (!isFinished(session)) counts[phaseOf(session.status)] += 1;
   return counts;
 }
 
@@ -86,17 +89,23 @@ export function longAge(iso: string, now: number): string {
   return hours < 48 ? `${hours} h` : `${Math.floor(hours / 24)} days`;
 }
 
-/** The one word under a session's title. Colour comes with it, never instead of it. */
 /** What a request about a session says the person saw: sent back so the server can refuse if it moved. */
 export const expectOf = (session: Pick<Session, 'id' | 'terminalId' | 'status' | 'seq'>): Expect => ({ terminalId: session.terminalId, sessionId: session.id, status: session.status, seq: session.seq });
 
-export function stateWord(session: Pick<Session, 'status' | 'alive' | 'waitingOn'>): string {
-  if (!session.alive) return 'Finished';
+/**
+ * The words under a session's title. Colour comes with them, never instead of them. "Finished" means its pane is
+ * gone, "Ended" that you ended it here; a live session at the prompt is ready for your next message.
+ */
+export function stateWord(session: Pick<Session, 'status' | 'alive' | 'waitingOn' | 'endedBy'>): string {
+  if (!session.alive) {
+    if (session.endedBy === 'app') return 'Ended';
+    if (session.endedBy === 'failed') return 'Couldn’t start';
+    return session.endedBy === 'gone' ? 'Finished' : 'Starting';
+  }
   switch (session.status) {
     case 'blocked': return session.waitingOn === 'permission' ? 'Needs your approval' : 'Waiting for you';
     case 'working': return 'Working';
-    case 'done': return 'Finished';
-    case 'idle': return 'Idle';
+    case 'idle': case 'done': return 'Ready for your next message';
     default: return 'Unknown';
   }
 }
@@ -105,6 +114,15 @@ export function stateWord(session: Pick<Session, 'status' | 'alive' | 'waitingOn
 export function sortSessions<T extends Pick<Session, 'status' | 'lastActivityAt'>>(sessions: readonly T[]): T[] {
   const rank: Record<Phase, number> = { waiting: 0, working: 1, idle: 2 };
   return [...sessions].sort((a, b) => rank[phaseOf(a.status)] - rank[phaseOf(b.status)] || Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt));
+}
+
+/** The Finished group's toggle: "3 finished in the last 24 hours", the window the server keeps them on Now. */
+export const finishedPhrase = (n: number): string => `${n} finished in the last 24 hours`;
+
+/** Finished sessions, the most recently finished first. */
+export function sortFinished<T extends Pick<Session, 'endedAt' | 'lastActivityAt'>>(sessions: readonly T[]): T[] {
+  const at = (session: T): number => Date.parse(session.endedAt ?? session.lastActivityAt);
+  return [...sessions].sort((a, b) => at(b) - at(a));
 }
 
 /** "17:21", in the viewer's own time. */

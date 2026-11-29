@@ -113,7 +113,7 @@ The hook **records and never decides**. When Claude Code asks a question, asks f
 
 A session can work for an hour, so the app shows only what you need to act on unless you ask for more.
 
-- **Now** opens first. It lists the sessions waiting on you, oldest first, with one card each. With several waiting it shows "1 of 3" and moves to the next as you answer. With none waiting it says so. When ħares can't reach herdr, it says that instead, so a quiet screen never means a broken connection.
+- **Now** opens first. It lists the sessions waiting on you, oldest first, with one card each. With several waiting it shows "1 of 3" and moves to the next as you answer. With none waiting it says so. When ħares can't reach herdr, it says that instead, so a quiet screen never means a broken connection. Below the cards, Now lists what is running, grouped as waiting, working and idle. Sessions that have finished sit in a collapsed group under them, as [Finished sessions](#finished-sessions) explains.
 - **A session's page** shows its state, repository, branch, links to its pull request and issue, and the transcript. It opens at the latest message and follows new ones while you are at the bottom. Scroll up to read, and a button counts the messages that arrive meanwhile. The agent's Markdown renders as it does in a pull request: headings, lists, tables, quotes and code blocks with their file name and a copy button.
 - **Terminal** shows the readable screen, a row of keys (control, escape, tab, the arrows, the digits, `/` and enter) and a box to type into. Use it for anything the cards don't cover.
 - **Pull requests**, **Issues** and **CI** each get a page, described [below](#pull-requests-issues-and-ci).
@@ -200,6 +200,22 @@ Each way needs an action that the repository lists under `actions`, from the web
 Sessions that ħares starts open as tabs in one workspace of its own, labelled ħares, so they never resize your panes. ħares counts only these sessions against `hares.limits.concurrentRuns` and `runsPerDay`, and a request over a cap gets a 429.
 
 **End** closes the session's pane after a confirmation. **Resume** starts the same Claude Code session again from where it stopped, with its history. **Rename** sets a title shown in ħares only. The web app can end or rename any session. An MCP client can end only a session ħares started, as [the bot rules](#using-hares-from-a-bot) say.
+
+Each row on Now has a dots button that opens the session's actions. For a live session it offers End, so you can close an idle one without opening it first. An idle session is an open pane where Claude waits at the prompt, so it stays listed until you end it.
+
+### Finished sessions
+
+Without this, a session whose pane had closed stayed on Now and counted as idle, with no way to remove it. Now a session ħares started moves to the **Finished** group once its pane is gone. The group starts collapsed, shows how many finished in the last 24 hours and never counts in the status bar. A finished session drops off Now 24 hours after it finished.
+
+A finished session's actions offer **Resume**, **Open PR** when it has one, and **Remove from list**. The group itself offers **Clear finished**, which removes them all. Removing only hides a session on Now. Its transcript and activity stay, and it still opens from its pull request, its issue or Activity. Resuming it lists it again.
+
+The words under a session's title say which case it is:
+
+- **Finished**: its pane is gone.
+- **Ended**: you ended it from ħares.
+- **Ready for your next message**: a live session waiting at the prompt.
+
+herdr starts Claude by typing it into a shell in a new tab. When Claude exits, herdr stops listing it as an agent, but the tab stays open at a shell prompt. herdr 0.9.5 does this, as a check in a separate herdr session showed. Removing a finished session closes that leftover tab too, but only when ħares made it. The pane must still be in the ħares workspace, on the same terminal ħares saw Claude in, with no agent running. ħares never closes any other pane.
 
 ## Pull requests, issues and CI
 

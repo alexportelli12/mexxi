@@ -1,10 +1,11 @@
 import { ChangeDetectionStrategy, Component, HostListener, computed, inject, signal, viewChild } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { ApiService, failureMessage } from '../core/api';
 import { now } from '../core/clock';
 import { LiveService } from '../core/live';
 import { trackSession } from '../core/session-detail';
-import { barLabel, barSegments, clockTime, expectOf, heading, longAge, phaseOf, stateWord } from '../core/session-view';
+import { barLabel, barSegments, clockTime, expectOf, finishedPhrase, heading, longAge, phaseOf, stateWord } from '../core/session-view';
 import { Banner } from '../ui/banner';
 import { Icon } from '../ui/icon';
 import { Lantern } from '../ui/lantern';
@@ -12,6 +13,8 @@ import { PermissionCard } from '../ui/permission-card';
 import { QuestionCard } from '../ui/question-card';
 import { StatusBar } from '../ui/status-bar';
 import { RunTrackView } from '../ui/run-track';
+import { SessionActions } from '../ui/session-actions';
+import type { Session } from '../models';
 import { Transcript } from '../ui/transcript';
 
 /** How much of the transcript the cockpit shows; the session page has all of it. */
@@ -24,7 +27,7 @@ const SHOWN_ENTRIES = 12;
  */
 @Component({
   selector: 'hares-cockpit',
-  imports: [Banner, Icon, Lantern, PermissionCard, QuestionCard, RouterLink, RunTrackView, StatusBar, Transcript],
+  imports: [Banner, Icon, Lantern, NgTemplateOutlet, PermissionCard, QuestionCard, RouterLink, RunTrackView, SessionActions, StatusBar, Transcript],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'flex flex-wrap items-start gap-12' },
   template: `
@@ -35,19 +38,36 @@ const SHOWN_ENTRIES = 12;
         @if (live.loaded()) { <hares-status-bar class="mt-6" [compact]="true" [segments]="segments()" [label]="barText()" /> }
       </section>
       <section aria-labelledby="dh-atlas" class="flex flex-col">
-        <div class="sect-head mb-1.5"><h2 id="dh-atlas">On {{ host() }}</h2><span class="text-[13.5px] text-faint">{{ live.sessions().length }} {{ live.sessions().length === 1 ? 'session' : 'sessions' }}</span></div>
-        @for (session of live.ordered(); track session.id) {
-          <button type="button" class="-mx-3.5 flex cursor-pointer items-start gap-3.5 rounded-2xl border-0 px-3.5 py-3 text-left text-text" [class]="session.id === selected()?.id ? 'bg-surface' : 'bg-transparent'" [attr.aria-pressed]="session.id === selected()?.id" (click)="selectedId.set(session.id)">
-            <hares-lantern class="mt-1.5" [phase]="session.alive ? phaseOf(session.status) : 'idle'" />
-            <span class="flex min-w-0 flex-1 flex-col gap-0.75">
-              <span class="flex justify-between gap-3"><span class="truncate text-[15.5px] leading-[1.3] font-medium">{{ session.title }}</span><span class="tnum flex-none text-[13px] text-faint">{{ age(session.lastActivityAt) }}</span></span>
-              <span class="truncate text-sm" [class]="session.status === 'blocked' ? 'text-amber-text' : session.status === 'working' ? 'text-muted' : 'text-faint'">{{ session.line }}</span>
-              <span class="text-[13px] text-faint">{{ session.repo || 'No repo' }}</span>
-            </span>
-          </button>
-        }
-        @if (!live.ordered().length && live.loaded()) { <p class="py-4 text-[14.5px] text-muted">No sessions yet. Press N to start one.</p> }
+        <div class="sect-head mb-1.5"><h2 id="dh-atlas">On {{ host() }}</h2><span class="text-[13.5px] text-faint">{{ live.ordered().length }} {{ live.ordered().length === 1 ? 'session' : 'sessions' }}</span></div>
+        @for (session of live.ordered(); track session.id) { <ng-container [ngTemplateOutlet]="pick" [ngTemplateOutletContext]="{ $implicit: session }" /> }
+        @if (!live.ordered().length && live.loaded()) { <p class="py-4 text-[14.5px] text-muted">No sessions running. Press N to start one.</p> }
       </section>
+      @if (live.finished().length) {
+        <section aria-labelledby="dh-finished" class="flex flex-col">
+          <div class="sect-head mb-1.5">
+            <h2 id="dh-finished">Finished</h2>
+            <button type="button" class="-my-3 inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[13.5px] text-muted" aria-controls="dh-finished-list" [attr.aria-expanded]="showFinished()" (click)="showFinished.set(!showFinished())">
+              {{ finishedLabel() }}<hares-icon name="chevron" [size]="14" [class]="showFinished() ? 'rotate-90' : ''" />
+            </button>
+          </div>
+          @if (showFinished()) {
+            <div id="dh-finished-list" class="flex flex-col">
+              @for (session of live.finished(); track session.id) { <ng-container [ngTemplateOutlet]="pick" [ngTemplateOutletContext]="{ $implicit: session }" /> }
+              <button type="button" class="mt-3 inline-flex min-h-11 cursor-pointer items-center self-start rounded-xl border border-strong bg-transparent px-3 text-sm font-medium text-text disabled:opacity-50" [disabled]="clearing()" (click)="clearFinished()">Clear finished</button>
+            </div>
+          }
+        </section>
+      }
+      <ng-template #pick let-session>
+        <button type="button" class="-mx-3.5 flex cursor-pointer items-start gap-3.5 rounded-2xl border-0 px-3.5 py-3 text-left text-text" [class]="session.id === selected()?.id ? 'bg-surface' : 'bg-transparent'" [attr.aria-pressed]="session.id === selected()?.id" (click)="selectedId.set(session.id)">
+          <hares-lantern class="mt-1.5" [phase]="session.alive ? phaseOf(session.status) : 'idle'" />
+          <span class="flex min-w-0 flex-1 flex-col gap-0.75">
+            <span class="flex justify-between gap-3"><span class="truncate text-[15.5px] leading-[1.3] font-medium">{{ session.title }}</span><span class="tnum flex-none text-[13px] text-faint">{{ age(session.lastActivityAt) }}</span></span>
+            <span class="truncate text-sm" [class]="session.status === 'blocked' ? 'text-amber-text' : session.status === 'working' ? 'text-muted' : 'text-faint'">{{ session.line }}</span>
+            <span class="text-[13px] text-faint">{{ session.repo || 'No repo' }}</span>
+          </span>
+        </button>
+      </ng-template>
       <p class="text-[13.5px] leading-8 text-faint">
         <kbd class="key">J</kbd> <kbd class="key">K</kbd> move between sessions &nbsp; <kbd class="key">1</kbd>–<kbd class="key">3</kbd> answer &nbsp; <kbd class="key">E</kbd> interrupt
       </p>
@@ -68,8 +88,10 @@ const SHOWN_ENTRIES = 12;
           <div class="flex gap-2">
             <button type="button" class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-strong bg-transparent px-3 text-sm font-medium text-text disabled:opacity-50" [disabled]="!session.alive" (click)="interrupt()"><hares-icon name="x" [size]="16" />Esc</button>
             <a [routerLink]="['/s', session.id, 'terminal']" class="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-strong px-3 text-sm font-medium text-text no-underline"><hares-icon name="terminal" [size]="16" />Terminal</a>
+            <button type="button" class="inline-flex size-11 cursor-pointer items-center justify-center rounded-xl border border-strong bg-transparent text-text" aria-label="More actions" aria-haspopup="dialog" (click)="actions.set(true)"><hares-icon name="dots" [size]="18" /></button>
           </div>
         </div>
+        <hares-session-actions [session]="session" [open]="actions()" (closed)="actions.set(false)" />
         @if (failure(); as message) { <hares-banner class="mt-4" kind="error">{{ message }}</hares-banner> }
         <div class="max-w-160 py-7">
           @if (detail(); as loaded) { <hares-transcript [entries]="recent()" /> } @else { <p class="text-muted" role="status">Loading the transcript…</p> }
@@ -87,14 +109,19 @@ export class CockpitPage {
   private readonly api = inject(ApiService);
   protected readonly selectedId = signal<string | null>(null);
   protected readonly failure = signal<string | null>(null);
+  protected readonly actions = signal(false);
+  protected readonly showFinished = signal(false);
+  protected readonly clearing = signal(false);
+  protected readonly finishedLabel = computed(() => finishedPhrase(this.live.finished().length));
   protected readonly phaseOf = phaseOf;
   private readonly card = viewChild<QuestionCard>('card');
 
-  /** The chosen session, else the one whose question has waited longest, else the first. */
-  protected readonly selected = computed(() => {
+  /** The chosen session (a finished one too), else the one whose question has waited longest, else the first running one. */
+  protected readonly selected = computed((): Session | null => {
     const list = this.live.ordered();
     const waitingLongest = this.live.questions()[0]?.sessionId;
-    return list.find((session) => session.id === this.selectedId()) ?? list.find((session) => session.id === waitingLongest) ?? list[0] ?? null;
+    const chosen = [...list, ...this.live.finished()].find((session) => session.id === this.selectedId());
+    return chosen ?? list.find((session) => session.id === waitingLongest) ?? list[0] ?? null;
   });
   private readonly tracked = trackSession(() => this.selected()?.id ?? null);
   protected readonly detail = this.tracked.detail;
@@ -110,6 +137,19 @@ export class CockpitPage {
   protected word = stateWord;
   protected age = (iso: string): string => longAge(iso, now());
   protected since = (iso: string): string => longAge(iso, now());
+
+  protected async clearFinished(): Promise<void> {
+    this.clearing.set(true);
+    this.failure.set(null);
+    try {
+      await this.api.clearFinished();
+      await this.live.refresh(false);
+    } catch (error) {
+      this.failure.set(failureMessage(error));
+    } finally {
+      this.clearing.set(false);
+    }
+  }
 
   protected async interrupt(): Promise<void> {
     const session = this.selected();

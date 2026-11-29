@@ -6,7 +6,7 @@
 /** What herdr reports for a session's pane. "blocked" is waiting on a person. */
 export type SessionStatus = 'blocked' | 'working' | 'idle' | 'done' | 'unknown';
 
-/** The three groups the status bar counts. Idle covers idle, done and unknown. */
+/** The three groups the status bar counts. Idle covers idle, done and unknown; a finished session counts in none. */
 export type Phase = 'waiting' | 'working' | 'idle';
 
 /** What the server knew about a session when the person looked: sent back with every answer. */
@@ -44,6 +44,11 @@ export interface Session {
   startedAt: string;
   lastActivityAt: string;
   endedAt: string | null;
+  /**
+   * Why its pane is gone, for a session this app started: "app" when it was ended here, "gone" when the pane
+   * closed some other way, "failed" when it never started. Null while it runs or starts.
+   */
+  endedBy: 'app' | 'gone' | 'failed' | null;
   /** One plain line for lists: what it is doing or asking. */
   line: string;
   /** Why a blocked session waits: a question or a permission prompt; null when it is not blocked. */

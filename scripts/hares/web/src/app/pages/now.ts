@@ -1,8 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { ApiService, failureMessage } from '../core/api';
 import { LiveService } from '../core/live';
 import { QueueTapGuard } from '../core/tap-guard';
-import { barLabel, barSegments, clockTime, heading } from '../core/session-view';
+import { barLabel, barSegments, clockTime, finishedPhrase, heading } from '../core/session-view';
 import { Viewport } from '../core/viewport';
 import type { PrSummary } from './github/models';
 import { relativeTime } from '../core/time';
@@ -80,10 +81,28 @@ import { CockpitPage } from './cockpit';
           }
 
           <section aria-labelledby="h-atlas" class="flex flex-col">
-            <div class="sect-head"><h2 id="h-atlas">On {{ host() }}</h2><span class="text-[13.5px] text-faint">{{ live.offline() && lastSeen() ? 'as of ' + lastSeen() : live.sessions().length + (live.sessions().length === 1 ? ' session' : ' sessions') }}</span></div>
+            <div class="sect-head"><h2 id="h-atlas" tabindex="-1">On {{ host() }}</h2><span class="text-[13.5px] text-faint">{{ live.offline() && lastSeen() ? 'as of ' + lastSeen() : live.ordered().length + (live.ordered().length === 1 ? ' session' : ' sessions') }}</span></div>
             @for (session of live.ordered(); track session.id) { <hares-session-row [session]="session" [dim]="live.offline()" /> }
-            @if (!live.ordered().length) { <p class="py-4 text-[14.5px] text-muted">No sessions yet. Start one with the plus button.</p> }
+            @if (!live.ordered().length) { <p class="py-4 text-[14.5px] text-muted">No sessions running. Start one with the plus button.</p> }
           </section>
+
+          @if (live.finished().length) {
+            <section aria-labelledby="h-finished" class="flex flex-col">
+              <div class="sect-head">
+                <h2 id="h-finished">Finished</h2>
+                <button type="button" class="-my-3 inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[14.5px] text-muted" aria-controls="finished-list" [attr.aria-expanded]="showFinished()" (click)="showFinished.set(!showFinished())">
+                  {{ finishedLabel() }}<hares-icon name="chevron" [size]="16" [class]="showFinished() ? 'rotate-90' : ''" />
+                </button>
+              </div>
+              @if (showFinished()) {
+                <div id="finished-list" class="flex flex-col">
+                  @for (session of live.finished(); track session.id) { <hares-session-row [session]="session" [dim]="live.offline()" /> }
+                  <button hares-button size="sm" variant="quiet" type="button" class="mt-4 self-start" [disabled]="clearing()" (click)="clearFinished()">Clear finished</button>
+                  @if (clearFailure(); as message) { <hares-banner class="mt-3" kind="error">{{ message }}</hares-banner> }
+                </div>
+              }
+            </section>
+          }
 
           @if (shownPrs().length) {
             <section aria-labelledby="h-review" class="flex flex-col">
@@ -111,10 +130,16 @@ import { CockpitPage } from './cockpit';
 })
 export class NowPage {
   protected readonly live = inject(LiveService);
+  private readonly api = inject(ApiService);
   protected readonly viewport = inject(Viewport);
   private readonly guard = inject(QueueTapGuard);
   protected readonly brand = brand;
   protected readonly sent = signal<string | null>(null);
+  /** The Finished group starts collapsed: Now is about what is running. */
+  protected readonly showFinished = signal(false);
+  protected readonly clearing = signal(false);
+  protected readonly clearFailure = signal<string | null>(null);
+  protected readonly finishedLabel = computed(() => finishedPhrase(this.live.finished().length));
   private readonly currentId = signal<string | null>(null);
   private sentTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -149,6 +174,21 @@ export class NowPage {
     this.sent.set('sent');
     clearTimeout(this.sentTimer);
     this.sentTimer = setTimeout(() => this.sent.set(null), 5000);
+  }
+
+  protected async clearFinished(): Promise<void> {
+    this.clearing.set(true);
+    this.clearFailure.set(null);
+    try {
+      await this.api.clearFinished();
+      await this.live.refresh(false);
+      // The group and its button are gone; focus moves to the list that stays.
+      setTimeout(() => document.getElementById('h-atlas')?.focus());
+    } catch (error) {
+      this.clearFailure.set(failureMessage(error));
+    } finally {
+      this.clearing.set(false);
+    }
   }
 
   protected age = (iso: string): string => relativeTime(iso, now());

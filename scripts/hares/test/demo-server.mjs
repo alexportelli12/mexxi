@@ -152,7 +152,7 @@ const link = (repo, kind, n) => `https://github.com/example/${repo}/${kind}/${n}
 function buildState(scenario) {
   const base = (key, id, title, repo, status, line, minutes, extra = {}) => ({
     key, id, title, repo, status, alive: true, seq: 40 + Number(id.slice(-2)), terminalId: `term-${Number(id.slice(-2))}`,
-    startedBy: "you", startedAt: minutesAgo(minutes + 30), lastActivityAt: minutesAgo(minutes), endedAt: null, line,
+    startedBy: "you", startedAt: minutesAgo(minutes + 30), lastActivityAt: minutesAgo(minutes), endedAt: null, endedBy: null, line,
     waitingOn: null, pendingCount: 0, links: { issue: null, branch: null, pr: null }, run: null, ...extra,
   });
   const thatsFair = base("thatsFair", SESSION_IDS.thatsFair, "Move lint to oxlint and oxfmt", "thats-fair", "blocked", "Asks how to handle template linting", 41, {
@@ -166,7 +166,7 @@ function buildState(scenario) {
     links: { issue: null, branch: { name: "agent/fix-lint", evidence: "git branch in the session folder" }, pr: null },
     run: demoRun(3, { branch: "agent/fix-lint", worktree: "~/.mexxi/worktrees/verifika/fix-lint" }),
   });
-  const docs = base("docs", SESSION_IDS.docs, "mexxi docs pass", "mexxi", "idle", "Finished, ready for a new prompt", 120, { run: demoRun(6, { pr: { url: link("mexxi", "pull", 109), number: 109 } }) });
+  const docs = base("docs", SESSION_IDS.docs, "mexxi docs pass", "mexxi", "idle", "Ready for your next message", 120, { run: demoRun(6, { pr: { url: link("mexxi", "pull", 109), number: 109 } }) });
   const gifts = base("gifts", SESSION_IDS.gifts, "Gift list default view", "eduline-ai-shop", "blocked", "Asks which view the gift list should use", 12, { waitingOn: "question", pendingCount: 1 });
   const bump = base("bump", SESSION_IDS.bump, "Bump typescript to 7.0", "verifika", "blocked", "Asks how to handle a removed build flag", 4, { waitingOn: "question", pendingCount: 1 });
   const expectOf = (s) => ({ terminalId: s.terminalId, sessionId: s.id, status: s.status, seq: s.seq });
@@ -193,7 +193,10 @@ function buildState(scenario) {
       break;
     case "clear":
       state.sessions = [{ ...thatsFair, status: "working", line: "Running npm run verify", waitingOn: null, pendingCount: 0, lastActivityAt: minutesAgo(44) }, jev, docs,
-        { ...verifika, status: "done", alive: false, line: "Finished and opened PR #43", lastActivityAt: minutesAgo(9), endedAt: minutesAgo(9), links: { ...verifika.links, pr: { number: 43, repo: "verifika", url: link("verifika", "pull", 43), evidence: "pull request whose branch is agent/fix-lint" } } }];
+        // Finished: their panes are gone. Now lists them in the collapsed Finished group, never in a count.
+        { ...verifika, status: "done", alive: false, startedBy: "app", line: "Finished", lastActivityAt: minutesAgo(9), endedAt: minutesAgo(9), endedBy: "gone", run: null, links: { ...verifika.links, pr: { number: 43, repo: "verifika", url: link("verifika", "pull", 43), evidence: "pull request whose branch is agent/fix-lint" } } },
+        base("issue87", ID(7), "Mexxi issue #87", "mexxi", "done", "Ended", 95, { alive: false, startedBy: "app", endedAt: minutesAgo(95), endedBy: "app" }),
+        base("demo4", ID(8), "#4 in mexxi-demo", "mexxi-demo", "done", "Finished", 300, { alive: false, startedBy: "app", endedAt: minutesAgo(300), endedBy: "gone" })];
       break;
     case "offline":
       state.sessions = [thatsFair, jev, verifika, docs];
@@ -279,7 +282,7 @@ export async function startDemoServer({ port = 0, scenario = "waiting" } = {}) {
     if (!transcripts.has(session.id)) transcripts.set(session.id, keyOf(session) ? transcriptFor(keyOf(session)) : [{ seq: 1, at: new Date().toISOString(), kind: "agent", text: "Starting up." }]);
     return transcripts.get(session.id);
   };
-  const row = ({ key, ...session }) => ({ ...session, title: names.get(session.id) ?? session.title });
+  const row = ({ key, hidden, ...session }) => ({ ...session, title: names.get(session.id) ?? session.title });
   const emit = (event, data) => {
     for (const response of streams) response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
@@ -385,18 +388,32 @@ export async function startDemoServer({ port = 0, scenario = "waiting" } = {}) {
       emit("session", { sessionId: launched, at: new Date().toISOString() });
       return send(res, 200, { session: { id: launched } });
     }
+    // Finished sessions leave the list but still open by id, as the real server hides them (sessions.mjs listed).
+    const finishedRow = (entry) => !entry.alive && Boolean(entry.endedBy) && !entry.hidden;
+    if (head === "sessions" && id === "clear-finished" && method === "POST") {
+      const removed = state.sessions.filter(finishedRow).length;
+      for (const entry of state.sessions.filter(finishedRow)) entry.hidden = true;
+      emit("session", { sessionId: "", at: new Date().toISOString() });
+      return send(res, 200, { removed, leftoversClosed: 0 });
+    }
+    if (session && action === "remove" && method === "POST") {
+      if (!finishedRow(session)) return send(res, 409, { error: "The session is still running; end it first." });
+      session.hidden = true;
+      emit("session", { sessionId: session.id, at: new Date().toISOString() });
+      return send(res, 200, { id: session.id, leftoverClosed: false });
+    }
     if (head === "sessions" && id && !session && !action) {
       // A launch id has no session yet: show one just starting.
       return send(res, 404, { error: "No such session." });
     }
-    if (head === "sessions" && !id) return send(res, 200, { sessions: state.sessions.map(row) });
+    if (head === "sessions" && !id) return send(res, 200, { sessions: state.sessions.filter((entry) => !entry.hidden).map(row) });
     if (session && !action) {
       return send(res, 200, { session: { ...row(session), transcript: transcriptOf(session), nextSince: transcriptOf(session).length, pending: questionsOf(session.id) } });
     }
     if (session && action === "screen") return send(res, 200, { screen: { text: SCREEN, expect: { terminalId: session.terminalId, sessionId: session.id, status: session.status, seq: session.seq }, at: new Date().toISOString(), overlay: false } });
     if (session && method === "POST") {
       if (action === "rename") { names.set(session.id, String(body.title)); touch(session, {}); return send(res, 200, { session: row(session) }); }
-      if (action === "resume") { touch(session, { alive: true, status: "idle", endedAt: null }); return send(res, 200, { session: { id: session.id } }); }
+      if (action === "resume") { touch(session, { alive: true, status: "idle", endedAt: null, endedBy: null, hidden: false, line: "Ready for your next message" }); return send(res, 200, { session: { id: session.id } }); }
       if (action === "steer" && refuseSteer) {
         refuseSteer = false;
         return send(res, 502, { error: "herdr didn't accept the message: Invalid text." });
@@ -413,7 +430,7 @@ export async function startDemoServer({ port = 0, scenario = "waiting" } = {}) {
         emit("question", { sessionId: session.id, id: asked.id, at: new Date().toISOString() });
         return send(res, 200, { session: row(session) });
       }
-      if (action === "end") { touch(session, { alive: false, status: "done", endedAt: new Date().toISOString() }); return send(res, 200, { session: row(session) }); }
+      if (action === "end") { touch(session, { alive: false, status: "done", endedAt: new Date().toISOString(), endedBy: "app", line: "Ended" }); return send(res, 200, { session: row(session) }); }
       touch(session, {});
       return send(res, 200, { session: row(session) });
     }

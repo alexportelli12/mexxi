@@ -13,7 +13,7 @@ import { writeRecord } from "../lib/pending.mjs";
 import { composeArgs, createSessionService } from "../lib/sessions.mjs";
 import { openStore } from "../lib/store.mjs";
 import { projectSlug } from "../lib/transcript.mjs";
-import { claudeAgent, startFakeHerdr, WRITE } from "./fake-herdr.mjs";
+import { claudeAgent, shellPane, startFakeHerdr, WRITE } from "./fake-herdr.mjs";
 import { makeRepo, makeSettings, tempDir } from "./helpers.mjs";
 
 const FAST = { debounceMs: 5, backoff: { minMs: 5, maxMs: 20 } };
@@ -22,7 +22,7 @@ const PANE = "wT:p1";
 const liveText = (name) => readFileSync(new URL("./fixtures/herdr/screens/" + name, import.meta.url), "utf8");
 
 /** A fake herdr, the real adapter and guard, a temp HOME for transcripts and hook records, and the service. */
-async function boot(t, { agents, screens = {}, limits = {}, withApprovals = false, dirty = false } = {}) {
+async function boot(t, { agents, screens = {}, limits = {}, withApprovals = false, dirty = false, now } = {}) {
   const repo = makeRepo(t);
   if (dirty) writeFileSync(path.join(repo, "dirty.txt"), "x");
   const fake = await startFakeHerdr(t, { agents: agents ?? [claudeAgent({ paneId: PANE, terminalId: "term_s1", sessionId: SESSION, status: "idle", seq: 10, cwd: repo })], screens });
@@ -39,6 +39,7 @@ async function boot(t, { agents, screens = {}, limits = {}, withApprovals = fals
   const service = createSessionService({
     adapter, store, settings, approvals, home, pendingOptions,
     links: createLinkResolver({ branchOf: async () => null }), slugFor: async () => "me/my-app", commands: ["wettaq", "lesti", "ittestja"],
+    ...(now ? { now } : {}),
   });
   t.after(() => service.close());
   const transcript = (sessionId, entries) => {
@@ -224,4 +225,91 @@ test("closing a pane, closing a workspace, creating a tab or workspace and start
   assert.equal(writeTimeoutFor(WRITE.agentStart, { timeout_ms: 60_000 }), 65_000, "never cut off before herdr's own start timeout");
   assert.equal(writeTimeoutFor(WRITE.paneSendKeys, { keys: ["1"] }), REQUEST_TIMEOUT_MS);
   assert.equal(writeTimeoutFor(WRITE.agentPrompt, { text: "x" }), REQUEST_TIMEOUT_MS);
+});
+
+const HOUR = 60 * 60 * 1000;
+const OTHER = "66666666-6666-4666-8666-666666666666";
+
+/** A launch whose pane herdr no longer lists, ended as the upkeep ends one. */
+function finishedLaunch(box, id, { sessionId = null, endedBy = "gone" } = {}) {
+  box.store.createLaunch({ id, sessionId, repo: "my-app", action: "session", task: "Old work" });
+  box.store.updateLaunch(id, { paneId: `wT:p-${id.slice(-2)}`, terminalId: `term_${id.slice(-2)}` });
+  box.store.endLaunch(id, { endedBy });
+}
+
+test("a launch whose pane went shows on Now for a day after it finished, then drops off, and still opens", async (t) => {
+  let clock = Date.now();
+  const box = await boot(t, { now: () => new Date(clock) });
+  finishedLaunch(box, "aaaaaaaa-0000-4000-8000-0000000000b1", { sessionId: OTHER });
+  clock += 23 * HOUR;
+  assert.ok((await box.service.listed()).some((session) => session.id === OTHER), "listed within the day");
+  clock += 2 * HOUR;
+  const listed = await box.service.listed();
+  assert.ok(!listed.some((session) => session.id === OTHER), "gone after 24 hours");
+  assert.ok(listed.some((session) => session.id === SESSION), "a live session stays however old");
+  assert.equal((await box.service.get(OTHER)).session.launchId, "aaaaaaaa-0000-4000-8000-0000000000b1", "still opens by its id");
+});
+
+test("remove hides one finished session and Clear finished hides the rest; transcripts and the audit stay, live ones stay listed", async (t) => {
+  const box = await boot(t);
+  box.transcript(OTHER, [{ type: "user", message: { role: "user", content: "Earlier work" } }]);
+  finishedLaunch(box, "aaaaaaaa-0000-4000-8000-0000000000c1", { sessionId: OTHER });
+  finishedLaunch(box, "aaaaaaaa-0000-4000-8000-0000000000c2", { endedBy: "hares" });
+  finishedLaunch(box, "aaaaaaaa-0000-4000-8000-0000000000c3", { endedBy: "failed" });
+  const ids = async () => (await box.service.listed()).map((session) => session.id).sort();
+  assert.deepEqual(await ids(), [OTHER, SESSION, "aaaaaaaa-0000-4000-8000-0000000000c2", "aaaaaaaa-0000-4000-8000-0000000000c3"].sort());
+
+  await box.service.remove(OTHER, { actor: "me" });
+  assert.deepEqual(await ids(), [SESSION, "aaaaaaaa-0000-4000-8000-0000000000c2", "aaaaaaaa-0000-4000-8000-0000000000c3"].sort());
+  assert.ok((await box.service.get(OTHER)).transcript.total > 0, "the transcript still reads");
+
+  const cleared = await box.service.clearFinished({ actor: "me" });
+  assert.equal(cleared.removed, 2);
+  assert.deepEqual(await ids(), [SESSION]);
+  assert.equal(box.store.listAudit().filter((row) => row.action === "session.removed").length, 3);
+});
+
+test("remove refuses a live session, which End closes instead, and anything but the web app", async (t) => {
+  const box = await boot(t);
+  await assert.rejects(box.service.remove(SESSION, { actor: "me" }), { status: 409 });
+  finishedLaunch(box, "aaaaaaaa-0000-4000-8000-0000000000d1", { sessionId: OTHER });
+  await assert.rejects(box.service.remove(OTHER, { origin: "mcp" }), { status: 403 });
+  assert.ok((await box.service.listed()).some((session) => session.id === OTHER));
+  assert.deepEqual(box.fake.writes(), []);
+});
+
+/** Starts a session through ħares, lets herdr see Claude in it, then lets Claude exit and leave `shell` behind. */
+async function exitedLaunch(box, shell) {
+  const { session } = await box.service.start({ kind: "session", repo: "my-app" });
+  const start = box.fake.writes().find((entry) => entry.method === WRITE.agentStart).params;
+  const workspaceId = start.pane_id.split(":")[0];
+  box.fake.state.agents.push(claudeAgent({ paneId: start.pane_id, terminalId: "term_hares", sessionId: OTHER, workspaceId, cwd: box.repo }));
+  await box.adapter.refresh();
+  await box.service.list();
+  box.fake.state.agents = box.fake.state.agents.filter((agent) => agent.pane_id !== start.pane_id);
+  box.fake.state.shells.push(shellPane({ paneId: start.pane_id, terminalId: "term_hares", workspaceId, ...shell }));
+  await box.adapter.refresh();
+  assert.equal((await box.service.list()).find((entry) => entry.launchId === session.launchId)?.status, "closed", "the launch is finished");
+  return start.pane_id;
+}
+
+const closes = (box) => box.fake.writes().filter((entry) => entry.method === WRITE.paneClose).map((entry) => entry.params.pane_id);
+
+test("removing a finished session closes the shell its ħares pane left behind", async (t) => {
+  const box = await boot(t, { agents: [] });
+  const paneId = await exitedLaunch(box, {});
+  const removed = await box.service.remove(OTHER, { actor: "me" });
+  assert.deepEqual(closes(box), [paneId]);
+  assert.equal(removed.leftoverClosed, true);
+});
+
+test("a leftover pane on another terminal or outside the ħares workspace is never closed, but the session is still removed", async (t) => {
+  for (const shell of [{ terminalId: "term_someone_else" }, { workspaceId: "wT" }]) {
+    const box = await boot(t, { agents: [] });
+    await exitedLaunch(box, shell);
+    const removed = await box.service.remove(OTHER, { actor: "me" });
+    assert.deepEqual(closes(box), [], JSON.stringify(shell));
+    assert.equal(removed.leftoverClosed, false);
+    assert.ok(!(await box.service.listed()).some((session) => session.id === OTHER));
+  }
 });

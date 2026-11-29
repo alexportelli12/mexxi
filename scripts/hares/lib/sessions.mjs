@@ -44,6 +44,8 @@ const ASK_DISALLOWED_TOOLS = "Edit,Write,NotebookEdit";
 const ASK_PROMPT = "This session only answers a question: read what you need and change nothing.";
 /** How long a launch may wait for herdr to show its pane before it counts as gone. */
 const LAUNCH_GRACE_MS = 120_000;
+/** How long a finished session stays on Now; it still opens from its pull request, issue or Activity after that. */
+export const FINISHED_SHOWN_MS = 24 * 60 * 60 * 1000;
 const SYNC_DEBOUNCE_MS = 100;
 const TITLE_MAX = 200;
 
@@ -258,6 +260,7 @@ export function createSessionService({
       endedAt: launch?.endedAt ?? null,
       endedBy: launch?.endedBy ?? null,
       reason: launch?.reason ?? null,
+      hiddenAt: launch?.hiddenAt ?? null,
       waiting: actionable[0]?.kind ?? (status === "blocked" ? "unknown" : null),
       pendingCount: actionable.length,
       // What the person is looking at; the guard refuses any act once it changed.
@@ -287,6 +290,15 @@ export function createSessionService({
       sessions.push(session);
     }
     return sessions;
+  }
+
+  /** A session ħares started whose pane is gone: ended from ħares, closed some other way, or never started. */
+  const isFinished = (session) => !session.alive && Boolean(session.launchId) && Boolean(session.endedAt);
+
+  /** What Now lists: every live session, and the finished ones nobody removed, for a day after they finished. */
+  async function listed() {
+    const cutoff = now().getTime() - FINISHED_SHOWN_MS;
+    return (await list()).filter((session) => !isFinished(session) || (!session.hiddenAt && Date.parse(session.endedAt) > cutoff));
   }
 
   async function find(id) {
@@ -462,6 +474,7 @@ export function createSessionService({
     events,
     on: (name, fn) => { events.on(name, fn); return () => events.off(name, fn); },
     list,
+    listed,
     sync,
 
     /** One session: a page of its transcript, its links and its queue of waiting questions ("1 of 3"). */
@@ -610,6 +623,39 @@ export function createSessionService({
       await adapter.refresh().catch(() => {});
       scheduleSync();
       return find(session.launchId ?? session.id).catch(() => ({ ...session, alive: false, status: "closed", endedBy: "hares" }));
+    },
+
+    /**
+     * Removes a finished session from Now. Only the list forgets it: the transcript, the audit and the launch stay.
+     * A shell its pane left behind is closed when ħares made that pane (guard.closeLeftover); a pane ħares can't
+     * prove is its own stays open. A person's act in the web app only.
+     */
+    async remove(id, { actor = "unknown", origin = "web" } = {}) {
+      if (origin !== "web") throw new HttpError(403, "Only the web app removes a session from the list.");
+      const session = await find(id);
+      if (session.alive) throw new HttpError(409, "The session is still running; end it first.");
+      if (!isFinished(session)) throw new HttpError(409, "Only a finished session can be removed from the list.");
+      const launch = store.getLaunch(session.launchId);
+      let leftover = { closed: false, reason: "unknown_pane" };
+      try {
+        leftover = await adapter.guard.closeLeftover({ paneId: launch?.paneId ?? null, terminalId: launch?.terminalId ?? null });
+      } catch (error) {
+        // herdr out of reach keeps the shell open, never the session on the list.
+        leftover = { closed: false, reason: error.message };
+      }
+      store.hideLaunches(session.launchId, isClaudeId(session.id) ? session.id : null);
+      audit(store, { actor, origin, action: "session.removed", target: session.id, outcome: "ok", detail: leftover.closed ? "closed the shell its pane left behind" : "" });
+      if (leftover.closed) adapter.refresh().catch(() => {});
+      changed(session.id);
+      return { id: session.id, leftoverClosed: leftover.closed };
+    },
+
+    /** "Clear finished": removes every finished session Now lists, each as remove() does. */
+    async clearFinished(by = {}) {
+      const finished = (await listed()).filter(isFinished);
+      const removed = [];
+      for (const session of finished) removed.push(await this.remove(session.launchId, by));
+      return { removed: removed.length, leftoversClosed: removed.filter((entry) => entry.leftoverClosed).length };
     },
 
     /** Resume: a new pane running claude --resume <id> in the session's folder. */
