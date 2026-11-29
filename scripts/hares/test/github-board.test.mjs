@@ -608,3 +608,26 @@ test("after a restart a ready pull request stays ready while readiness works it 
   const repo = (await again.board.board({ fresh: true })).repos[0];
   assert.deepEqual(numbers(repo.pulls.pulls.ready), [4]);
 });
+
+// Break caught: a part that keeps failing paced by the time its kept rows were current, so it was asked again every 15 s.
+test("a part that keeps failing is asked again at the loop's pace, not on every tick", async (t) => {
+  let failing = false;
+  const github = fakeGithub();
+  const fetch = async (input, init) => (failing && new URL(input).pathname === "/graphql" ? new Response("{}", { status: 502 }) : github.fetch(input, init));
+  const { board, clock } = boot(t, { github: { fetch } });
+  await settled(board);
+  failing = true;
+  clock.now += 5 * 60_000;
+  board.tick(true);
+  await board.idle();
+  const after = github.calls.length;
+  clock.now += 15_000;
+  board.tick(true);
+  await board.board();
+  await board.idle();
+  assert.equal(github.calls.length, after, "15 s later neither the loop nor a screen asks GitHub again");
+  clock.now += 60_000;
+  board.tick(true);
+  await board.idle();
+  assert.ok(github.calls.length > after, "a minute later the loop does");
+});

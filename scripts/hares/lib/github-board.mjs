@@ -211,7 +211,8 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
     return repository;
   };
   const snapshotFile = path.join(stateDir, SNAPSHOT_FILE);
-  /** Each repository's last answer and when it was current: { at, value }. */
+  /** Each repository's last answer: { at, readAt, value }. at is when the answer was current, which the screens see;
+   * readAt is when GitHub was last asked, which paces refreshes, so a part that keeps failing isn't asked again early. */
   const snapshots = loadSnapshots();
   const refreshing = new Map();
   const background = new Set();
@@ -230,7 +231,7 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
       if (saved?.version !== SNAPSHOT_VERSION) return loaded;
       for (const repository of repositories()) {
         const entry = saved.repos?.[repository.name];
-        if (Number.isFinite(entry?.at) && entry.value && typeof entry.value === "object" && entry.value.name === repository.name) loaded.set(repository.name, { at: entry.at, value: entry.value });
+        if (Number.isFinite(entry?.at) && entry.value && typeof entry.value === "object" && entry.value.name === repository.name) loaded.set(repository.name, { at: entry.at, readAt: Number.isFinite(entry.readAt) ? entry.readAt : entry.at, value: entry.value });
       }
     } catch { /* no saved board yet, or one that can't be read: start cold */ }
     return loaded;
@@ -398,7 +399,7 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
       changed = true;
     }
     if (!changed) return;
-    snapshots.set(name, { at: entry.at, value: { ...entry.value, pulls: { ...entry.value.pulls, pulls: groupItems(items) } } });
+    snapshots.set(name, { ...entry, value: { ...entry.value, pulls: { ...entry.value.pulls, pulls: groupItems(items) } } });
     saveSnapshots();
     onChange(name);
   }
@@ -483,7 +484,7 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
       if ((await limitedUntil(repository)) !== null) {
         if (previous) return previous.value;
         const waiting = { name, error: "GitHub's rate limit is spent for now; ħares reads again once it resets.", pulls: null, issues: null, actions: null };
-        snapshots.set(name, { at: now(), value: waiting });
+        snapshots.set(name, { at: now(), readAt: now(), value: waiting });
         return waiting;
       }
       const started = now();
@@ -496,7 +497,7 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
       const keptOld = ["pulls", "issues", "actions"].some((part) => value[part]?.refreshError) || Boolean(value.refreshError);
       const at = keptOld && previous ? previous.at : now();
       const wasOld = previous !== null && started - previous.at > SHOW_AGE_MS;
-      snapshots.set(name, { at, value });
+      snapshots.set(name, { at, readAt: now(), value });
       saveSnapshots();
       if (!measured.has(name)) {
         // The first read of each repository since ħares started is the cold one: say where its time went.
@@ -532,7 +533,7 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
     if (fresh) return refresh(repository);
     const entry = snapshots.get(repository.name);
     if (entry) {
-      if (now() - entry.at >= STALE_MS) kick(repository);
+      if (now() - entry.readAt >= STALE_MS) kick(repository);
       return entry.value;
     }
     if (cachedOnly) {
@@ -547,7 +548,7 @@ export function createGithubBoard({ settings, stateDir, fetch = globalThis.fetch
     const every = active ? REFRESH_ACTIVE_MS : REFRESH_IDLE_MS;
     for (const repository of repositories()) {
       const entry = snapshots.get(repository.name);
-      if (!entry || now() - entry.at >= every) kick(repository);
+      if (!entry || now() - entry.readAt >= every) kick(repository);
     }
   }
 
