@@ -39,6 +39,22 @@ describe('Prose', () => {
     expect(element.querySelector('td img')).toBeNull();
   });
 
+  // Break caught: a failed image kept as a lightbox slide, or the remaining images opening the wrong slide once it left.
+  it('leaves an image that failed out of the lightbox, and opens the others at their own slide', async () => {
+    // jsdom has no modal dialogs; the other page specs stub showModal the same way.
+    HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute('open', ''); };
+    const fixture = TestBed.createComponent(Prose);
+    fixture.componentRef.setInput('body', '<p><img src="https://camo.githubusercontent.com/a.png" alt="A"> <img src="https://camo.githubusercontent.com/b.png" alt="B"></p>');
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    element.querySelector<HTMLImageElement>('img[alt="A"]')!.dispatchEvent(new Event('error'));
+    element.querySelector<HTMLButtonElement>('button.gh-shot')!.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(element.querySelector('dialog [aria-live="polite"]')?.textContent?.trim()).toBe('1 of 1');
+    expect(element.querySelector('dialog img')?.getAttribute('alt')).toBe('B');
+  });
+
   it('shows which task boxes are ticked after sanitising, not just the text beside them', async () => {
     const element = await render('<ul class="contains-task-list"><li class="task-list-item"><input type="checkbox" checked disabled> Done thing</li><li class="task-list-item"><input type="checkbox" disabled> Open thing</li></ul>');
     const boxes = [...element.querySelectorAll('.gh-task')];

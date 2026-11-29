@@ -44,7 +44,7 @@ type TabKey = 'description' | 'comments' | 'files' | 'checks';
           <span class="meta gh-d">{{ p.repo }} #{{ p.number }}, {{ opened().toLowerCase() }}</span>
           <h1 id="pr-title">{{ p.title }}</h1>
           <div class="status gh-m">
-            <hares-checks [states]="states()" />
+            @if (states().length) { <hares-checks [states]="states()" /> }
             <span [class]="'tone-' + status().tone">{{ status().text }}</span>
             <span class="gh-faint"><span class="gh-add">+{{ short(p.additions) }}</span> <span class="gh-del">−{{ short(p.deletions) }}</span></span>
           </div>

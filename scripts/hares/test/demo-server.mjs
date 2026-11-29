@@ -335,7 +335,7 @@ export async function startDemoServer({ port = 0, scenario = "waiting" } = {}) {
     ] });
     // One owner with its own token, one on the default token and one with none, so Settings shows each state.
     if (head === "github-tokens") return send(res, 200, { owners: [
-      { owner: "example", status: "default", repos: REPOS.slice(0, 2) },
+      { owner: "example", status: "default", repos: REPOS.filter((name) => !["thats-fair", "eduline-ai-shop"].includes(name)) },
       { owner: "fabbrika-malta", status: "missing", repos: ["thats-fair"] },
       { owner: "example-org", status: "own", repos: ["eduline-ai-shop"] },
     ], unknown: [] });

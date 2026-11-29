@@ -52,7 +52,7 @@ const HEALTH_EXTENSION = 'atlas-ops';
                   <span class="text-base font-medium break-words">{{ entry.owner }}</span>
                   <span class="text-[13.5px] text-faint">{{ tokenLine(entry.status) }}, for {{ entry.repos.join(', ') }}</span>
                   @if (entry.status !== 'own') {
-                    <code class="font-mono text-[13px] break-all text-muted">{{ product }} github-token set --owner {{ entry.owner }}</code>
+                    <code class="block overflow-x-auto font-mono text-[13px] whitespace-nowrap text-muted">{{ product }} github-token set --owner {{ entry.owner }}</code>
                   }
                 </span>
               </li>

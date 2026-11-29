@@ -208,8 +208,8 @@ hares-pr-detail-page .agent-row .gh-btn{flex:1 1 auto;min-height:46px;border-rad
   hares-pr-detail-page .actions{display:flex;flex-direction:column;gap:8px}
   hares-pr-detail-page .merge{min-height:52px;border-radius:16px;font-size:16px;box-shadow:0 10px 30px -16px var(--amber)}
   hares-pr-detail-page .actions .gh-faint{margin:0}
-  hares-pr-detail-page .pair{display:flex;gap:8px}
-  hares-pr-detail-page .pair .gh-btn{flex:1;min-height:46px;border-radius:14px;font-weight:500;font-size:15px}
+  hares-pr-detail-page .pair{display:flex;flex-wrap:wrap;gap:8px}
+  hares-pr-detail-page .pair .gh-btn{flex:1;min-width:0;min-height:46px;border-radius:14px;font-weight:500;font-size:15px}
 }
 
 /* hares-issue-detail-page */
