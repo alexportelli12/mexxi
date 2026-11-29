@@ -164,7 +164,7 @@ test("send_input steers a launched session that is idle", async (t) => {
   box.launched();
   box.fake.state.screens[PANE] = liveText("idle-prompt.live-redacted.txt");
   assert.deepEqual(await box.view.send(SESSION, "Now add tests"), { id: SESSION, status: "needs_input" });
-  assert.deepEqual(box.fake.writes(), [{ method: WRITE.agentPrompt, params: { target: PANE, text: "Now add tests" } }]);
+  assert.deepEqual(box.fake.steers(), ["Now add tests"]);
 });
 
 test("stop_run ends a launched session by closing its pane, and reports it stopped", async (t) => {

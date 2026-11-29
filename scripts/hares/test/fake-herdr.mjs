@@ -38,9 +38,13 @@ export async function waitFor(check, { timeoutMs = 5000, intervalMs = 10, what =
   }
 }
 
-/** An agent.list entry for a Claude pane, as herdr 0.9.5 reports one. */
-export function claudeAgent({ paneId = "wT:p1", terminalId = "term_test_1", sessionId = "11111111-1111-4111-8111-111111111111", status = "idle", seq = 100, cwd = "/tmp/hares-fake/repo", workspaceId = "wT", title = "Test session" } = {}) {
+/**
+ * An agent.list entry for a Claude pane, as herdr 0.9.5 reports one. `name` is the name agent.start gave it, and
+ * `launchPending` marks a launch herdr has not yet seen ready (a session started with a task, during its first turn).
+ */
+export function claudeAgent({ paneId = "wT:p1", terminalId = "term_test_1", sessionId = "11111111-1111-4111-8111-111111111111", status = "idle", seq = 100, cwd = "/tmp/hares-fake/repo", workspaceId = "wT", title = "Test session", name, launchPending = false } = {}) {
   return {
+    ...(name ? { name } : {}), ...(launchPending ? { launch_pending: true } : {}),
     terminal_id: terminalId, agent: "claude", terminal_title_stripped: title, agent_status: status,
     agent_session: { source: "herdr:claude", agent: "claude", kind: "id", value: sessionId },
     workspace_id: workspaceId, tab_id: `${workspaceId}:t1`, pane_id: paneId, focused: false,
@@ -60,6 +64,8 @@ export async function startFakeHerdr(t, { protocol = 22, agents = [], screens = 
   const reply = (conn, id, result) => conn.write(`${JSON.stringify({ id, result })}\n`);
   const fail = (conn, id, code, message) => conn.write(`${JSON.stringify({ id, error: { code, message } })}\n`);
 
+  const refusal = (code, message) => ({ refusal: { code, message } });
+
   function answer(method, params) {
     switch (method) {
       case "ping": return { type: "pong", version: "0.9.5", protocol: state.protocol };
@@ -75,7 +81,15 @@ export async function startFakeHerdr(t, { protocol = 22, agents = [], screens = 
       case WRITE.paneClose:
         state.agents = state.agents.filter((agent) => agent.pane_id !== params.pane_id);
         return { type: "ok" };
-      case WRITE.agentPrompt: return { type: "agent_prompted", agent: state.agents.find((agent) => agent.pane_id === params.target) ?? {} };
+      case WRITE.agentPrompt: {
+        // As herdr 0.9.5 answers (docs/hares.md, "What herdr accepts"): a live name or a pane id finds the agent,
+        // and a launch still pending is refused whichever way it is named.
+        const agent = state.agents.find((candidate) => candidate.name === params.target || candidate.pane_id === params.target);
+        if (!agent) return refusal("agent_not_found", `agent target ${params.target} not found`);
+        if (agent.launch_pending) return refusal("agent_not_ready", `agent ${params.target} is not an active named agent`);
+        if (agent.agent_status === "blocked") return refusal("agent_blocked", `agent ${params.target} is blocked and requires interactive input`);
+        return { type: "agent_prompted", agent };
+      }
       case WRITE.workspaceCreate: {
         const workspaceId = `wH${100 + state.nextId++}`;
         const workspace = { workspace_id: workspaceId, label: params.label ?? "", number: 9, focused: false, pane_count: 1, tab_count: 1, active_tab_id: `${workspaceId}:t1`, agent_status: "unknown" };
@@ -124,6 +138,7 @@ export async function startFakeHerdr(t, { protocol = 22, agents = [], screens = 
       } else {
         const result = answer(method, params);
         if (result === undefined) fail(conn, id, "unknown_method", `unknown method ${method}`);
+        else if (result.refusal) fail(conn, id, result.refusal.code, result.refusal.message);
         else reply(conn, id, result);
       }
       conn.end();
@@ -142,6 +157,15 @@ export async function startFakeHerdr(t, { protocol = 22, agents = [], screens = 
     subscriptions,
     /** Requests that would have changed a pane, in order. */
     writes: () => requests.filter((entry) => WRITE_METHODS.has(entry.method)),
+    /**
+     * The text of every steer, in order, whichever way it went: agent.prompt's text, or what a paste into the pane
+     * carried between its bracketed-paste markers.
+     */
+    steers: () => requests.flatMap(({ method, params }) => {
+      if (method === WRITE.agentPrompt) return [params.text];
+      const pasted = method === WRITE.paneSendText ? /^\x1b\[200~([\s\S]*)\x1b\[201~$/.exec(params.text ?? "") : null;
+      return pasted ? [pasted[1]] : [];
+    }),
     openSubscriptions: () => subscriptions.filter((entry) => entry.open),
     /** Push one line to every open subscription. */
     emit(line) {

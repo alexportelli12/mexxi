@@ -8,6 +8,7 @@
 import { closeSync, existsSync, openSync, readSync, readdirSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseWorkspaceOutput } from "./ibni-link.mjs";
 import { isSessionId } from "./pending.mjs";
 
 // Claude Code names a project folder after its cwd with every character that
@@ -124,6 +125,20 @@ export function toolTitle(name, input = {}) {
   }
 }
 
+/**
+ * A tool call that runs `ibni prepare` or `ibni adopt`: a Bash command, or a script's code that shells out to ibni.
+ * Only those inputs run anything; a file read or a search that merely names the command is no evidence.
+ */
+const CALLS_IBNI_WORKSPACE = /\bibni\s+(?:prepare|adopt)\b/;
+const callsIbniWorkspace = (input) => [input?.command, input?.code].some((text) => typeof text === "string" && CALLS_IBNI_WORKSPACE.test(text));
+
+/** What a tool result says, as text: its content is either a string or a list of blocks. */
+function resultText(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.filter((block) => block?.type === "text" && typeof block.text === "string").map((block) => block.text).join("\n");
+}
+
 function userText(content) {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
@@ -131,11 +146,21 @@ function userText(content) {
 }
 
 export class TranscriptFolder {
-  constructor() {
+  #worktreeRoot;
+  #ibniCalls = new Set();
+
+  /**
+   * worktreeRoot is mexxi's paths.worktreeRoot. With it, the folder also notes the ibni workspace the session set up
+   * last (`workspace`): the JSON `ibni prepare` or `ibni adopt` printed in reply to a call that ran it. herdr reports
+   * the folder Claude Code started in, usually the checkout, so this is how a session is tied to its worktree.
+   */
+  constructor({ worktreeRoot = null } = {}) {
     this.rows = [];
     this.title = null;
     this.firstPrompt = null;
     this.steps = new Map();
+    this.workspace = null;
+    this.#worktreeRoot = worktreeRoot;
   }
 
   #add(kind, data) {
@@ -163,6 +188,7 @@ export class TranscriptFolder {
       if (block?.type === "text" && block.text?.trim()) {
         touched.push(this.#add("assistant", { text: block.text, at }));
       } else if (block?.type === "tool_use") {
+        if (this.#worktreeRoot && callsIbniWorkspace(block.input)) this.#ibniCalls.add(block.id);
         const row = block.name === "AskUserQuestion"
           ? this.#add("question", { id: block.id, questions: block.input?.questions ?? [], answers: null, status: "asked", at })
           : this.#add("tool", { id: block.id, name: block.name, title: toolTitle(block.name, block.input), status: "running", at });
@@ -178,6 +204,10 @@ export class TranscriptFolder {
     if (Array.isArray(content)) {
       for (const block of content) {
         if (block?.type !== "tool_result") continue;
+        if (this.#ibniCalls.has(block.tool_use_id) && !block.is_error) {
+          // A later prepare or adopt in the same session replaces the workspace it set up before.
+          this.workspace = parseWorkspaceOutput(resultText(block.content), this.#worktreeRoot) ?? this.workspace;
+        }
         const row = this.steps.get(block.tool_use_id);
         if (!row) continue;
         const result = entry.toolUseResult;

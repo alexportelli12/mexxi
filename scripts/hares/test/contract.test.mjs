@@ -180,7 +180,7 @@ test("a pasted message of 10,000 characters over several lines goes to the sessi
   assert.equal(text.length, 9999);
   const sent = await request(box.server, "POST", `/api/sessions/${session.id}/steer`, { body: { expect, text } });
   assert.equal(sent.status, 200, JSON.stringify(sent.json));
-  assert.equal(box.fake.writes().findLast((entry) => entry.method === WRITE.agentPrompt).params.text, text);
+  assert.equal(box.fake.steers().at(-1), text);
 });
 
 test("GitHub writes go through gh only from the web app: merge carries the confirmed head, and a review can start a session", async (t) => {

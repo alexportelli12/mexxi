@@ -153,7 +153,7 @@ test("list, start, read output, send input and stop work end to end, each answer
   const sent = plain(await call(client, "send_input", { id: start.id, text: "Go on" }));
   assert.deepEqual(Object.keys(sent).sort(), ["id", "status"]);
   assert.equal(sent.id, start.id);
-  assert.ok(box.fake.writes().some((entry) => entry.method === WRITE.agentPrompt && entry.params.text === "Go on"), "the reply steered the session");
+  assert.deepEqual(box.fake.steers(), ["Go on"], "the reply steered the session");
   const after = JSON.parse(untrusted(await call(client, "get_output", { id: start.id, since: parsed.nextSince }), `segwi run ${start.id}`));
   assert.deepEqual(after.entries.map((entry) => [entry.kind, entry.text]), [["you", "Go on"]]);
 

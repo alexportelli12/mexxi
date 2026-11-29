@@ -170,10 +170,11 @@ export function createSessionService({
     if (!entry) {
       const file = locateTranscript({ sessionId, transcriptPath, cwd, home });
       if (!file) return null;
-      entry = { file, tail: openTail(file), folder: new TranscriptFolder(), resolved: new Set(), cwd: null, lastAt: null };
+      entry = { file, tail: openTail(file), folder: new TranscriptFolder({ worktreeRoot: settings.worktreeRoot }), resolved: new Set(), cwd: null, lastAt: null };
       transcripts.set(sessionId, entry);
     }
-    for (const line of entry.tail.read()) {
+    const lines = entry.tail.read();
+    for (const line of lines) {
       entry.folder.push(line);
       if (!entry.cwd && typeof line?.cwd === "string") entry.cwd = line.cwd;
       if (typeof line?.timestamp === "string") entry.lastAt = line.timestamp;
@@ -181,6 +182,8 @@ export function createSessionService({
         for (const block of line.message.content) if (block?.type === "tool_result" && block.tool_use_id) entry.resolved.add(block.tool_use_id);
       }
     }
+    // Kept in the store, so the link to the session's ibni workspace outlives a restart and a transcript ħares can't read.
+    if (lines.length && entry.folder.workspace && isClaudeId(sessionId)) store.setSessionWorkspace(sessionId, entry.folder.workspace);
     return entry;
   }
 
@@ -467,7 +470,10 @@ export function createSessionService({
       const transcript = isClaudeId(session.id) ? transcriptFor(session.id, { cwd: session.cwd }) : null;
       const rows = transcript ? transcript.folder.rows.filter((row) => row.seq > since).slice(0, limit) : [];
       const total = transcript ? transcript.folder.rows.length : 0;
-      const linked = await links.resolve({ repo: session.repo, cwd: session.alive ? session.cwd : null, firstPrompt: transcript?.folder.firstPrompt ?? null });
+      // A session that set up an ibni workspace works on that worktree's branch, whatever folder herdr reports for it.
+      const workspace = isClaudeId(session.id) ? store.sessionWorkspace(session.id) : null;
+      const branchFolder = workspace?.worktreePath ?? (session.alive ? session.cwd : null);
+      const linked = await links.resolve({ repo: session.repo, cwd: branchFolder, firstPrompt: transcript?.folder.firstPrompt ?? null });
       const { items, count } = await pendingFor(session);
       return {
         session,
