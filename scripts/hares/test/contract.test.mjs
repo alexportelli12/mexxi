@@ -9,7 +9,7 @@ import { WRITE } from "./fake-herdr.mjs";
 import { request, startHares, waitFor } from "./helpers.mjs";
 
 const screen = (name) => readFileSync(new URL(`./fixtures/herdr/screens/${name}`, import.meta.url), "utf8");
-const SESSION_KEYS = ["alive", "endedAt", "id", "lastActivityAt", "line", "links", "pendingCount", "repo", "run", "seq", "startedAt", "startedBy", "status", "terminalId", "title", "waitingOn"];
+const SESSION_KEYS = ["alive", "endedAt", "endedBy", "id", "lastActivityAt", "line", "links", "pendingCount", "repo", "run", "seq", "startedAt", "startedBy", "status", "terminalId", "title", "waitingOn"];
 const PENDING_KEYS = ["answerable", "askedAt", "asker", "chat", "expect", "freeText", "id", "items", "kind", "reason", "sessionId"];
 const keys = (box) => box.fake.writes().filter((entry) => [WRITE.paneSendKeys, WRITE.agentSendKeys, WRITE.paneSendText].includes(entry.method));
 const fruit = { kind: "question", event: "PreToolUse", toolUseId: "toolu_f1", toolName: "AskUserQuestion", recordId: "question_toolu_f1",

@@ -1,5 +1,5 @@
 import type { Session } from '../models';
-import { barLabel, barSegments, countPhases, dayLabel, expectOf, heading, phaseOf, shortAge, sortSessions, stateWord } from './session-view';
+import { barLabel, barSegments, countPhases, dayLabel, expectOf, heading, isFinished, phaseOf, shortAge, sortSessions, stateWord } from './session-view';
 
 const row = (status: Session['status'], extra: Partial<Session> = {}) => ({ status, alive: true, lastActivityAt: '2026-11-28T12:00:00Z', ...extra }) as Session;
 
@@ -9,6 +9,14 @@ describe('session view', () => {
     expect(phaseOf('working')).toBe('working');
     for (const status of ['idle', 'done', 'unknown'] as const) expect(phaseOf(status)).toBe('idle');
     expect(countPhases([row('blocked'), row('working'), row('working'), row('done')])).toEqual({ waiting: 1, working: 2, idle: 1 });
+  });
+
+  it('leaves a session whose pane is gone out of every count, so it is never shown as idle', () => {
+    const gone = row('done', { alive: false, endedBy: 'gone' });
+    const ended = row('done', { alive: false, endedBy: 'app' });
+    const starting = row('unknown', { alive: false, endedBy: null });
+    expect(countPhases([row('idle'), gone, ended, starting])).toEqual({ waiting: 0, working: 0, idle: 2 });
+    expect([gone, ended, starting, row('idle')].map(isFinished)).toEqual([true, true, false, false]);
   });
 
   it('draws one bar segment per group that has sessions, with the counts for a screen reader', () => {
@@ -47,10 +55,13 @@ describe('session view', () => {
     expect(sorted.map((session) => session.title)).toEqual(['waits', 'new work', 'old work', 'idle']);
   });
 
-  it('says a closed pane is finished whatever status it last had', () => {
-    expect(stateWord({ status: 'blocked', alive: false, waitingOn: 'question' })).toBe('Finished');
-    expect(stateWord({ status: 'blocked', alive: true, waitingOn: 'permission' })).toBe('Needs your approval');
-    expect(stateWord({ status: 'blocked', alive: true, waitingOn: 'question' })).toBe('Waiting for you');
+  it('says Finished when the pane is gone, Ended when it was ended here, and ready for a message at the prompt', () => {
+    expect(stateWord({ status: 'blocked', alive: false, waitingOn: 'question', endedBy: 'gone' })).toBe('Finished');
+    expect(stateWord({ status: 'done', alive: false, waitingOn: null, endedBy: 'app' })).toBe('Ended');
+    expect(stateWord({ status: 'idle', alive: true, waitingOn: null, endedBy: null })).toBe('Ready for your next message');
+    expect(stateWord({ status: 'done', alive: true, waitingOn: null, endedBy: null })).toBe('Ready for your next message');
+    expect(stateWord({ status: 'blocked', alive: true, waitingOn: 'permission', endedBy: null })).toBe('Needs your approval');
+    expect(stateWord({ status: 'blocked', alive: true, waitingOn: 'question', endedBy: null })).toBe('Waiting for you');
   });
 
   it('sends back the status and sequence the person saw', () => {

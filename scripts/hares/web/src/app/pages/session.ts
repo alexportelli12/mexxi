@@ -5,7 +5,7 @@ import { now } from '../core/clock';
 import { LiveService } from '../core/live';
 import { trackSession } from '../core/session-detail';
 import { sendFailure, type SendFailure } from '../core/send-failure';
-import { expectOf, longAge, phaseOf, stateWord } from '../core/session-view';
+import { expectOf, isFinished, longAge, phaseOf, stateWord } from '../core/session-view';
 import { Banner } from '../ui/banner';
 import { BackLink } from '../ui/back-link';
 import { Button } from '../ui/button';
@@ -142,6 +142,11 @@ const PINNED_PX = 120;
         } @else {
           <button type="button" class="menu-item" (click)="startRename(current.title)"><span class="text-muted"><hares-icon name="rename" /></span>Rename</button>
         }
+        @if (finished(current)) {
+          <div class="mx-3 my-2 h-px bg-line"></div>
+          <button type="button" class="menu-item" [disabled]="busy()" (click)="remove()"><span class="text-muted"><hares-icon name="x" /></span>Remove from list</button>
+          <p class="mx-3 mt-1 text-[13.5px] leading-[1.4] text-faint">Hides it on Now, and closes the shell tab its pane left open, if any. The transcript and activity stay.</p>
+        }
         @if (current.alive) {
           <div class="mx-3 my-2 h-px bg-line"></div>
           <button type="button" class="menu-item text-red" [attr.aria-expanded]="ending()" (click)="ending.set(!ending())"><hares-icon name="x" />End session</button>
@@ -173,6 +178,7 @@ export class SessionPage {
   });
   protected readonly phaseOf = phaseOf;
   protected word = stateWord;
+  protected finished = isFinished;
   protected age = (iso: string): string => longAge(iso, now());
 
   protected readonly menu = signal(false);
@@ -347,6 +353,16 @@ export class SessionPage {
     void this.act(() => this.api.end(session.id, expectOf(session)), () => {
       this.closeMenu();
       void this.router.navigate(['/']);
+    });
+  }
+
+  protected remove(): void {
+    const session = this.session();
+    if (!session) return;
+    void this.act(() => this.api.remove(session.id), () => {
+      this.closeMenu();
+      // Back on Now the removed session is gone, so focus starts at the list of running sessions.
+      void this.router.navigate(['/']).then(() => setTimeout(() => document.getElementById('h-atlas')?.focus()));
     });
   }
 

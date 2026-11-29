@@ -17,7 +17,7 @@ export const DEFAULT_NOTIFICATION_EVENTS = { asks: true, finishes: true, mainRed
 // version 6 a person's acceptance of a pull request's gate-weakening changes (decision 0027),
 // version 7 the herdr era (sessions ħares starts, renames, hook-fed approvals, notification
 // settings, gate acceptances keyed by pull request), version 8 the 90-day audit retention, version 9 the
-// ibni workspace each session set up.
+// ibni workspace each session set up, version 10 when a person removed a finished session from Now.
 const MIGRATIONS = [
   `CREATE TABLE runs (
      id TEXT PRIMARY KEY, repo TEXT NOT NULL, action TEXT NOT NULL, task TEXT NOT NULL, status TEXT NOT NULL,
@@ -116,6 +116,9 @@ const MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS session_workspaces (
      session_id TEXT PRIMARY KEY, ibni_session_id TEXT NOT NULL, worktree_path TEXT NOT NULL, branch TEXT NOT NULL, at TEXT NOT NULL
    );`,
+  // Version 10: a finished launch a person removed from Now. Only the list hides it; the transcript, the audit and
+  // the launch itself stay, so the session still opens from its pull request, issue or Activity.
+  "ALTER TABLE launches ADD COLUMN hidden_at TEXT;",
 ];
 
 const RUN_COLUMNS = {
@@ -159,7 +162,7 @@ function launchFromRow(row) {
   return {
     id: row.id, clientId: row.client_id, sessionId: row.session_id, paneId: row.pane_id, terminalId: row.terminal_id,
     workspaceId: row.workspace_id, repo: row.repo, action: row.action, task: row.task, createdAt: row.created_at,
-    endedAt: row.ended_at, endedBy: row.ended_by, reason: row.reason,
+    endedAt: row.ended_at, endedBy: row.ended_by, reason: row.reason, hiddenAt: row.hidden_at ?? null,
   };
 }
 
@@ -214,6 +217,7 @@ export function openStore(file, { now = () => new Date() } = {}) {
     launchByClient: db.prepare("SELECT * FROM launches WHERE client_id = ?"),
     launchBySession: db.prepare("SELECT * FROM launches WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1"),
     endLaunch: db.prepare("UPDATE launches SET ended_at = ?, ended_by = ?, reason = ? WHERE id = ? AND ended_at IS NULL"),
+    hideLaunches: db.prepare("UPDATE launches SET hidden_at = ? WHERE (id = ? OR session_id = ?) AND ended_at IS NOT NULL AND hidden_at IS NULL"),
     openLaunches: db.prepare("SELECT * FROM launches WHERE ended_at IS NULL ORDER BY created_at, rowid"),
     launchesSince: db.prepare("SELECT COUNT(*) AS n FROM launches WHERE created_at >= ?"),
     lastLaunch: db.prepare("SELECT * FROM launches WHERE repo = ? ORDER BY created_at DESC, rowid DESC LIMIT 1"),
@@ -377,6 +381,8 @@ export function openStore(file, { now = () => new Date() } = {}) {
     endLaunch(id, { endedBy, reason = null }) {
       return statements.endLaunch.run(stamp(), endedBy, reason ? cleanText(reason, 500) : null, id).changes === 1;
     },
+    /** Hides a finished session from Now: every ended launch with this launch id or Claude session id. A later launch shows again. */
+    hideLaunches: (launchId, sessionId = null) => statements.hideLaunches.run(stamp(), launchId, sessionId ?? launchId).changes,
     openLaunches: () => statements.openLaunches.all().map(launchFromRow),
     listLaunches({ repo, limit = 50 } = {}) {
       const rows = repo

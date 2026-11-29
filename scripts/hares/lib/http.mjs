@@ -331,7 +331,8 @@ export function createHandler({
 
     // --- Sessions
     ["GET", "/api/sessions", "none", async () => {
-      const rows = (await sessions.list()).map(sessionRow);
+      // Now's list: live sessions, and finished ones for a day unless removed (sessions.listed).
+      const rows = (await sessions.listed()).map(sessionRow);
       return { sessions: rows.sort((a, b) => String(b.lastActivityAt ?? "").localeCompare(String(a.lastActivityAt ?? ""))) };
     }],
     ["POST", "/api/sessions", "startSession", async ({ body, identity }) => {
@@ -370,6 +371,8 @@ export function createHandler({
       const ended = await sessions.end(params.id, { confirm: body.confirm, expect: body.expect }, by(identity));
       return { session: sessionRow(ended) };
     }],
+    ["POST", "/api/sessions/clear-finished", "clearFinished", async ({ identity }) => sessions.clearFinished(by(identity))],
+    ["POST", "/api/sessions/:id/remove", "removeSession", async ({ params, identity }) => sessions.remove(params.id, by(identity))],
     ["POST", "/api/sessions/:id/resume", "resume", async ({ params, identity }) => {
       const session = await sessions.resume(params.id, by(identity));
       return { body: { session: { id: session.launchId ?? session.id } } };

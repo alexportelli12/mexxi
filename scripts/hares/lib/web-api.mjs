@@ -8,6 +8,7 @@ import { renderMarkdown } from "./markdown.mjs";
 
 const UNKNOWN_EXPECT = { terminalId: null, sessionId: null, status: "unknown", seq: 0 };
 const WEB_STATUS = { blocked: "blocked", working: "working", idle: "idle", done: "done", unknown: "unknown", starting: "unknown", closed: "done", failed: "done" };
+const WEB_ENDED_BY = { hares: "app", gone: "gone", failed: "failed" };
 const PENDING_KINDS = new Set(["question", "plan", "permission", "trust"]);
 const GREEN = new Set(["success", "neutral", "skipped"]);
 const VERBS = {
@@ -49,6 +50,9 @@ export function webSession(session, links = null, run = null) {
     startedAt: session.createdAt ?? session.lastActivityAt ?? null,
     lastActivityAt: session.lastActivityAt ?? session.createdAt ?? null,
     endedAt: session.endedAt ?? null,
+    // Why its pane is gone: "app" when it was ended here (as startedBy names this app), "gone" when the pane closed
+    // some other way, "failed" when it never started; null while it runs or starts.
+    endedBy: session.alive ? null : WEB_ENDED_BY[session.endedBy] ?? null,
     line: sessionLine(session),
     waitingOn: session.status === "blocked" ? (session.waiting === "question" ? "question" : "permission") : null,
     pendingCount: session.pendingCount ?? 0,

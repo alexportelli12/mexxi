@@ -52,10 +52,15 @@ export function claudeAgent({ paneId = "wT:p1", terminalId = "term_test_1", sess
   };
 }
 
-export async function startFakeHerdr(t, { protocol = 22, agents = [], screens = {}, explains = {}, workspaces = [] } = {}) {
+/** A pane at a shell prompt with no agent in it, as session.snapshot lists one: what an agent leaves behind when it exits. */
+export function shellPane({ paneId, terminalId, workspaceId = "wT" }) {
+  return { pane_id: paneId, terminal_id: terminalId, workspace_id: workspaceId, tab_id: `${workspaceId}:t1`, agent_status: "unknown", focused: false, revision: 0 };
+}
+
+export async function startFakeHerdr(t, { protocol = 22, agents = [], screens = {}, explains = {}, workspaces = [], shells = [] } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "hares-herdr-"));
   const socket = path.join(dir, "herdr.sock");
-  const state = { protocol, agents, screens, explains, workspaces, nextId: 1, failures: new Map(), afterRead: new Map() };
+  const state = { protocol, agents, screens, explains, workspaces, shells, nextId: 1, failures: new Map(), afterRead: new Map() };
   const requests = [];
   const timeline = [];
   const subscriptions = [];
@@ -71,7 +76,12 @@ export async function startFakeHerdr(t, { protocol = 22, agents = [], screens = 
       case "ping": return { type: "pong", version: "0.9.5", protocol: state.protocol };
       case "agent.list": return { type: "agent_list", agents: structuredClone(state.agents) };
       case "session.snapshot":
-        return { type: "session_snapshot", snapshot: { version: "0.9.5", protocol: state.protocol, workspaces: structuredClone(state.workspaces), tabs: [], panes: [], layouts: [], agents: structuredClone(state.agents) } };
+        return { type: "session_snapshot", snapshot: { version: "0.9.5", protocol: state.protocol, workspaces: structuredClone(state.workspaces), tabs: [], layouts: [], agents: structuredClone(state.agents),
+          // Every pane: the agents' (marked with their agent, as herdr does) and the plain shells.
+          panes: [
+            ...state.agents.map((agent) => ({ pane_id: agent.pane_id, terminal_id: agent.terminal_id, workspace_id: agent.workspace_id, tab_id: agent.tab_id, agent: agent.agent, agent_status: agent.agent_status })),
+            ...structuredClone(state.shells),
+          ] } };
       case "pane.read": {
         const agent = state.agents.find((candidate) => candidate.pane_id === params.pane_id);
         return { type: "pane_read", read: { pane_id: params.pane_id, workspace_id: agent?.workspace_id ?? "wT", tab_id: agent?.tab_id ?? "wT:t1", source: params.source, format: "text", text: state.screens[params.pane_id] ?? "", revision: 0, truncated: false } };
@@ -80,6 +90,7 @@ export async function startFakeHerdr(t, { protocol = 22, agents = [], screens = 
       case WRITE.paneSendKeys: case WRITE.paneSendText: case WRITE.agentSendKeys: case WRITE.workspaceClose: return { type: "ok" };
       case WRITE.paneClose:
         state.agents = state.agents.filter((agent) => agent.pane_id !== params.pane_id);
+        state.shells = state.shells.filter((pane) => pane.pane_id !== params.pane_id);
         return { type: "ok" };
       case WRITE.agentPrompt: {
         // As herdr 0.9.5 answers (docs/hares.md, "What herdr accepts"): a live name or a pane id finds the agent,

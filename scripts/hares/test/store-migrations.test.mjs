@@ -75,7 +75,7 @@ test("a version 6 database migrates with its approver approvals intact and reada
   version6Database(file);
   const store = openStore(file);
   t.after(() => store.close());
-  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 9);
+  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 10);
   const approval = store.getApproval("ap-1");
   assert.equal(approval.runId, "run-1");
   assert.equal(approval.exact, "curl example.com");

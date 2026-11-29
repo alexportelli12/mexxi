@@ -4,7 +4,7 @@ import type { Health, HeldNotification, Pending, Session } from '../models';
 import { GithubApi } from '../pages/github/github-api';
 import type { PrSummary } from '../pages/github/models';
 import { ApiError, ApiService } from './api';
-import { countPhases, sortSessions } from './session-view';
+import { countPhases, isFinished, sortFinished, sortSessions } from './session-view';
 
 export type Connection = 'connecting' | 'live' | 'reconnecting';
 export const BACKOFF_MS = [1000, 2000, 5000, 10_000];
@@ -45,7 +45,10 @@ export class LiveService {
   /** True while the server can't be reached at all. */
   private readonly unreachable = signal(false);
 
-  readonly ordered = computed(() => sortSessions(this.sessions()));
+  /** The sessions that are still open, waiting first. */
+  readonly ordered = computed(() => sortSessions(this.sessions().filter((session) => !isFinished(session))));
+  /** Sessions whose pane is gone, for Now's collapsed Finished group; the server drops them after a day. */
+  readonly finished = computed(() => sortFinished(this.sessions().filter(isFinished)));
   readonly counts = computed(() => countPhases(this.sessions()));
   readonly needsCount = computed(() => this.questions().length);
   /** The server answers but herdr doesn't, or the server doesn't answer: either way atlas can't be seen. */
