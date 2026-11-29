@@ -140,12 +140,14 @@ export function createLinkIndex({ sessions, store, approvals, settings, ibni = c
     return { snapshots: found, runs: tracks };
   }
 
+  /**
+   * The session a test picks out. Several can match: a session that adopted a pull request's worktree shares its
+   * branch with the one that prepared it, whose run ibni has since handed over. The one working in a workspace
+   * ibni still lists for it (it has a run track) wins, so readiness reads the live run's snapshot.
+   */
   const sessionWhere = (test) => {
-    for (const [id, linked] of links) {
-      const session = latest.get(id);
-      if (session && test(session, linked)) return id;
-    }
-    return null;
+    const matches = [...links].filter(([id, linked]) => latest.has(id) && test(latest.get(id), linked)).map(([id]) => id);
+    return matches.find((id) => runs.has(id)) ?? matches[0] ?? null;
   };
 
   return {

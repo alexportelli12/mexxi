@@ -272,6 +272,16 @@ test("herdr refusing a steer comes back as a 502 with herdr's reason, both ways"
   }
 });
 
+// Break caught: a paste that went in but whose Enter failed reported as a plain refusal, so the person sends the
+// kept text again and it lands in the input box twice.
+test("a pasted message whose Enter herdr refused says it is already in the pane", async (t) => {
+  const fake = await startFakeHerdr(t, { agents: [claudeAgent({ paneId: PANE, terminalId: "term_t1", sessionId: SESSION, status: "idle", seq: 3 })] });
+  fake.failNext(WRITE.paneSendKeys, "pane_not_found", "pane wT:p1 not found");
+  const guard = createGuard({ socket: fake.socket });
+  await assert.rejects(guard.steer({ paneId: PANE, expect: { terminalId: "term_t1", sessionId: SESSION, status: "idle", seq: 3 }, text: "hello" }),
+    (error) => error.status === 502 && /pasted the message but didn't press Enter: pane wT:p1 not found\. Press Enter in the terminal/.test(error.message));
+});
+
 test("closes a pane only while it is the session the person saw", async (t) => {
   const fake = await startFakeHerdr(t, { agents: [claudeAgent({ paneId: PANE, terminalId: "term_t1", sessionId: SESSION, status: "idle", seq: 9 })] });
   const guard = createGuard({ socket: fake.socket });

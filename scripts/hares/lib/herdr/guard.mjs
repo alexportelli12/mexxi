@@ -173,7 +173,13 @@ export function createGuard({ socket, request = herdrRequest, write = herdrWrite
           await send("agent.prompt", { target: agent.name, text: message });
         } else {
           await send("pane.send_text", { pane_id: paneId, text: `${PASTE_START}${message}${PASTE_END}` });
-          await send("pane.send_keys", { pane_id: paneId, keys: ["enter"] });
+          try {
+            await send("pane.send_keys", { pane_id: paneId, keys: ["enter"] });
+          } catch (error) {
+            // The text is already in the session's input box: sending it again would paste it twice.
+            if (error instanceof HerdrError) throw new HttpError(502, `herdr pasted the message but didn't press Enter: ${error.message}. Press Enter in the terminal rather than sending it again.`);
+            throw error;
+          }
         }
       } catch (error) {
         // herdr's refusal in its own words, as a refusal (502), so the app shows it as an error and keeps the text.

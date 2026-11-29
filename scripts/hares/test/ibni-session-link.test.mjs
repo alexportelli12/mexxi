@@ -122,6 +122,23 @@ test("a session that adopted a pull request's workspace gets that workspace's tr
   assert.deepEqual(asked, ["ibni-adopted"]);
 });
 
+// Break caught: readiness asking the session that prepared a pull request's worktree, whose run ibni handed over
+// when a follow-up session adopted it, so it finds no snapshot while the follow-up session has one.
+test("after a follow-up session adopts the worktree, the pull request's session is the follow-up, with its snapshot", async (t) => {
+  const repo = makeRepo(t);
+  const home = tempDir(t, "hares-link-home-");
+  const file = path.join(tempDir(t, "hares-link-data-"), "segwi.db");
+  // ibni now lists the worktree under the follow-up's own id; the first session's id is gone.
+  const workspaces = [{ sessionId: "ibni-follow-up", worktreePath: WORKTREE, branch: BRANCH }];
+  writeTranscript(home, repo, SESSION, runTranscript(repo, "prepare --slug fix-login", { operation: "prepare", sessionId: "ibni-prep", worktreePath: WORKTREE, branch: BRANCH }));
+  writeTranscript(home, repo, PLAIN, runTranscript(repo, "adopt --pr https://github.com/me/my-app/pull/7", { operation: "adopt", sessionId: "ibni-follow-up", worktreePath: WORKTREE, branch: BRANCH }));
+  const { linkIndex } = await serve(t, { repo, home, file, workspaces, sessions: [SESSION, PLAIN] });
+  await linkIndex.refresh();
+  assert.equal(linkIndex.runOf(SESSION), null, "the handed-over run is not the first session's any more");
+  assert.equal(linkIndex.sessionForPr("my-app", 7), PLAIN);
+  assert.equal(linkIndex.sessionFacts(PLAIN).snapshot?.branch, BRANCH);
+});
+
 // Break caught: every session in the checkout shown a track, say the first workspace ibni lists, or the one a
 // neighbouring session set up.
 test("a session in the same checkout that set up no workspace gets no track", async (t) => {

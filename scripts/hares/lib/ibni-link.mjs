@@ -100,9 +100,6 @@ function passes(gate) {
   };
 }
 
-/** The commands whose JSON names the workspace a session goes on to work in. */
-const SETS_UP_WORKSPACE = new Set(["prepare", "adopt"]);
-
 /** The JSON object that opens at `start`, read to its matching brace (braces inside strings don't count), or null. */
 function objectAt(text, start) {
   let depth = 0;
@@ -138,7 +135,7 @@ export function parseWorkspaceOutput(text, worktreeRoot) {
   if (typeof worktreeRoot !== "string" || !worktreeRoot || !/"operation"\s*:\s*"(?:prepare|adopt)"/.test(source)) return null;
   for (let start = source.indexOf("{"); start !== -1; start = source.indexOf("{", start + 1)) {
     const value = objectAt(source, start);
-    if (!value || !SETS_UP_WORKSPACE.has(value.operation)) continue;
+    if (!value || !SETS_UP.has(value.operation)) continue;
     const { operation, sessionId, worktreePath, branch } = value;
     if (typeof sessionId !== "string" || !sessionId || typeof worktreePath !== "string" || typeof branch !== "string") continue;
     // A path outside the worktree root is not one hares should work with.

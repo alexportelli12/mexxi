@@ -125,15 +125,12 @@ export function toolTitle(name, input = {}) {
   }
 }
 
-/** A tool call that runs `ibni prepare` or `ibni adopt`: a Bash command, or a script that shells out to ibni. */
+/**
+ * A tool call that runs `ibni prepare` or `ibni adopt`: a Bash command, or a script's code that shells out to ibni.
+ * Only those inputs run anything; a file read or a search that merely names the command is no evidence.
+ */
 const CALLS_IBNI_WORKSPACE = /\bibni\s+(?:prepare|adopt)\b/;
-const callsIbniWorkspace = (input) => {
-  try {
-    return CALLS_IBNI_WORKSPACE.test(JSON.stringify(input ?? {}));
-  } catch {
-    return false;
-  }
-};
+const callsIbniWorkspace = (input) => [input?.command, input?.code].some((text) => typeof text === "string" && CALLS_IBNI_WORKSPACE.test(text));
 
 /** What a tool result says, as text: its content is either a string or a list of blocks. */
 function resultText(content) {

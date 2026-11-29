@@ -192,7 +192,8 @@ test("a later prepare or adopt replaces the workspace, and an adopt of a merged 
 // Break caught: any text that looks like ibni's JSON (a file read, a failed run, a worktree elsewhere) links a session
 // to a run it never set up, and readiness then judges its pull request by that run's record.
 test("ibni's JSON links nothing unless a call that ran ibni prepare or adopt returned it, without error, for a worktree under the root", () => {
-  assert.equal(workspaceOf(call("Read", { file_path: "/tmp/prepare.json" }, JSON.stringify(PREPARED))), null);
+  assert.equal(workspaceOf(call("Read", { file_path: "/tmp/ibni prepare.json" }, JSON.stringify(PREPARED))), null);
+  assert.equal(workspaceOf(call("Grep", { pattern: "ibni adopt", path: "/tmp" }, JSON.stringify(ADOPTED))), null);
   assert.equal(workspaceOf(call("Bash", { command: "ibni prepare --slug x" }, JSON.stringify(PREPARED), { isError: true })), null);
   assert.equal(workspaceOf(call("Bash", { command: "ibni prepare --slug x" }, JSON.stringify({ ...PREPARED, worktreePath: "/tmp/elsewhere/fix" }))), null);
   assert.equal(workspaceOf(call("Bash", { command: "ibni prepare --slug x" }, "fatal: not a git repository")), null);
