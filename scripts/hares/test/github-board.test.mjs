@@ -5,13 +5,14 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { closingIssues, createGithubBoard, summarizeChecks } from "../lib/github-board.mjs";
 import { githubClient, saveGithubToken } from "../lib/github.mjs";
+import { webCi } from "../lib/web-api.mjs";
 import { tempDir } from "./helpers.mjs";
 
 const fixture = (name) => JSON.parse(readFileSync(new URL("./fixtures/github/" + name, import.meta.url), "utf8"));
 const TOKEN = "github_pat_" + "A1b2C3d4E5".repeat(8);
 const REPOS = [{ name: "my-app", path: "/nonexistent/my-app", github: "example/my-app" }];
 
-function fakeGithub({ runs = "actions-runs-main-red.json", fail = {} } = {}) {
+function fakeGithub({ runs = "actions-runs-main-red.json", fail = {}, workflows = 2 } = {}) {
   // fail["/graphql"] = a status makes GraphQL answer with it; the REST paths work as before.
   const calls = [];
   const checks = fixture("check-runs.json");
@@ -25,7 +26,8 @@ function fakeGithub({ runs = "actions-runs-main-red.json", fail = {} } = {}) {
     if (url.pathname === "/graphql") return json(fixture(JSON.parse(init.body).query.includes("pullRequest(number") ? "graphql-pr-1-review-threads.json" : "graphql-list-review-threads.json"));
     const p = url.pathname.replace("/repos/example/my-app", "");
     let match;
-    if (p === "/") return json({ default_branch: "main" });
+    if (p === "") return json({ default_branch: "main" });
+    if (p === "/actions/workflows") return json({ total_count: workflows, workflows: [] });
     if (p === "/pulls") return json(url.searchParams.get("head") ? fixture("pulls-by-branch.json") : pulls);
     if (p === "/issues") return json(fixture("issues-open.json"));
     if (p === "/actions/runs") return json(fixture(runs));
@@ -98,7 +100,22 @@ test("Actions: the latest verdict of each workflow on the default branch decides
   assert.equal(green.repos[0].actions.main.red, false);
 });
 
-test("the board only sends GETs to the configured repository plus read-only GraphQL queries, asks for 10 runs, and uses the read token", async (t) => {
+// Break caught: the repository read as /repos/owner/name/ (with the slash), which GitHub answers 404, so every
+// repository's Actions failed and the CI screen said "No runs on the default branch yet" for all of them.
+test("CI reads the repository at its own URL and gets the default branch's runs", async (t) => {
+  const { board } = boot(t);
+  const ci = webCi(await board.ci("my-app"));
+  assert.equal(ci.status, "ok");
+  assert.equal(ci.latest.branch, "main");
+  assert.ok(ci.history.length > 0);
+});
+
+test("a repository with no workflows says so, rather than looking green or empty", async (t) => {
+  const { board } = boot(t, { github: fakeGithub({ workflows: 0 }) });
+  assert.equal(webCi(await board.ci("my-app")).status, "no-workflows");
+});
+
+test("the board only sends GETs to the configured repository plus read-only GraphQL queries, asks for the default branch's runs, and uses the read token", async (t) => {
   const { board, github } = boot(t);
   await board.board();
   await board.prDetail("my-app", 1);
@@ -109,7 +126,7 @@ test("the board only sends GETs to the configured repository plus read-only Grap
   const graphql = github.calls.filter((entry) => entry.path === "/graphql");
   assert.equal(graphql.length, 2, "one list query per repository and one detail query");
   for (const call of graphql) assert.match(JSON.parse(call.body).query, /^query\b/);
-  assert.ok(github.calls.some((call) => call.path === "/repos/example/my-app/actions/runs" && call.search === "?per_page=10"));
+  assert.ok(github.calls.some((call) => call.path === "/repos/example/my-app/actions/runs" && call.search === "?branch=main&per_page=20"), "runs are asked for on the default branch");
 });
 
 test("answers are cached for 30 seconds, refetched after, and fresh skips the cache", async (t) => {
@@ -287,7 +304,7 @@ test("a pull request no session made is ready on GitHub's facts alone: not a dra
   const asked = [];
   const board = bootLinked(t, { readiness: { forPr: async (target) => { asked.push(target); return { ready: false }; } } });
   const { pulls } = (await board.board()).repos[0].pulls;
-  assert.deepEqual(numbers(pulls.ready).sort(), [1, 4], "mergeable and green (#1's own answer says mergeable too)");
+  assert.deepEqual(numbers(pulls.ready).sort(), [4], "mergeable and green; #1 is too, but a reviewer asked for changes");
   assert.ok(!numbers(pulls.ready).includes(3), "green but not mergeable is not ready");
   assert.ok(!numbers(pulls.ready).includes(5), "a draft is never ready");
   assert.deepEqual(asked, [], "no session made them, so the session gate is not asked");

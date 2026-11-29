@@ -6,12 +6,12 @@ import { LiveService } from '../core/live';
 import { trackSession } from '../core/session-detail';
 import { barLabel, barSegments, clockTime, expectOf, heading, longAge, phaseOf, stateWord } from '../core/session-view';
 import { Banner } from '../ui/banner';
-import { Button } from '../ui/button';
 import { Icon } from '../ui/icon';
 import { Lantern } from '../ui/lantern';
 import { PermissionCard } from '../ui/permission-card';
 import { QuestionCard } from '../ui/question-card';
 import { StatusBar } from '../ui/status-bar';
+import { RunTrackView } from '../ui/run-track';
 import { Transcript } from '../ui/transcript';
 
 /** How much of the transcript the cockpit shows; the session page has all of it. */
@@ -24,7 +24,7 @@ const SHOWN_ENTRIES = 12;
  */
 @Component({
   selector: 'hares-cockpit',
-  imports: [Banner, Button, Icon, Lantern, PermissionCard, QuestionCard, RouterLink, StatusBar, Transcript],
+  imports: [Banner, Icon, Lantern, PermissionCard, QuestionCard, RouterLink, RunTrackView, StatusBar, Transcript],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'flex flex-wrap items-start gap-12' },
   template: `
@@ -34,11 +34,6 @@ const SHOWN_ENTRIES = 12;
         <p class="mt-3 text-base leading-[1.45] text-muted">{{ top().sub }}</p>
         @if (live.loaded()) { <hares-status-bar class="mt-6" [compact]="true" [segments]="segments()" [label]="barText()" /> }
       </section>
-      @if (live.offline()) {
-        <hares-banner kind="error">Can’t reach {{ host() }}.@if (lastSeen()) { You’re seeing what it showed at {{ lastSeen() }}. }
-          <button action hares-button size="sm" variant="quiet" type="button" (click)="live.refresh()">Retry</button>
-        </hares-banner>
-      }
       <section aria-labelledby="dh-atlas" class="flex flex-col">
         <div class="sect-head mb-1.5"><h2 id="dh-atlas">On {{ host() }}</h2><span class="text-[13.5px] text-faint">{{ live.sessions().length }} {{ live.sessions().length === 1 ? 'session' : 'sessions' }}</span></div>
         @for (session of live.ordered(); track session.id) {
@@ -68,6 +63,7 @@ const SHOWN_ENTRIES = 12;
               <span class="font-semibold" [class]="session.status === 'blocked' ? 'text-amber-text' : session.status === 'working' ? 'text-teal' : 'text-muted'">{{ word(session) }}</span>
               <span class="text-faint">{{ session.repo || 'No repo' }}, {{ since(session.startedAt) }}</span>
             </p>
+            @if (session.run; as run) { <hares-run-track class="-mx-5 max-w-120" variant="header" [track]="run" /> }
           </div>
           <div class="flex gap-2">
             <button type="button" class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-strong bg-transparent px-3 text-sm font-medium text-text disabled:opacity-50" [disabled]="!session.alive" (click)="interrupt()"><hares-icon name="x" [size]="16" />Esc</button>

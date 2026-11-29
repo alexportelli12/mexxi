@@ -22,7 +22,7 @@ const GITHUB_CHECKS = ["verify-in-ci", "reviewed-head", "ci-green", "no-flaky-ch
 const REVIEWED = { review: { rounds: 1, findings: 1, accepted: 1, history: [{ findings: 1, open: 0, accepted: 1, headSha: HEAD }] } };
 
 /** A fake api.github.com for example/my-app, serving pull request 7 that passes every check. */
-function fakeGithub({ patch = "@@ -1 +1 @@\n-old\n+new", fail = {} } = {}) {
+function fakeGithub({ patch = "@@ -1 +1 @@\n-old\n+new", fail = {}, reviews = [] } = {}) {
   const state = { head: HEAD, patch };
   const calls = [];
   const json = (body, init = {}) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json", ...init.headers }, ...init });
@@ -35,6 +35,7 @@ function fakeGithub({ patch = "@@ -1 +1 @@\n-old\n+new", fail = {} } = {}) {
     [`/repos/example/my-app/commits/${HEAD}/statuses`]: () => json([]),
     "/repos/example/my-app/branches/main": () => json({ name: "main", protection: { enabled: true, required_status_checks: { contexts: ["verify"], checks: [{ context: "verify" }] } } }),
     "/repos/example/my-app/rules/branches/main": () => json([]),
+    "/repos/example/my-app/pulls/7/reviews": () => json(reviews),
     // Two pages, so the reader must follow GitHub's next link to see the whole diff.
     "/repos/example/my-app/pulls/7/files": (url) => (url.searchParams.get("page") === "2"
       ? json([{ filename: "src/b.mjs", status: "modified", changes: 2, patch: state.patch }])
@@ -57,7 +58,7 @@ function fakeStore({ session = { state: "idle", snapshot: REVIEWED, pendingPermi
   return {
     session,
     acceptances,
-    sessionForPr: (repo, number) => (linked && repo === "my-app" && number === 7 ? "s-1" : null),
+    sessionForPr: (repo, number) => (linked && repo === "my-app" && (number === 7 || number === 8) ? "s-1" : null),
     sessionFacts: (id) => (id === "s-1" ? session : null),
     gateAcceptance: (repo, number, headSha) => acceptances.get(`${repo}#${number}@${headSha}`) ?? null,
     acceptGateChange({ repo, number, headSha, acceptedBy, detail }) {
@@ -103,13 +104,22 @@ test("without the GitHub data source, readiness is not ready and every GitHub ch
   assert.equal(github.calls.length, 0);
 });
 
-test("a pull request with no linked session never passes run-completed, reviewed-head or review-findings-closed", async (t) => {
+// Break caught: "No session is linked" failing every pull request a person opened by hand, so none is ever ready.
+test("a pull request no session made is ready on GitHub alone when it is green, mergeable, open and nobody asked for changes; the session rules are not applied", async (t) => {
   const { service } = boot(t, { store: fakeStore({ linked: false }) });
   const readiness = await service.forPr(target);
-  assert.equal(readiness.ready, false);
-  assert.match(detailOf(readiness, "run-completed"), /^No session is linked/);
-  assert.match(detailOf(readiness, "reviewed-head"), /^Can't tell: no session is linked/);
-  assert.equal(readiness.checks.find((check) => check.name === "not-draft").pass, true, "GitHub's side is still judged");
+  assert.deepEqual(readiness.checks.map((check) => [check.name, check.pass]), [["checks-green", true], ["no-merge-conflicts", true], ["not-draft", true], ["no-changes-requested", true]]);
+  assert.equal(readiness.ready, true);
+});
+
+// Break caught: a reviewer's change request ignored on a pull request no session made, so it shows Merge.
+test("a pull request no session made is not ready while a reviewer's latest verdict asks for changes, and is again once they approve", async (t) => {
+  const asked = boot(t, { store: fakeStore({ linked: false }), github: fakeGithub({ reviews: [{ id: 1, user: { login: "sam" }, state: "CHANGES_REQUESTED" }, { id: 2, user: { login: "sam" }, state: "COMMENTED" }] }) });
+  const blocked = await asked.service.forPr(target);
+  assert.equal(blocked.ready, false);
+  assert.equal(detailOf(blocked, "no-changes-requested"), "sam asked for changes.");
+  const approved = boot(t, { store: fakeStore({ linked: false }), github: fakeGithub({ reviews: [{ id: 1, user: { login: "sam" }, state: "CHANGES_REQUESTED" }, { id: 3, user: { login: "sam" }, state: "APPROVED" }] }) });
+  assert.equal((await approved.service.forPr(target)).ready, true);
 });
 
 test("a session with a permission still waiting, or one still working, keeps the pull request from ready", async (t) => {

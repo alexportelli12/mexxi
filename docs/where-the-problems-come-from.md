@@ -6,7 +6,7 @@ sources:
   - config.schema.json
   - docs/decisions/0017-workspace-port-blocks.md
   - docs/decisions/0018-machine-wide-run-slots.md
-reviewed: 2026-11-14
+reviewed: 2026-11-29
 ---
 
 # Where the problems come from

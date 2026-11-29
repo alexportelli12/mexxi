@@ -5,6 +5,7 @@ import { now } from '../core/clock';
 import type { ActivityKind, AuditRow } from '../models';
 import { Banner } from '../ui/banner';
 import { BackLink } from '../ui/back-link';
+import { TopBar } from '../ui/top-bar';
 import { ChipRow } from '../ui/chip-row';
 import { Skeleton } from '../ui/skeleton';
 import { brand } from '../words';
@@ -15,13 +16,14 @@ const LIMIT = 500;
 
 /** Everything done from the app, grouped by day. The server keeps 90 days. */
 @Component({
-  imports: [Banner, BackLink, ChipRow, Skeleton],
+  imports: [Banner, BackLink, ChipRow, Skeleton, TopBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'flex-1' },
   template: `
-    <header class="flex items-center px-3.5 pt-2"><hares-back-link to="/settings" label="Settings" /></header>
+    <hares-top-bar title="Activity" back="/settings" backLabel="Back to Settings" />
+    <header class="hidden items-center px-3.5 pt-2 lg:flex"><hares-back-link to="/settings" label="Settings" /></header>
     <main class="flex flex-col px-5 pt-3 pb-12">
-      <h1 class="text-[30px] leading-[1.1] font-semibold tracking-[-0.026em]">Activity</h1>
+      <h1 class="hidden text-[30px] leading-[1.1] font-semibold tracking-[-0.026em] lg:block">Activity</h1>
       <p class="mt-3 max-w-[32ch] text-base leading-[1.45] text-muted">Everything you did from {{ brand }}, kept for 90 days.</p>
       <hares-chip-row class="mt-5" label="Show" [chips]="filters" [value]="filter()" (chosen)="filter.set($any($event))" />
       @if (error(); as message) {

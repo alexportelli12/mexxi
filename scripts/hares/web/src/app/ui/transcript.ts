@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, input, signal } from '@angular/core';
 import type { TranscriptEntry } from '../models';
+import { Prose } from '../pages/github/ui/prose';
 import { Icon } from './icon';
 
 /**
@@ -8,14 +9,14 @@ import { Icon } from './icon';
  */
 @Component({
   selector: 'hares-transcript',
-  imports: [Icon],
+  imports: [Icon, Prose],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'flex flex-col gap-4', 'aria-label': 'Transcript', role: 'log' },
   template: `
     @for (entry of entries(); track entry.seq) {
       @switch (entry.kind) {
         @case ('you') {
-          <div class="max-w-[84%] self-end rounded-[20px_20px_6px_20px] bg-raised px-4 py-3 text-[15.5px] leading-[1.45] break-words whitespace-pre-wrap">{{ entry.text }}</div>
+          <div class="max-w-[84%] self-end rounded-[20px_20px_6px_20px] bg-raised px-4 py-3 text-[15.5px] leading-[1.45] [overflow-wrap:anywhere] whitespace-pre-wrap">{{ entry.text }}</div>
         }
         @case ('answer') {
           <div class="max-w-[84%] self-end rounded-[20px_20px_6px_20px] bg-glow px-4 py-3 text-[15.5px] leading-[1.45] break-words">
@@ -23,7 +24,9 @@ import { Icon } from './icon';
           </div>
         }
         @case ('agent') {
-          <p class="max-w-[36ch] text-base leading-[1.58] whitespace-pre-wrap lg:max-w-[60ch]">{{ entry.text }}</p>
+          <!-- The server renders the message's markdown; the same prose as a pull request's description shows it. -->
+          @if (entry.html) { <hares-prose class="block max-w-full min-w-0 lg:max-w-[68ch]" [body]="entry.html" /> }
+          @else { <p class="max-w-full text-base leading-[1.58] whitespace-pre-wrap lg:max-w-[60ch]">{{ entry.text }}</p> }
         }
         @case ('steps') {
           <div class="flex flex-col items-start gap-2">

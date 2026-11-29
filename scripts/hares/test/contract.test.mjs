@@ -9,7 +9,7 @@ import { WRITE } from "./fake-herdr.mjs";
 import { request, startHares, waitFor } from "./helpers.mjs";
 
 const screen = (name) => readFileSync(new URL(`./fixtures/herdr/screens/${name}`, import.meta.url), "utf8");
-const SESSION_KEYS = ["alive", "endedAt", "id", "lastActivityAt", "line", "links", "pendingCount", "repo", "seq", "startedAt", "startedBy", "status", "terminalId", "title", "waitingOn"];
+const SESSION_KEYS = ["alive", "endedAt", "id", "lastActivityAt", "line", "links", "pendingCount", "repo", "run", "seq", "startedAt", "startedBy", "status", "terminalId", "title", "waitingOn"];
 const PENDING_KEYS = ["answerable", "askedAt", "asker", "chat", "expect", "freeText", "id", "items", "kind", "reason", "sessionId"];
 const keys = (box) => box.fake.writes().filter((entry) => [WRITE.paneSendKeys, WRITE.agentSendKeys, WRITE.paneSendText].includes(entry.method));
 const fruit = { kind: "question", event: "PreToolUse", toolUseId: "toolu_f1", toolName: "AskUserQuestion", recordId: "question_toolu_f1",
@@ -139,6 +139,22 @@ test("notification settings round-trip per identity, and held pushes are listed 
   assert.deepEqual(held.map((entry) => entry.title), ["my-app is asking"], "only this identity's held pushes");
   const seen = await request(box.server, "POST", "/api/notifications/held/seen", { body: { ids: [held[0].id] } });
   assert.deepEqual(seen.json.held, []);
+});
+
+// Break caught: an issue opened without the person's own gh login, unaudited, or "start /wettaq right away" ignored.
+test("a new issue is opened through gh from the web app, audited, and can start /wettaq on it straight away", async (t) => {
+  const gh = [];
+  const box = await withSession(t, { github: "me/my-app", ghExec: async (argv, { input }) => { gh.push({ argv, input: JSON.parse(input) }); return { stdout: JSON.stringify({ number: 42, html_url: "https://github.com/me/my-app/issues/42" }) }; } });
+  const created = await request(box.server, "POST", "/api/issues", { body: { repo: "my-app", title: "Session view jumps to the top", body: "After answering,\nit scrolls up.", labels: ["bug"], startSession: true } });
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  assert.deepEqual(created.json.issue, { number: 42, url: "https://github.com/me/my-app/issues/42" });
+  assert.ok(gh[0].argv.includes("repos/me/my-app/issues"));
+  assert.deepEqual(gh[0].input, { title: "Session view jumps to the top", body: "After answering,\nit scrolls up.", labels: ["bug"] });
+  assert.match(created.json.session.id, /^[0-9a-f-]{36}$/, "a session started on the new issue");
+  const audit = (await request(box.server, "GET", "/api/audit?limit=50")).json.audit;
+  assert.ok(audit.some((row) => row.action === "POST /api/issues" && /create issue my-app#42: and started \/wettaq/.test(row.detail)));
+  assert.equal((await request(box.server, "POST", "/api/issues", { body: { repo: "other", title: "x", body: "", labels: [] } })).status, 400, "an unlisted repository is refused");
+  assert.equal(gh.length, 1);
 });
 
 test("GitHub writes go through gh only from the web app: merge carries the confirmed head, and a review can start a session", async (t) => {

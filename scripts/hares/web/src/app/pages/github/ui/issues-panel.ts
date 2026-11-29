@@ -1,29 +1,31 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { RouterLink } from '@angular/router';
 import { now } from '../../../core/clock';
-import { buildCommand } from '../../../words';
+import { Icon } from '../../../ui/icon';
+import { Skeleton } from '../../../ui/skeleton';
 import { GithubApi } from '../github-api';
-import { ISSUE_FILTERS, countIssues, filterIssues, groupByRepo, isBlocker, issueMeta, issuesSummary, type IssueFilter } from '../issue-logic';
-import type { Issue } from '../models';
+import { ISSUE_FILTERS, countIssues, filterIssues, groupByRepo, isBlocker, issueMeta, issuesSummary, namesList, quietRepos, type IssueFilter } from '../issue-logic';
+import type { Issue, RepoIssues } from '../models';
 import { GhTabs } from './gh-tabs';
 
 let panels = 0;
 
 /**
- * Open issues. As a page it groups them by repo under filter chips; as the desktop column beside
- * the pull requests it is one flat list with the repo in each line.
+ * Open issues across every configured repo. As a page it groups them by repo under filter chips, and names the
+ * repos with none (or that GitHub couldn't answer for); as the desktop column beside the pull requests it is one
+ * flat list with the repo in each line. Each issue opens its own page in ħares.
  */
 @Component({
   selector: 'hares-issues-panel',
-  imports: [NgTemplateOutlet, RouterLink, GhTabs],
+  imports: [NgTemplateOutlet, RouterLink, GhTabs, Icon, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <section [attr.aria-labelledby]="headingId">
-      <div class="top">
+    <section [attr.aria-labelledby]="headingId" class="flex flex-col">
+      <div class="top" [class.gh-d]="mode() === 'page'">
         @if (mode() === 'page') {
           <h1 [id]="headingId" class="gh-h1">Issues</h1>
-          <a class="gh-fab gh-m" routerLink="/start" aria-label="Start a session"><svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg></a>
+          <a class="gh-btn" routerLink="/issues/new">New issue</a>
         } @else {
           <h2 [id]="headingId" class="gh-h1">Issues</h2>
         }
@@ -31,19 +33,26 @@ let panels = 0;
 
       @if (error()) {
         <div class="gh-notice" role="alert"><span>Couldn’t load issues. {{ error() }}</span><button type="button" class="gh-btn" (click)="load()">Try again</button></div>
-      } @else if (issues() === null) {
-        <p class="gh-empty" role="status">Loading issues</p>
-      } @else {
-        <p class="gh-lede">{{ summary() }}</p>
-        <label class="search">
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M13.5 13.5L17 17"/></svg>
-          <span class="gh-sr">Search issues</span>
-          <input type="search" placeholder="Search every repo" [value]="query()" (input)="query.set(text($event))" />
-        </label>
-        @if (mode() === 'page') {
-          <hares-gh-tabs class="chips" [items]="tabs()" [selected]="filter()" label="Show" panelId="issues-list" (picked)="filter.set($any($event))" />
+      }
+      <label class="search">
+        <hares-icon name="search" [size]="20" />
+        <span class="gh-sr">Search issues</span>
+        <input type="search" placeholder="Search every repo" [value]="query()" (input)="query.set(text($event))" />
+      </label>
+      @if (mode() === 'page') {
+        <hares-gh-tabs class="chips" [items]="tabs()" [selected]="filter()" label="Show" panelId="issues-list" (picked)="filter.set($any($event))" />
+      }
+      @if (issues() === null && !error()) {
+        <hares-skeleton class="list" shape="issues" [count]="5" />
+      } @else if (issues() !== null) {
+        <p class="summary gh-faint">{{ summary() }}</p>
+        @if (quiet().none.length || quiet().unavailable.length) {
+          <details class="quiet">
+            <summary>{{ quietLine() }}<hares-icon name="down" [size]="18" /></summary>
+            @if (quiet().none.length) { <p>No open issues: {{ names(quiet().none) }}.</p> }
+            @for (entry of quiet().unavailable; track entry.repo) { <p>{{ entry.repo }} couldn’t be read: {{ entry.reason }}</p> }
+          </details>
         }
-        @if (actionError()) { <p class="gh-err" role="alert">{{ actionError() }}</p> }
         <div id="issues-list" role="tabpanel" class="list" [class.page]="mode() === 'page'">
           @if (visible().length === 0) { <p class="gh-empty">No issues match.</p> }
           @if (mode() === 'page') {
@@ -61,37 +70,39 @@ let panels = 0;
     </section>
 
     <ng-template #item let-issue="issue">
-      <div class="item">
+      <a class="item" [routerLink]="['/issues', issue.repo, issue.number]">
         <span class="text">
-          <a class="name" [href]="issue.url" target="_blank" rel="noopener noreferrer">{{ issue.title }}</a>
-          <span class="line" [class]="tone(issue)">@if (issue.session) { <span class="dot" aria-hidden="true"></span> }{{ meta(issue) }}</span>
+          <span class="name">{{ issue.title }}</span>
+          <span class="line" [class]="tone(issue)">{{ meta(issue) }}@if (issue.session) { <span class="live"><span class="dot" aria-hidden="true"></span>Session running</span> }</span>
         </span>
-        @if (issue.session; as session) {
-          <a class="gh-btn ghost watch" [routerLink]="['/s', session.id]">Open<span class="gh-sr"> the session for #{{ issue.number }}</span></a>
-        } @else {
-          <button type="button" class="gh-btn" [disabled]="busy() === issue.number + issue.repo" (click)="start(issue)">Start<span class="gh-sr"> /{{ build }} from #{{ issue.number }}</span></button>
-        }
-      </div>
+        <hares-icon class="chev" name="chevron" [size]="18" />
+      </a>
     </ng-template>
   `,
 })
 export class IssuesPanel {
   private readonly api = inject(GithubApi);
-  private readonly router = inject(Router);
   readonly mode = input<'page' | 'column'>('page');
-  protected readonly build = buildCommand;
   protected readonly headingId = `issues-heading-${++panels}`;
-  protected readonly issues = signal<Issue[] | null>(null);
+  private readonly answer = signal<{ issues: Issue[]; repos: RepoIssues[] } | null>(this.api.cached('issues'));
+  protected readonly issues = computed(() => this.answer()?.issues ?? null);
   protected readonly error = signal<string | null>(null);
-  protected readonly actionError = signal<string | null>(null);
-  protected readonly busy = signal<string | number | null>(null);
   protected readonly query = signal('');
   protected readonly filter = signal<IssueFilter>('all');
 
   protected readonly summary = computed(() => issuesSummary(this.issues() ?? []));
+  protected readonly quiet = computed(() => quietRepos(this.answer()?.repos ?? []));
+  protected readonly quietLine = computed(() => {
+    const { none, unavailable } = this.quiet();
+    const parts = [];
+    if (none.length) parts.push(`${none.length} ${none.length === 1 ? 'repo has' : 'repos have'} no open issues`);
+    if (unavailable.length) parts.push(`${unavailable.length} couldn’t be read`);
+    return parts.join(', ');
+  });
   protected readonly tabs = computed(() => ISSUE_FILTERS.map((f) => ({ key: f.key, label: f.label, count: countIssues(this.issues() ?? [], f.key) })));
   protected readonly visible = computed(() => filterIssues(this.issues() ?? [], this.mode() === 'page' ? this.filter() : 'all', this.query()));
   protected readonly groups = computed(() => groupByRepo(this.visible()));
+  protected readonly names = namesList;
 
   constructor() {
     void this.load();
@@ -101,34 +112,21 @@ export class IssuesPanel {
     return (event.target as HTMLInputElement).value;
   }
 
+  /** The number and labels; a running session has its own mark after them. */
   protected meta(issue: Issue): string {
-    return issueMeta(issue, now(), this.mode() === 'column');
+    return issueMeta({ ...issue, session: null }, now(), this.mode() === 'column');
   }
 
   protected tone(issue: Issue): string {
-    return issue.session ? 'line live' : isBlocker(issue) ? 'line blocker' : 'line';
+    return isBlocker(issue) ? 'line blocker' : 'line';
   }
 
   protected async load(): Promise<void> {
     this.error.set(null);
     try {
-      this.issues.set(await this.api.issues());
+      this.answer.set(await this.api.issues());
     } catch (error) {
       this.error.set(error instanceof Error ? error.message : 'Try again.');
-    }
-  }
-
-  /** Starts the build command on the issue in a new pane, then opens that session. */
-  protected async start(issue: Issue): Promise<void> {
-    this.actionError.set(null);
-    this.busy.set(issue.number + issue.repo);
-    try {
-      const id = await this.api.startFromIssue(issue.repo, issue.number);
-      await this.router.navigate(['/s', id]);
-    } catch (error) {
-      this.actionError.set(error instanceof Error ? error.message : 'Could not start a session.');
-    } finally {
-      this.busy.set(null);
     }
   }
 }

@@ -92,8 +92,8 @@
     "limits": {
       "concurrentRuns": 2,
       "runsPerDay": 20,
-      "taskMaxChars": 8000,
-      "inputMaxChars": 4000
+      "taskMaxChars": 20000,
+      "inputMaxChars": 20000
     },
     "push": true,
     "vapidSubject": "",

@@ -7,6 +7,7 @@ import { GithubApi } from './github/github-api';
 import type { Issue, PrSummary } from './github/models';
 import { Banner } from '../ui/banner';
 import { Button } from '../ui/button';
+import { TopBar } from '../ui/top-bar';
 import { buildCommand, startCommands, workflowName } from '../words';
 
 const TABS: { id: StartMode; label: string }[] = [
@@ -24,11 +25,12 @@ const PREVIEW_CHARS = 56;
  * What it will run is shown in full before the button, as the command line it becomes.
  */
 @Component({
-  imports: [Banner, Button, RouterLink],
+  imports: [Banner, Button, RouterLink, TopBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'flex-1' },
   template: `
-    <header class="flex items-center justify-between pt-3 pr-3 pl-5">
+    <hares-top-bar title="Start a session" back="/" backLabel="Cancel" />
+    <header class="hidden items-center justify-between pt-3 pr-3 pl-5 lg:flex">
       <h1 class="text-[28px] leading-[1.1] font-semibold tracking-[-0.024em]">Start a session</h1>
       <a routerLink="/" class="inline-flex min-h-11 items-center px-2 text-base text-muted no-underline">Cancel</a>
     </header>
@@ -229,7 +231,7 @@ export class StartPage {
       const mode = this.mode();
       if (!repo) return;
       untracked(() => {
-        if (mode === 'issue') this.load(() => this.github.issues().then((all) => all.filter((issue) => issue.repo === repo)), (list) => this.issues.set(list), () => this.issueNumber.set(null), this.issueNumber());
+        if (mode === 'issue') this.load(() => this.github.issues().then((all) => all.issues.filter((issue) => issue.repo === repo)), (list) => this.issues.set(list), () => this.issueNumber.set(null), this.issueNumber());
         if (mode === 'pr') this.load(() => this.github.prs().then((all) => all.filter((pr) => pr.repo === repo)), (list) => this.prs.set(list), () => this.prNumber.set(null), this.prNumber());
       });
     });

@@ -1,34 +1,51 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, HostListener, Injector, afterNextRender, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { ApiService, failureMessage } from '../core/api';
 import { now } from '../core/clock';
 import { LiveService } from '../core/live';
 import { trackSession } from '../core/session-detail';
+import { sendFailure, type SendFailure } from '../core/send-failure';
 import { expectOf, longAge, phaseOf, stateWord } from '../core/session-view';
 import { Banner } from '../ui/banner';
 import { BackLink } from '../ui/back-link';
 import { Button } from '../ui/button';
+import { Composer } from '../ui/composer';
 import { ConfirmPanel } from '../ui/confirm-panel';
 import { Icon } from '../ui/icon';
 import { Lantern } from '../ui/lantern';
 import { LinkChip } from '../ui/link-chip';
 import { PermissionCard } from '../ui/permission-card';
 import { QuestionCard } from '../ui/question-card';
+import { RunTrackView } from '../ui/run-track';
 import { Sheet } from '../ui/sheet';
 import { Skeleton } from '../ui/skeleton';
+import { TopBar } from '../ui/top-bar';
 import { Transcript } from '../ui/transcript';
 
+/** How close to the bottom still counts as reading the latest message, so new ones keep the page pinned there. */
+const PINNED_PX = 120;
+
 /**
- * One session: its readable transcript, what it waits for, and what you can do with it. A question or a
- * permission docks to the bottom edge; with nothing pending there is a box to steer the session, or, once
- * its pane is closed, a way to resume it. The menu holds rename and the confirmed End.
+ * One session: its readable transcript, what it waits for, and what you can do with it. It opens at the latest
+ * message and stays there as new ones arrive, unless you have scrolled up to read; then a button says how many
+ * came in. A question or a permission docks to the bottom edge; with nothing pending there is a box to steer the
+ * session, or, once its pane is closed, a way to resume it. The menu holds rename and the confirmed End.
  */
 @Component({
-  imports: [Banner, BackLink, Button, ConfirmPanel, Icon, Lantern, LinkChip, PermissionCard, QuestionCard, RouterLink, Sheet, Skeleton, Transcript],
+  imports: [Banner, BackLink, Button, Composer, ConfirmPanel, Icon, Lantern, LinkChip, PermissionCard, QuestionCard, RouterLink, RunTrackView, Sheet, Skeleton, TopBar, Transcript],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'min-h-dvh flex-1' },
   template: `
-    <header class="flex flex-col gap-3 border-b border-line px-3.5 pt-2 pb-5 lg:border-0 lg:px-0">
+    <hares-top-bar [title]="session()?.title ?? 'Session'" [subtitle]="subtitle()" [phase]="session() ? (session()!.alive ? phaseOf(session()!.status) : 'idle') : null" back="/" backLabel="Back to Now">
+      <span actions class="flex items-center">
+        <button type="button" class="inline-flex size-11 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-muted disabled:opacity-40" aria-label="Interrupt the session (Esc)" [disabled]="!session()?.alive" (click)="interrupt()"><hares-icon name="x" [size]="20" /></button>
+        <a [routerLink]="['/s', id(), 'terminal']" class="inline-flex size-11 items-center justify-center rounded-full text-muted no-underline" aria-label="Terminal"><hares-icon name="terminal" [size]="20" /></a>
+        <button type="button" class="inline-flex size-11 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-muted" aria-label="More actions" (click)="menu.set(true)"><hares-icon name="dots" [size]="20" /></button>
+      </span>
+      @if (session()?.run; as run) { <hares-run-track below variant="header" [track]="run" /> }
+    </hares-top-bar>
+
+    <header class="hidden flex-col gap-3 pb-5 lg:flex">
       <div class="flex items-center justify-between">
         <hares-back-link to="/" label="Now" />
         <div class="flex gap-2">
@@ -52,6 +69,7 @@ import { Transcript } from '../ui/transcript';
               @if (current.links.pr; as pr) { <hares-link-chip icon="pr" [label]="'PR #' + pr.number" [href]="pr.url" /> }
             </div>
           }
+          @if (current.run; as run) { <hares-run-track class="-mx-5 max-w-120" variant="header" [track]="run" /> }
         </div>
       }
     </header>
@@ -61,7 +79,7 @@ import { Transcript } from '../ui/transcript';
         <p class="text-base text-muted">This session isn’t here any more. It may have been closed before ħares saw it.</p>
         <a hares-button class="self-start" routerLink="/">Back to Now</a>
       } @else if (!detail() && !tracked.error()) {
-        <hares-skeleton [count]="3" />
+        <hares-skeleton shape="transcript" [count]="2" />
       } @else if (!detail()) {
         <hares-banner kind="error">{{ tracked.error() }}<button action hares-button size="sm" variant="quiet" type="button" (click)="tracked.reload()">Retry</button></hares-banner>
       } @else {
@@ -83,15 +101,19 @@ import { Transcript } from '../ui/transcript';
         }
       } @else {
         <div class="sticky bottom-0 z-10 flex flex-col gap-3 border-t border-line bg-bg px-5 pt-4 pb-[calc(1.75rem+env(safe-area-inset-bottom))] lg:static lg:px-0">
+          @if (unseen() > 0) {
+            <button type="button" class="absolute -top-14 left-1/2 inline-flex min-h-11 -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full border-0 bg-raised px-4 text-sm font-semibold text-text shadow-[0_8px_24px_-12px_var(--bg)]" (click)="toLatest()">
+              <hares-icon name="down" [size]="16" />{{ unseen() }} new {{ unseen() === 1 ? 'message' : 'messages' }}
+            </button>
+          }
+          @if (sendError(); as error) {
+            <hares-banner kind="error"><b class="font-semibold">{{ error.lead }}</b> {{ error.rest }}</hares-banner>
+          }
           @if (notice(); as text) {
             <hares-banner kind="ok">{{ text }}<a action hares-button size="sm" variant="ghost" routerLink="/">Back</a></hares-banner>
           }
           @if (session()?.alive) {
-            <form class="flex gap-2" (submit)="steer($event)">
-              <label for="steer" class="sr-only">Message the session</label>
-              <input id="steer" name="steer" class="min-h-13 min-w-0 flex-1 rounded-2xl border border-strong bg-surface px-4 text-base text-text" placeholder="Message the session" autocomplete="off" [value]="message()" (input)="message.set($any($event.target).value)" />
-              <button hares-button type="submit" [disabled]="!message().trim() || busy()">Send</button>
-            </form>
+            <hares-composer fieldId="steer" [(text)]="message" [busy]="busy()" placeholder="Steer the session" (send)="steer()" />
           } @else {
             <form class="flex gap-2" (submit)="resume($event)">
               <label for="resume" class="sr-only">What should it do next?</label>
@@ -162,6 +184,18 @@ export class SessionPage {
   protected readonly failure = signal<string | null>(null);
   protected readonly notice = signal<string | null>(null);
   protected readonly answered = signal<string | null>(null);
+  /** Why the last message wasn't sent; the text stays in the box. */
+  protected readonly sendError = signal<SendFailure | null>(null);
+  /** Messages that arrived while you were scrolled up. */
+  protected readonly unseen = signal(0);
+  private readonly pinned = signal(true);
+  private seen = -1;
+  private readonly injector = inject(Injector);
+  protected readonly subtitle = computed(() => {
+    const current = this.session();
+    if (!current) return '';
+    return `${this.word(current)}, ${current.repo || 'No repo'}`;
+  });
 
   private readonly selectedPending = signal<string | null>(null);
   protected readonly mine = computed(() => this.live.questions().filter((entry) => entry.sessionId === (this.detail()?.id ?? this.id())));
@@ -179,6 +213,45 @@ export class SessionPage {
       this.detail()?.nextSince;
       untracked(() => this.answered.set(null));
     });
+    // A different session starts again at its own latest message.
+    effect(() => {
+      this.id();
+      untracked(() => {
+        this.seen = -1;
+        this.pinned.set(true);
+        this.unseen.set(0);
+      });
+    });
+    // Opens at the latest message; follows new ones while you are at the bottom, and counts them when you aren't.
+    effect(() => {
+      const count = this.detail()?.transcript.length;
+      if (count === undefined) return;
+      untracked(() => {
+        if (this.seen < 0 || this.pinned()) {
+          const first = this.seen < 0;
+          afterNextRender(() => this.scrollToEnd(first ? 'instant' : 'smooth'), { injector: this.injector });
+          this.unseen.set(0);
+        } else if (count > this.seen) this.unseen.update((n) => n + count - this.seen);
+        this.seen = count;
+      });
+    });
+  }
+
+  @HostListener('window:scroll')
+  protected onScroll(): void {
+    const atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - PINNED_PX;
+    this.pinned.set(atEnd);
+    if (atEnd) this.unseen.set(0);
+  }
+
+  protected toLatest(): void {
+    this.pinned.set(true);
+    this.unseen.set(0);
+    this.scrollToEnd('smooth');
+  }
+
+  private scrollToEnd(behavior: 'instant' | 'smooth'): void {
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: behavior as ScrollBehavior });
   }
 
   protected step(by: number): void {
@@ -218,15 +291,26 @@ export class SessionPage {
     if (session) void this.act(() => this.api.esc(session.id, expectOf(session)));
   }
 
-  protected steer(event: Event): void {
-    event.preventDefault();
+  /** Sends the message as written, line breaks and all; on failure the text stays and the reason shows as an error. */
+  protected async steer(): Promise<void> {
     const session = this.session();
-    const text = this.message().trim();
-    if (!session || !text) return;
-    void this.act(() => this.api.steer(session.id, expectOf(session), text), () => {
+    const text = this.message();
+    if (!session || !text.trim()) return;
+    this.busy.set(true);
+    this.sendError.set(null);
+    this.failure.set(null);
+    try {
+      await this.api.steer(session.id, expectOf(session), text);
       this.message.set('');
       this.notice.set('Message sent.');
-    });
+      this.pinned.set(true);
+      void this.live.refresh();
+      void this.tracked.reload();
+    } catch (error) {
+      this.sendError.set(sendFailure(error));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   protected resume(event: Event): void {

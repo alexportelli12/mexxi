@@ -5,25 +5,31 @@ import { now } from '../../core/clock';
 import { relativeTime } from '../../core/time';
 import { GithubApi } from './github-api';
 import type { PrSummary } from './models';
-import { actionsFor, countFor, effectiveFilter, filterPrs, fixAsk, statusOf, visibleFilters, type PrAction, type PrFilter } from './pr-logic';
+import { actionsFor, countFor, effectiveFilter, filterPrs, fixAsk, shortCount, statusOf, visibleFilters, type PrAction, type PrFilter } from './pr-logic';
 import { CheckSquares } from './ui/check-squares';
 import { GhTabs } from './ui/gh-tabs';
 import { IssuesPanel } from './ui/issues-panel';
 import { MergeSheet } from './ui/merge-sheet';
 import { desktopSignal } from './ui/viewport';
+import { Icon } from '../../ui/icon';
+import { Skeleton } from '../../ui/skeleton';
+import { TopBar } from '../../ui/top-bar';
 
 /** Open pull requests across the configured repos: to review, ready, failing and bumps. */
 @Component({
   selector: 'hares-prs-page',
-  imports: [NgTemplateOutlet, RouterLink, CheckSquares, GhTabs, IssuesPanel, MergeSheet],
+  imports: [NgTemplateOutlet, RouterLink, CheckSquares, GhTabs, Icon, IssuesPanel, MergeSheet, Skeleton, TopBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
+    <hares-top-bar title="Pull requests" [heading]="false">
+      <a actions routerLink="/start" aria-label="Start a session" class="inline-flex size-11 items-center justify-center rounded-full bg-amber text-on-amber no-underline"><hares-icon name="plus" [size]="22" /></a>
+    </hares-top-bar>
     <div class="gh-page">
       <div class="layout">
         <section class="prs" aria-labelledby="prs-title">
           <div class="head">
-            <h1 id="prs-title" class="gh-h1">Pull requests</h1>
-            <a class="gh-fab gh-m" routerLink="/start" aria-label="Start a session"><svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg></a>
+            <h1 id="prs-title" class="gh-h1 gh-d">Pull requests</h1>
+            <h1 class="gh-sr gh-m">Pull requests</h1>
             <hares-gh-tabs [items]="tabs()" [selected]="filter()" label="Show" panelId="prs-list" (picked)="chosen.set($any($event))" />
           </div>
 
@@ -34,27 +40,27 @@ import { desktopSignal } from './ui/viewport';
 
           <div id="prs-list" role="tabpanel" class="prs-list">
             @if (prs() === null && !error()) {
-              <p class="gh-empty" role="status">Loading pull requests</p>
+              <hares-skeleton shape="prs" [count]="5" />
             } @else if (prs() !== null && rows().length === 0) {
               <p class="gh-empty">Nothing in this group right now.</p>
             }
             @for (row of rows(); track row.pr.repo + '#' + row.pr.number) {
+              <!-- Repo and number, then the title in up to two lines, then checks, state and size; the button centred beside them. -->
               <article class="row">
                 <div class="info">
                   <div class="meta gh-faint">
                     @if (row.pr.bot) { <span class="bot" role="img" aria-label="Opened by a bot"><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7" width="12" height="9" rx="3"/><path d="M10 7V4.5M7.5 11h.01M12.5 11h.01"/></svg></span> }
-                    <span>{{ row.pr.repo }} #{{ row.pr.number }}, {{ row.age }}</span>
-                    <span class="gh-d stat"><span class="gh-add">+{{ row.pr.additions }}</span> <span class="gh-del">−{{ row.pr.deletions }}</span></span>
+                    <span class="where">{{ row.pr.repo }} #{{ row.pr.number }}, {{ row.age }}</span>
+                    <span class="gh-d stat"><span class="gh-add">+{{ short(row.pr.additions) }}</span> <span class="gh-del">−{{ short(row.pr.deletions) }}</span></span>
                   </div>
-                  <h2 class="title"><a [routerLink]="['/prs', row.pr.repo, row.pr.number]">{{ row.pr.title }}</a></h2>
+                  <h2 class="title"><a [routerLink]="['/prs', row.pr.repo, row.pr.number]"><span class="clamp">{{ row.pr.title }}</span></a></h2>
                 </div>
                 <div class="state">
                   <hares-checks [states]="row.pr.checks" />
-                  <span [class]="'tone-' + row.status.tone">{{ row.status.text }}</span>
-                  <span class="gh-m stat gh-faint"><span class="gh-add">+{{ row.pr.additions }}</span> <span class="gh-del">−{{ row.pr.deletions }}</span></span>
+                  <span class="status" [class]="'tone-' + row.status.tone">{{ row.status.text }}</span>
+                  <span class="gh-m stat gh-faint"><span class="gh-add">+{{ short(row.pr.additions) }}</span> <span class="gh-del">−{{ short(row.pr.deletions) }}</span></span>
                 </div>
                 <div class="acts">
-                  @if (row.actions.second; as second) { <span class="second gh-m"><ng-container [ngTemplateOutlet]="act" [ngTemplateOutletContext]="{ pr: row.pr, action: second, ghost: true }" /></span> }
                   <ng-container [ngTemplateOutlet]="act" [ngTemplateOutletContext]="{ pr: row.pr, action: row.actions.main, ghost: false }" />
                 </div>
               </article>
@@ -72,7 +78,7 @@ import { desktopSignal } from './ui/viewport';
       @if (action.kind === 'review') {
         <a class="gh-btn" [class.ghost]="ghost" [routerLink]="['/prs', pr.repo, pr.number]" [queryParams]="{ view: 'review' }">{{ action.label }}</a>
       } @else {
-        <button type="button" class="gh-btn" [class.primary]="action.primary" [class.ghost]="ghost" [disabled]="busyKey() === key(pr)" (click)="run(pr, action)">{{ action.label }}</button>
+        <button type="button" class="gh-btn" [class.primary]="action.primary" [class.ghost]="ghost" [disabled]="busyKey() === key(pr)" (click)="run(pr, action)">@if (action.kind === 'fix') { <span class="gh-m">Fix</span><span class="gh-d">{{ action.label }}</span> } @else { {{ action.label }} }</button>
       }
     </ng-template>
 
@@ -83,7 +89,8 @@ export class PrsPage {
   private readonly api = inject(GithubApi);
   private readonly router = inject(Router);
   protected readonly desktop = desktopSignal();
-  protected readonly prs = signal<PrSummary[] | null>(null);
+  protected readonly prs = signal<PrSummary[] | null>(this.api.cached('prs'));
+  protected readonly short = shortCount;
   protected readonly error = signal<string | null>(null);
   protected readonly actionError = signal<string | null>(null);
   protected readonly chosen = signal<PrFilter | null>(null);

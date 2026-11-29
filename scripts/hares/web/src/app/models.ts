@@ -50,6 +50,38 @@ export interface Session {
   waitingOn: 'question' | 'permission' | null;
   pendingCount: number;
   links: SessionLinks;
+  /** Its workflow run, read from the workspace tool's own record (its info and run log); null for any other session. */
+  run: RunTrack | null;
+}
+
+export type RunStepState = 'done' | 'current' | 'failed' | 'pending';
+
+/** One of the six steps of a workflow run: prepared, started green, built, checked, published, CI green. */
+export interface RunStep {
+  key: 'prepared' | 'started' | 'built' | 'checked' | 'published' | 'ci';
+  label: string;
+  state: RunStepState;
+  /** When the run's record says it was done, when it says. */
+  at: string | null;
+  detail: string | null;
+}
+
+/** A workflow run as the workspace tool records it, for the track on Now and under a session's header, and its details. */
+export interface RunTrack {
+  steps: RunStep[];
+  /** The step in progress in words ("checked"), "checked failed", or "done". */
+  current: string;
+  branch: string | null;
+  /** The worktree, in tilde form. */
+  worktree: string | null;
+  /** The dev-server port of the run's block. */
+  port: number | null;
+  lastVerify: { passed: boolean; at: string | null; durationMs: number | null; headSha: string | null } | null;
+  /** The commit the recorded evidence is for. */
+  evidenceCommit: string | null;
+  pr: { url: string; number: number } | null;
+  /** The CI wait's verdict: green, failed, pending, or null before it ran. */
+  ci: string | null;
 }
 
 export interface TranscriptStep {
@@ -61,7 +93,8 @@ export interface TranscriptStep {
 /** One row of the readable transcript. Tool steps are folded into a single "steps" row. */
 export type TranscriptEntry =
   | { seq: number; at: string; kind: 'you'; text: string }
-  | { seq: number; at: string; kind: 'agent'; text: string }
+  /** html: the message's markdown, rendered and sanitised by the server, for the prose component. */
+  | { seq: number; at: string; kind: 'agent'; text: string; html?: string }
   | { seq: number; at: string; kind: 'answer'; text: string }
   | { seq: number; at: string; kind: 'steps'; summary: string; steps: TranscriptStep[] };
 

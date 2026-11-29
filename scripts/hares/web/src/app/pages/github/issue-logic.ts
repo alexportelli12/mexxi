@@ -1,4 +1,4 @@
-import type { Issue } from './models';
+import type { Issue, RepoIssues } from './models';
 
 export type IssueFilter = 'all' | 'blockers' | 'nosession';
 
@@ -66,6 +66,19 @@ export function issueMeta(issue: Issue, now: number, withRepo: boolean): string 
     if (opened) parts.push(opened);
   }
   return parts.join(', ');
+}
+
+/** "Two repos have no open issues: atlas-ops and vot.mt." and any repo GitHub couldn't answer for, named with the reason. */
+export function quietRepos(repos: readonly RepoIssues[]): { none: string[]; unavailable: { repo: string; reason: string }[] } {
+  return {
+    none: repos.filter((repo) => repo.status === 'ok' && repo.open === 0).map((repo) => repo.repo),
+    unavailable: repos.filter((repo) => repo.status === 'unavailable').map((repo) => ({ repo: repo.repo, reason: repo.reason ?? 'GitHub didn’t answer.' })),
+  };
+}
+
+/** "a, b and c": names in a sentence. */
+export function namesList(names: readonly string[]): string {
+  return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 
 /** The sentence under the heading: "23 open across 6 repos. 2 are launch blockers." */

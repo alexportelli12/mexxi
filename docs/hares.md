@@ -13,7 +13,7 @@ sources:
   - docs/decisions/0020-segwi-local-extensions.md
   - docs/decisions/0027-segwi-reads-github-for-readiness.md
   - docs/decisions/0028-hares-herdr-sessions.md
-reviewed: 2026-11-28
+reviewed: 2026-11-29
 ---
 
 # ħares
@@ -112,12 +112,25 @@ The hook **records and never decides**. When Claude Code asks a question, asks f
 A session can work for an hour, so the app shows only what you need to act on unless you ask for more.
 
 - **Now** opens first. It lists the sessions waiting on you, oldest first, with one card each. With several waiting it shows "1 of 3" and moves to the next as you answer. With none waiting it says so. When ħares can't reach herdr, it says that instead, so a quiet screen never means a broken connection.
-- **A session's page** shows its state, repository, branch, links to its pull request and issue, and the transcript, newest first. A **Now** line shows the agent's latest message or step.
+- **A session's page** shows its state, repository, branch, links to its pull request and issue, and the transcript. It opens at the latest message and follows new ones while you are at the bottom. Scroll up to read, and a button counts the messages that arrive meanwhile. The agent's Markdown renders as it does in a pull request: headings, lists, tables, quotes and code blocks with their file name and a copy button.
 - **Terminal** shows the readable screen, a row of keys (control, escape, tab, the arrows, the digits, `/` and enter) and a box to type into. Use it for anything the cards don't cover.
 - **Pull requests**, **Issues** and **CI** each get a page, described [below](#pull-requests-issues-and-ci).
 - **Activity** is the [audit log](#activity), and **Settings** shows your repositories, the theme and herdr's status.
 
 Everything updates live over one connection, so you never reload.
+
+The app is built for a phone first, and the same changes apply on a desktop:
+
+- **One header per screen.** Each phone screen has a compact header, 56 pixels tall, with the title, its actions and the way back. It stays at the top as you scroll. When ħares can't reach herdr or the server, a thin strip under it says so and when the screen was last current. The strip never covers what you are reading.
+- **No zoom and no sideways scroll.** Every field is at least 16 pixels, so focusing one never zooms the page, and a double tap never zooms. A long title wraps, and a wide code block or table scrolls inside itself. Pinch-to-zoom still works for anyone who needs it.
+- **Your place is kept.** Each of the four main tabs remembers where you scrolled. A screen you open starts at the top, and Back returns you to where you were. While data loads, grey rows shaped like the real ones hold the space, so nothing jumps when it arrives.
+- **The bottom bar is for the main tabs.** It shows on **Now**, **Pull requests**, **Issues** and **CI** only. A session, a pull request, an issue, a new issue and Settings use the whole screen. A pull request keeps its own Review and Merge bar.
+
+### A workflow run's progress
+
+A session running a mexxi workflow, such as `/wettaq`, can work for an hour, and its messages don't say how far it has got. So a session whose folder is inside an `ibni` worktree shows six steps: prepared, started green, built, checked, published and CI green. They show on its **Now** row and under its header. Tap them for each step's time, the branch, the worktree, the development server's port, the last verify, the commit the evidence is for, the pull request and CI.
+
+The steps come from `ibni info` and `ibni stats`, the run's own record, never from what the session writes. ħares reads them each minute and whenever a session changes. Any other session shows no steps.
 
 ## Answer a session
 
@@ -132,6 +145,14 @@ A card shows what the session asked and the choices as buttons. You can answer t
 - **A folder trust prompt:** trust the folder or exit. This counts as a permission, so only you can answer it.
 
 A call too long to show in full on a phone gets no Allow button. The card says so and sends you to the terminal. Nothing times out: the prompt waits in the terminal until someone answers it.
+
+### Message a session
+
+A session that isn't waiting on a question takes a message. The box grows as you write, up to seven lines, and the expand button opens a full-screen editor for longer text. Enter starts a new line, and **Send** sends it. On a keyboard, Control or Command with Enter sends it too.
+
+A pasted message arrives as you wrote it, line breaks and all. herdr pastes it into Claude Code as one block and then presses Enter. That was checked against herdr 0.9.5 in a throwaway workspace with 10,000 characters, emoji and curly quotes. ħares drops control characters other than tabs and line breaks first, because an Escape inside the text would end the paste early.
+
+A message can be up to `hares.limits.inputMaxChars` characters, 20,000 by default. A longer one is refused with its length and the limit. When herdr refuses a message, the box shows that as an error with herdr's reason, and your text stays in the box. A lost connection shows only as the header's strip.
 
 ### The stale-state refusal
 
@@ -165,18 +186,25 @@ You often find out a pull request needs you by opening GitHub. ħares brings the
 
 - **Pull requests** are grouped: to review, ready, failing and dependency bumps. Each row links to the session that opened it when ħares can prove the link.
 - **A pull request's page** shows its description, comments and review threads, checks and [readiness](#is-a-pull-request-ready-for-you). Diffs stay on github.com, behind a link.
-- **Issues** lists the open issues of your repositories, and starts a session on one.
-- **CI** shows recent Actions runs per repository and flags a default branch that has gone red. You can rerun the failed jobs.
+- **Issues** lists the open issues of your repositories. Each opens its own page in ħares, with the rendered description, labels, comments, a box to comment and **Start /wettaq**. When a session already works on the issue, the page links to it instead.
+- **New issue** opens an issue: the repository, a title, a Markdown description with a preview, and labels from that repository. It can start `/wettaq` on the new issue straight away.
+- **CI** shows the latest run on each repository's default branch, its last 20 runs, and the repositories gone red first. You can rerun the failed jobs, or start a session to fix them. "Main is green" needs at least one green run behind it.
+
+Issues and CI cover the same list: every repository in `hares.repositories`. A repository with no open issues or no workflows is named in one folded line, and so is one GitHub couldn't be read for, with the reason.
+
+Screenshots in a description show as previews, a before and an after side by side. Tap one to see it full size, then swipe or pinch. An image attached to a private repository needs a token to load. So ħares's server fetches every description image with its read-only token, and the token never reaches the browser.
 
 A session links to a branch, a pull request or an issue only on evidence. That is the branch it works on, a pull request whose head is that branch, or an issue number in its first prompt or a pull request's closing references. A title that merely looks similar links nothing.
 
 ### Review and merge from the web app only
 
-You can submit a review (comment, request changes or approve) and merge from a pull request's page. Merging first shows a confirmation with the head commit. If the head moved since you looked, the merge is refused. Nothing merges by itself, and **no MCP tool can merge, review or accept a gate change**. These writes use your own `gh` login, and ħares's own token stays read-only. Each write is recorded in the activity log.
+You can submit a review (comment, request changes or approve) and merge from a pull request's page. Merging first shows a confirmation with the head commit. If the head moved since you looked, the merge is refused. Opening an issue and commenting on one work the same way. Nothing merges by itself, and **no MCP tool can merge, review, open an issue or accept a gate change**. These writes use your own `gh` login, and ħares's own token stays read-only. Each write is recorded in the activity log.
 
 ## Is a pull request ready for you?
 
 A session can end with a pull request open. That says nothing about CI, about whether the review saw the latest commit, or about a loosened check. Without more, you or your bot can only take the agent's word for it. Readiness answers from GitHub and from what ħares and `ibni` recorded, not from the agent's messages. The two review checks rest on `ibni record`, which the agent runs, so they are only as sound as its rules.
+
+A pull request no session made has no run, review pass or permission to wait for, so GitHub's facts alone decide. It is ready when every check is green, it merges without conflicts, it is open and not a draft, and no reviewer's latest review asks for changes. Those four checks are `checks-green`, `no-merge-conflicts`, `not-draft` and `no-changes-requested`. The table below is for a pull request a session made.
 
 A pull request's page and `get_pr` return it as `readiness: { ready, checks: [{ name, pass, detail }] }`. `get_run` returns it for the pull request linked to a session. It is advisory: nothing merges, approves or marks the PR ready, and no tool changes a repository's required checks. It also fails closed. A check ħares can't decide fails, with `detail` saying why, and `ready` is true only when every check passes. [Decision 0027](decisions/0027-segwi-reads-github-for-readiness.md) explains the choices.
 
@@ -404,7 +432,7 @@ On top of that, ħares adds what a remote cockpit needs:
 - **Permissions only a person decides.** When a session asks for a permission, you see exactly what would run. That is the whole command, or the whole text a file edit would write, with nothing removed or shortened, not even a secret. You also see its working directory, why the agent says it needs it and a plain-words risk label. A call too long to show gets no Allow button. A decision covers that one call. **Always allow** is the exception: it is a person-only action that shows the exact rule and waits for your confirmation first. Once you answer, ħares removes secrets from the stored copy.
 - **A check before every key.** The [stale-state refusal](#the-stale-state-refusal) stops a key from reaching a prompt that changed.
 - **Caps.** `hares.limits` bounds the sessions ħares starts, concurrent and per day, and the length of a task or reply. A request over a cap gets a 429. The installs and checks of every session on the machine also share `ibni`'s [run slots](glossary.md#run-slot).
-- **Read-only GitHub access.** Readiness and the pull request, issue and CI pages read with a fine-grained token that can only read. The few writes, rerun, review and merge, go through your own `gh` login from the web app, with a confirmation and an audit line.
+- **Read-only GitHub access.** Readiness, description images and the pull request, issue and CI pages read with a fine-grained token that can only read, and that token never leaves the server. The few writes go through your own `gh` login from the web app, each with an audit line: rerun, review, merge, comment and opening an issue.
 - **An audit log.** The [activity log](#activity) records every action for 90 days. Secrets are removed from anything ħares stores or returns.
 
 Permissions stop the agent's browser and your MCP clients, not every program on this machine. A command the agent runs is a process of yours, so it could reach ħares's port as you can. They keep an agent that follows its rules in check; they don't wall off one that breaks them.

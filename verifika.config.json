@@ -60,13 +60,13 @@
       "exclude": ["scripts/hares/web/**"]
     },
     "hares-sessions": {
-      "command": "node --test scripts/hares/test/herdr-client.test.mjs scripts/hares/test/herdr-adapter.test.mjs scripts/hares/test/herdr-guard.test.mjs scripts/hares/test/herdr-screen.test.mjs scripts/hares/test/herdr-static.test.mjs scripts/hares/test/hook.test.mjs scripts/hares/test/install-hook.test.mjs scripts/hares/test/pending.test.mjs scripts/hares/test/transcript.test.mjs scripts/hares/test/sessions.test.mjs scripts/hares/test/sessions-lifecycle.test.mjs scripts/hares/test/run-view.test.mjs scripts/hares/test/links.test.mjs scripts/hares/test/store-migrations.test.mjs scripts/hares/test/approvals.test.mjs",
+      "command": "node --test scripts/hares/test/herdr-client.test.mjs scripts/hares/test/herdr-adapter.test.mjs scripts/hares/test/herdr-guard.test.mjs scripts/hares/test/herdr-screen.test.mjs scripts/hares/test/herdr-static.test.mjs scripts/hares/test/hook.test.mjs scripts/hares/test/install-hook.test.mjs scripts/hares/test/pending.test.mjs scripts/hares/test/transcript.test.mjs scripts/hares/test/sessions.test.mjs scripts/hares/test/sessions-lifecycle.test.mjs scripts/hares/test/run-view.test.mjs scripts/hares/test/links.test.mjs scripts/hares/test/run-track.test.mjs scripts/hares/test/store-migrations.test.mjs scripts/hares/test/approvals.test.mjs",
       "paths": ["scripts/hares/**", "scripts/lib/host-hooks.mjs", "scripts/lib/config.mjs", "scripts/lib/redact.mjs", "scripts/lib/secret-patterns.json", "config.schema.json"],
       "exclude": ["scripts/hares/web/**"]
     },
     "hares-github": {
-      "command": "node --test scripts/hares/test/github-board.test.mjs scripts/hares/test/web-api.test.mjs scripts/hares/test/github-write.test.mjs scripts/hares/test/html-sanitize.test.mjs scripts/hares/test/readiness.test.mjs scripts/hares/test/readiness-github.test.mjs",
-      "paths": ["scripts/hares/lib/**", "scripts/hares/test/github-*", "scripts/hares/test/html-sanitize.test.mjs", "scripts/hares/test/readiness*", "scripts/hares/test/fixtures/github/**", "scripts/hares/test/helpers.mjs"]
+      "command": "node --test scripts/hares/test/github-board.test.mjs scripts/hares/test/web-api.test.mjs scripts/hares/test/github-write.test.mjs scripts/hares/test/html-sanitize.test.mjs scripts/hares/test/markdown.test.mjs scripts/hares/test/image-proxy.test.mjs scripts/hares/test/readiness.test.mjs scripts/hares/test/readiness-github.test.mjs",
+      "paths": ["scripts/hares/lib/**", "scripts/hares/test/github-*", "scripts/hares/test/html-sanitize.test.mjs", "scripts/hares/test/markdown.test.mjs", "scripts/hares/test/image-proxy.test.mjs", "scripts/hares/test/readiness*", "scripts/hares/test/fixtures/github/**", "scripts/hares/test/helpers.mjs"]
     },
     "hares-web": {
       "command": "node scripts/hares/web-check.mjs",

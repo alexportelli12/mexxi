@@ -89,6 +89,8 @@ const SCREENS = [
   ["waiting", "/prs/eduline-ai-shop/231", "Pull request"],
   ["waiting", "/prs/eduline-ai-shop/231?view=review", "Pull request, review"],
   ["waiting", "/issues", "Issues"],
+  ["waiting", "/issues/thats-fair/146", "Issue"],
+  ["waiting", "/issues/new", "New issue"],
   ["waiting", "/ci", "CI"],
 ];
 const GITHUB_ROUTE = /^\/(?:prs|issues|ci)/;
@@ -467,7 +469,8 @@ e2e("the theme follows the device until a choice is made, and the choice survive
 e2e("with atlas unreachable the screen says so with the last-seen time and offers no question to answer", async () => {
   await scenario("offline");
   const { page, close } = await open("/");
-  await page.getByText("Can’t reach atlas.").waitFor();
+  // A thin strip under the header says so; it never covers what the screen shows.
+  await page.getByRole("status").filter({ hasText: /^Reconnecting to atlas\. What you see is from \d\d:\d\d\.$/ }).first().waitFor();
   await page.getByText("Can’t see atlas right now").waitFor();
   assert.match(await page.getByRole("img", { name: /atlas offline, last seen at \d\d:\d\d/ }).getAttribute("aria-label"), /last seen at/);
   assert.equal(await page.getByRole("button", { name: "Send answer" }).count(), 0);
@@ -529,5 +532,269 @@ e2e("ending a session needs the second, confirming tap, and then leaves for Now"
   await page.waitForURL(`${demo.url}/`);
   assert.equal(demo.calls[0].path, `/api/sessions/${ID(4)}/end`);
   assert.equal(demo.calls[0].body.confirm, true);
+  await close();
+});
+
+
+// --- Phone feedback (v8): zoom, overflow, scroll, the bottom bar, sessions, screenshots, issues and CI.
+
+/** Every route the app has, with the scenario it is drawn in. */
+const ROUTES = [...new Set(SCREENS.map(([, route]) => route))];
+
+// Break caught: something on a screen (a long title, a code block, a table, a row of chips) wider than a 390 pixel
+// phone, so the page scrolls sideways or opens zoomed out.
+e2e("no screen is wider than a 390 pixel phone", async () => {
+  await scenario("waiting");
+  const wide = [];
+  for (const route of ROUTES) {
+    const { page, close } = await open(route);
+    await page.waitForLoadState("networkidle");
+    const found = await page.evaluate(() => {
+      const width = document.documentElement.clientWidth;
+      const over = [...document.querySelectorAll("body *")].filter((el) => {
+        const box = el.getBoundingClientRect();
+        return box.width > 0 && box.right > width + 1 && !el.closest("pre, .gh-table, .gh-tabs, [role=tablist], .scroll-x, dialog");
+      }).slice(0, 3).map((el) => el.tagName.toLowerCase() + (el.className && typeof el.className === "string" ? "." + el.className.split(" ").slice(0, 2).join(".") : ""));
+      return { scroll: document.documentElement.scrollWidth, width, over };
+    });
+    if (found.scroll > found.width || found.over.length) wide.push(route + ": " + found.scroll + " > " + found.width + " " + found.over.join(", "));
+    await close();
+  }
+  assert.deepEqual(wide, []);
+});
+
+// Break caught: a field under 16px (iOS zooms on focus), a viewport that lets a tap zoom, or the double-tap delay back.
+e2e("tapping the bottom bar and focusing fields never zooms a phone in, and every field is at least 16 pixels", async () => {
+  await scenario("waiting");
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3, colorScheme: "dark", serviceWorkers: "block" });
+  const page = await context.newPage();
+  await page.goto(demo.url + "/");
+  await page.locator("#main").waitFor();
+  assert.match(await page.locator('meta[name="viewport"]').getAttribute("content"), /^width=device-width, initial-scale=1\b/);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).touchAction), "manipulation");
+  const scale = () => page.evaluate(() => window.visualViewport.scale);
+  for (const tab of [/Pull requests/, /^Issues$/, /CI$/, /^Now$/]) {
+    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: tab }).tap();
+    await page.waitForTimeout(350);
+    assert.equal(await scale(), 1, "after tapping " + tab);
+  }
+  const small = [];
+  for (const [route, field] of [["/issues", "Search issues"], ["/issues/new", "Title"], ["/s/" + THATS_FAIR + "/terminal", "Type into the terminal"], ["/start", null]]) {
+    await page.goto(demo.url + route);
+    await page.locator("#main").waitFor();
+    await page.waitForLoadState("networkidle");
+    small.push(...await page.evaluate((where) => [...document.querySelectorAll("input:not([type=checkbox]):not([type=radio]), textarea, select")]
+      .filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16).map((el) => where + " " + (el.id || el.name || el.tagName)), route));
+    if (field) {
+      await page.getByLabel(field).first().tap();
+      await page.waitForTimeout(300);
+      assert.equal(await scale(), 1, "after focusing " + field);
+    }
+  }
+  assert.deepEqual(small, [], "fields under 16 pixels");
+  await context.close();
+});
+
+// Break caught: switching tabs always lands at the top, a newly opened screen opens part-way down, or Back loses the place.
+e2e("each tab keeps its own scroll place, a new screen opens at the top, and back returns to where you were", async () => {
+  await scenario("waiting");
+  const { page, close } = await open("/prs", { height: 600 });
+  await page.locator("hares-prs-page .row").nth(3).waitFor();
+  await settle(page); // the screen's own restore to its saved place finishes first; a person's touch would end it at once
+  await page.evaluate(() => window.scrollTo(0, 300));
+  await page.waitForFunction(() => Math.abs(window.scrollY - 300) < 2);
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await nav.getByRole("link", { name: /^Issues$/ }).click();
+  await page.waitForURL(/\/issues$/);
+  await page.waitForFunction(() => window.scrollY < 2, null, { timeout: 5000 }); // Issues opens at its own place, the top
+  await nav.getByRole("link", { name: /Pull requests/ }).click();
+  await page.waitForFunction(() => location.pathname === "/prs" && Math.abs(window.scrollY - 300) < 3, null, { timeout: 5000 });
+  await page.locator("hares-prs-page .row .title a").nth(3).click();
+  await page.waitForURL(/\/prs\/[^/]+\/\d+$/);
+  await page.waitForFunction(() => window.scrollY < 2, null, { timeout: 5000 });
+  await page.goBack();
+  await page.waitForFunction(() => location.pathname === "/prs" && Math.abs(window.scrollY - 300) < 3, null, { timeout: 5000 });
+  // A long pull request, scrolled down, must not take the list's place with it.
+  // Clicked where it is: a click that scrolled the row into view first would move the list before it left.
+  await page.locator("hares-prs-page .row .title a", { hasText: "Jev view-picker spike" }).evaluate((link) => link.click());
+  await page.locator("#panel-description .gh-shots").waitFor();
+  await page.evaluate(() => window.scrollTo(0, 900));
+  await page.goBack();
+  await page.waitForFunction(() => location.pathname === "/prs" && Math.abs(window.scrollY - 300) < 3, null, { timeout: 5000 });
+  await page.waitForTimeout(400);
+  assert.ok(Math.abs((await page.evaluate(() => window.scrollY)) - 300) < 3, "the list's place holds once the long page is gone");
+  await close();
+});
+
+// Break caught: Markdown lists drawn as indented plain lines, with their numbers and bullets reset away.
+e2e("lists in rendered Markdown keep their numbers and bullets", async () => {
+  await scenario("clear");
+  const { page, close } = await open("/s/" + THATS_FAIR);
+  const ol = page.getByRole("log", { name: "Transcript" }).locator(".gh-prose ol").first();
+  await ol.waitFor();
+  assert.equal(await ol.evaluate((el) => getComputedStyle(el).listStyleType), "decimal");
+  await close();
+});
+
+// Break caught: the bottom bar showing on a detail screen, where it covers the screen's own actions.
+e2e("the bottom bar shows on the four main tabs only", async () => {
+  await scenario("waiting");
+  const shown = {};
+  for (const route of ["/", "/prs", "/issues", "/ci", "/prs/thats-fair/148", "/issues/thats-fair/146", "/issues/new", "/s/" + THATS_FAIR, "/settings", "/start"]) {
+    const { page, close } = await open(route);
+    await page.waitForLoadState("networkidle");
+    shown[route] = await page.getByRole("navigation", { name: "Main" }).count();
+    await close();
+  }
+  assert.deepEqual(shown, { "/": 1, "/prs": 1, "/issues": 1, "/ci": 1, "/prs/thats-fair/148": 0, "/issues/thats-fair/146": 0, "/issues/new": 0, ["/s/" + THATS_FAIR]: 0, "/settings": 0, "/start": 0 });
+});
+
+// Break caught: a session opening at its first message, or a new message dragging you down while you read further up.
+e2e("a session opens at its latest message, and while you read further up a button counts what came in", async () => {
+  await scenario("clear");
+  const { page, close } = await open("/s/" + THATS_FAIR, { height: 640 });
+  await page.getByRole("log", { name: "Transcript" }).waitFor();
+  await page.waitForFunction(() => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4, null, { timeout: 5000 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(200);
+  await fetch(demo.url + "/__demo/message", { method: "POST", body: JSON.stringify({ sessionId: THATS_FAIR }) });
+  const more = page.getByRole("button", { name: "1 new message" });
+  await more.waitFor({ timeout: 5000 });
+  assert.ok((await page.evaluate(() => window.scrollY)) < 50, "reading further up is not interrupted");
+  await more.click();
+  await page.waitForFunction(() => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4, null, { timeout: 5000 });
+  await close();
+});
+
+// Break caught: a session's markdown shown as raw symbols, or its code block losing the file name and copy button.
+e2e("a session's reply renders its heading, list, table, quote and a code block with its file name and a copy button", async () => {
+  await scenario("clear");
+  const { page, close } = await open("/s/" + THATS_FAIR);
+  const log = page.getByRole("log", { name: "Transcript" });
+  await log.getByRole("heading", { name: "Where the jobs page stands" }).waitFor();
+  assert.equal(await log.locator("ol li").count(), 2);
+  assert.equal(await log.locator("table th").count(), 3);
+  await log.locator("blockquote").waitFor();
+  assert.equal(await log.locator(".gh-code-head").first().textContent(), "src/jobs/viva.ts");
+  await log.getByRole("button", { name: "Copy src/jobs/viva.ts" }).waitFor();
+  await close();
+});
+
+// Break caught: pasted line breaks squashed on the way, or herdr refusing a message shown as a lost connection with
+// the text thrown away.
+e2e("a pasted multi-line message is sent with its line breaks, and herdr refusing one shows as an error that keeps the text", async () => {
+  await scenario("clear");
+  const { page, close } = await open("/s/" + THATS_FAIR, { expected: /status of 502/ });
+  const box = page.getByRole("textbox", { name: "Message the session" }).first();
+  await box.waitFor();
+  await settle(page);
+  const pasted = "Two notes on the list artboard:\n\n1. The meta line lines up with the title.\n2. Keep the check bars in their own column.\n\n" + "x".repeat(10_000);
+  await box.fill(pasted);
+  await page.getByText(/^6 lines\. Pasted text keeps its line breaks\.$/).first().waitFor();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByText("Message sent.").waitFor();
+  assert.equal(demo.calls.at(-1).path, "/api/sessions/" + THATS_FAIR + "/steer");
+  assert.equal(demo.calls.at(-1).body.text, pasted, "sent whole, line breaks and all");
+  await fetch(demo.url + "/__demo/refuse-steer", { method: "POST" });
+  await box.fill("Also run the tests\nand tell me what changed");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const banner = page.locator("hares-banner").filter({ hasText: "herdr didn’t accept that message." });
+  await banner.waitFor();
+  assert.match(await banner.textContent(), /Your text is kept\. It said: Invalid text\./);
+  assert.equal(await banner.locator("svg").getAttribute("data-icon"), "alert", "an error, never the offline sign");
+  assert.equal(await box.inputValue(), "Also run the tests\nand tell me what changed");
+  assert.equal(await page.getByText(/^Reconnecting/).count(), 0, "no lost-connection strip for a refusal");
+  await close();
+});
+
+// Break caught: screenshots in a description shown as raw links or full-width one under another, or no way to see one full size.
+e2e("screenshots in a description show as previews, before and after side by side, and open full size", async () => {
+  await scenario("waiting");
+  const { page, close } = await open("/prs/eduline-ai-shop/231");
+  const shots = page.locator("#panel-description .gh-shots figure");
+  await shots.nth(2).waitFor();
+  const [before, after] = await Promise.all([shots.nth(0).boundingBox(), shots.nth(1).boundingBox()]);
+  assert.ok(Math.abs(before.y - after.y) < 2 && after.x > before.x + before.width - 1, "before and after sit side by side");
+  const src = await shots.nth(0).locator("img").getAttribute("src");
+  assert.match(src, /^\/api\/image\?u=https%3A%2F%2Fgithub\.com%2Fuser-attachments%2F/, "loaded through the server, which holds the token");
+  assert.equal((await fetch(demo.url + src)).headers.get("content-type"), "image/png");
+  await settle(page);
+  await page.getByRole("button", { name: /^Open screenshot 1 of 3: Before, jobs list/ }).click();
+  const box = page.getByRole("dialog", { name: "Screenshot" });
+  await box.getByText("1 of 3").waitFor();
+  await box.getByRole("button", { name: "Next screenshot" }).click();
+  await box.getByText("2 of 3").waitFor();
+  assert.equal(await box.locator("img").getAttribute("alt"), "After, jobs list");
+  await page.keyboard.press("Escape");
+  await box.waitFor({ state: "hidden" });
+  await close();
+});
+
+// Break caught: an issue row going to github.com, or Start on the issue's page not starting /wettaq on it.
+e2e("an issue opens inside the app with its description and comments, and Start runs /wettaq on it", async () => {
+  await scenario("waiting");
+  const { page, close } = await open("/issues");
+  await page.getByRole("link", { name: /Map pins overlap on phones/ }).click();
+  await page.waitForURL(/\/issues\/thats-fair\/146$/);
+  await page.getByRole("heading", { name: "Map pins overlap on phones", level: 1 }).waitFor();
+  await page.getByRole("heading", { name: "To reproduce" }).waitFor();
+  await page.getByText("Seen again on the listing page.").waitFor();
+  await settle(page);
+  await page.getByRole("button", { name: /^Start \/wettaq$/ }).click();
+  await page.waitForURL(/\/s\//);
+  assert.deepEqual({ ...demo.calls.at(-1).body, clientId: undefined }, { kind: "issue", repo: "thats-fair", issue: 146, clientId: undefined });
+  await close();
+});
+
+e2e("a new issue sends its repo, title, description and labels, previews its markdown, and can start /wettaq on it", async () => {
+  await scenario("waiting");
+  const { page, close } = await open("/issues/new");
+  await page.getByRole("radio", { name: "thats-fair" }).waitFor();
+  await settle(page);
+  await page.getByRole("radio", { name: "mexxi" }).click();
+  await page.getByLabel("Title").fill("Session view jumps to the top after an answer");
+  await page.getByLabel("Description").fill("After answering, the transcript **scrolls back** to the top.");
+  await page.getByRole("tab", { name: "Preview" }).click();
+  await page.locator("hares-new-issue-page .preview strong", { hasText: "scrolls back" }).waitFor();
+  await page.getByRole("checkbox", { name: "bug" }).click();
+  await page.getByLabel(/Start \/wettaq on it right away/).check();
+  await page.getByRole("button", { name: "Create issue" }).click();
+  await page.waitForURL(/\/s\//);
+  const sent = demo.calls.find((call) => call.path === "/api/issues");
+  assert.deepEqual(sent.body, { repo: "mexxi", title: "Session view jumps to the top after an answer", body: "After answering, the transcript **scrolls back** to the top.", labels: ["bug"], startSession: true });
+  await close();
+});
+
+// Break caught: "Main is green" over repos with no runs, or a configured repo missing from CI or Issues.
+e2e("CI and Issues account for every configured repo, and CI only says green with runs behind it", async () => {
+  await scenario("waiting");
+  const ci = await open("/ci");
+  await ci.page.getByRole("heading", { name: "Main is red in one repo", level: 1 }).waitFor();
+  await ci.page.getByText("3 repos have no workflows: alexportelli, vot.mt and atlas-ops").waitFor();
+  await ci.page.getByText("1 repo couldn’t be read: household").waitFor();
+  const rows = await ci.page.locator("hares-ci-page .row .name").allTextContents();
+  assert.deepEqual(rows, ["verifika", "eduline-shopify-tools", "thats-fair", "eduline-ai-shop", "mexxi"], "failing first, then running, then green");
+  await ci.close();
+  const issues = await open("/issues");
+  await issues.page.locator("details.quiet summary").waitFor();
+  await issues.page.locator("details.quiet summary").click();
+  const quiet = await issues.page.locator("details.quiet").textContent();
+  assert.match(quiet, /No open issues: mexxi, verifika, eduline-shopify-tools, atlas-ops, alexportelli and vot\.mt\./);
+  assert.match(quiet, /household couldn’t be read/);
+  await issues.close();
+});
+
+// Break caught: the run track shown on a session that is no mexxi run, or the wrong step called current.
+e2e("a mexxi run shows its six steps on Now and under the session's header, and opens ibni's details", async () => {
+  await scenario("waiting");
+  const { page, close } = await open("/");
+  const track = page.getByRole("button", { name: /^mexxi run: checked, step 4 of 6\./ });
+  await track.waitFor();
+  assert.equal(await page.getByRole("button", { name: /^mexxi run:/ }).count(), 2, "only the two sessions in a mexxi run have a track");
+  await settle(page);
+  await track.click();
+  const sheet = page.locator("dialog[open]");
+  await sheet.getByText("~/.mexxi/worktrees/verifika/fix-lint").waitFor();
+  await sheet.getByText("Port 4312").waitFor();
   await close();
 });

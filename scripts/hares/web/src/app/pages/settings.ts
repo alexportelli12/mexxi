@@ -7,6 +7,7 @@ import { clockTime, dayLabel } from '../core/session-view';
 import { THEMES, ThemeService } from '../core/theme';
 import type { AuditRow, Extension, NotificationPrefs, RepoInfo } from '../models';
 import { BackLink } from '../ui/back-link';
+import { TopBar } from '../ui/top-bar';
 import { Icon } from '../ui/icon';
 import { brand, workflowName } from '../words';
 
@@ -18,13 +19,14 @@ const HEALTH_EXTENSION = 'atlas-ops';
  * Notifications and Activity; the appearance; and whether herdr, where the sessions live, can be reached.
  */
 @Component({
-  imports: [BackLink, Icon, RouterLink],
+  imports: [BackLink, Icon, RouterLink, TopBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'flex-1' },
   template: `
-    <header class="flex items-center px-3.5 pt-2"><hares-back-link to="/" label="Now" /></header>
+    <hares-top-bar title="Settings" back="/" backLabel="Back to Now" />
+    <header class="hidden items-center px-3.5 pt-2 lg:flex"><hares-back-link to="/" label="Now" /></header>
     <main class="flex flex-col gap-8 px-5 pt-3 pb-12">
-      <h1 class="text-[30px] leading-[1.1] font-semibold tracking-[-0.026em]">Settings</h1>
+      <h1 class="hidden text-[30px] leading-[1.1] font-semibold tracking-[-0.026em] lg:block">Settings</h1>
 
       <section class="flex flex-col" aria-labelledby="h-repos">
         <div class="sect-head"><h2 id="h-repos">Repos</h2><span class="text-[13.5px] text-faint">{{ repos().length }} watched</span></div>

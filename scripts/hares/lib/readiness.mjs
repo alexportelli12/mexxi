@@ -14,7 +14,9 @@
 //   gateAcceptance(repo, number, headSha) -> { acceptedBy, acceptedAt, detail } | null
 //   acceptGateChange({ repo, number, headSha, acceptedBy, detail })
 import { HttpError } from "./errors.mjs";
+import { summarizeChecks } from "./github-board.mjs";
 import { GithubUnavailable, githubClient, readGithubToken, slugForRepository } from "./github.mjs";
+import { changesRequestedBy, ownReadiness } from "./own-readiness.mjs";
 
 const CACHE_MS = 30_000;
 const GREEN = new Set(["success", "neutral", "skipped"]);
@@ -313,6 +315,39 @@ export async function gatherFacts({ repo, number, sessionId = null, repository, 
 }
 
 /**
+ * Readiness of a pull request no session made, from GitHub alone (own-readiness.mjs): no run, review pass or approval
+ * is asked for, because none exists. A fact GitHub won't give fails its rule with the reason.
+ */
+export async function ownFacts({ repository, number, stateDir, fetch }) {
+  if (!repository) return ownReadiness({ unknown: "the repository is no longer in hares.repositories." });
+  let client;
+  try {
+    client = githubClient({ token: readGithubToken(stateDir), slug: await slugForRepository(repository), fetch });
+  } catch (error) {
+    if (error instanceof GithubUnavailable) return ownReadiness({ unknown: error.message });
+    throw error;
+  }
+  let pull;
+  try {
+    pull = await client.get(`pulls/${number}`);
+  } catch (error) {
+    return ownReadiness({ unknown: `${error.message}.` });
+  }
+  const sha = pull.head?.sha;
+  const [checks, reviews] = await Promise.all([
+    Promise.all([
+      client.getAll(`commits/${sha}/check-runs?filter=latest&per_page=100`, "check_runs"),
+      client.getAll(`commits/${sha}/statuses?per_page=100`),
+    ]).then(([runs, statuses]) => summarizeChecks(runs, statuses), () => null),
+    client.getAll(`pulls/${number}/reviews?per_page=100`).catch(() => null),
+  ]);
+  return ownReadiness({
+    state: pull.state, merged: pull.merged === true, draft: pull.draft === true, mergeable: typeof pull.mergeable === "boolean" ? pull.mergeable : null,
+    headSha: sha ?? null, checks, changesRequested: changesRequestedBy(reviews),
+  });
+}
+
+/**
  * Readiness per pull request ({repo, number, sessionId?}: repo is the configured repository name), with a short cache so
  * polling clients don't spend the token's rate limit. `fetch` and `now` are injected by tests.
  */
@@ -324,6 +359,8 @@ export function createReadinessService({ store, settings, stateDir, fetch = glob
   };
   async function compute({ repo, number, sessionId }) {
     const repository = settings.hares.repositories.find((candidate) => candidate.name === repo);
+    // The run, review and approval rules are about the session that made the pull request; without one, GitHub decides.
+    if (!sessionId) return { ...(await ownFacts({ repository, number, stateDir, fetch })), checkedAt: new Date(now()).toISOString() };
     const facts = await gatherFacts({ repo, number, sessionId, repository, store, stateDir, fetch });
     return { ...evaluateReadiness(facts), checkedAt: new Date(now()).toISOString() };
   }

@@ -8,6 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createIbniLink, IBNI_FIELDS, ibniSnapshot, parsePrepareOutput } from "../lib/ibni-link.mjs";
+import { runTrack } from "../lib/run-track.mjs";
 import { tempDir } from "./helpers.mjs";
 
 const ibniEntry = fileURLToPath(new URL("../../ibni/ibni.mjs", import.meta.url));
@@ -102,6 +103,12 @@ test("the ibni fields hares reads exist in prepare, list, info and stats output"
   // stats carries the verify log's path (under the worktree root); the snapshot must not.
   assert.ok(JSON.stringify(stats.verification).includes(worktrees));
   assert.ok(!JSON.stringify(snapshot).includes(worktrees), "no path reaches the snapshot");
+  // The run track reads the same answers: prepared, and the first verify (on the untouched worktree) failed here.
+  const { info: liveInfo, stats: liveStats } = await link.details(control, prepared.sessionId);
+  const track = runTrack(liveInfo, liveStats, { home: "/nowhere" });
+  assert.deepEqual(track.steps.map((step) => [step.key, step.state]), [["prepared", "done"], ["started", "failed"], ["built", "pending"], ["checked", "pending"], ["published", "pending"], ["ci", "pending"]]);
+  assert.equal(track.branch, prepared.branch);
+  assert.equal(track.worktree, prepared.worktreePath);
   assert.equal((await link.findNewWorkspace(control, "1970-01-01T00:00:00.000Z", [prepared.worktreePath])), null);
   assert.equal((await link.findNewWorkspace(control, "1970-01-01T00:00:00.000Z"))?.sessionId, prepared.sessionId);
   assert.equal((await link.findNewWorkspace(control, "2999-01-01T00:00:00.000Z")), null);

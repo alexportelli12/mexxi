@@ -34,6 +34,12 @@ const SHAPES: Record<string, Shape> = {
   rename: { d: ['M4 5.5A1.5 1.5 0 0 1 5.5 4h9A1.5 1.5 0 0 1 16 5.5v6a1.5 1.5 0 0 1-1.5 1.5H9l-3.5 3v-3h0A1.5 1.5 0 0 1 4 11.5z'] },
   bell: { d: ['M5.5 8.5a4.5 4.5 0 0 1 9 0c0 4 1.8 5.3 1.8 5.3H3.7s1.8-1.3 1.8-5.3z', 'M8.3 16.5a1.8 1.8 0 0 0 3.4 0'] },
   server: { r: [[3.5, 4, 13, 5, 1.5], [3.5, 11, 13, 5, 1.5]], d: ['M6.5 6.5h.01M6.5 13.5h.01'] },
+  // Something went wrong: a ring with an exclamation mark. Never the offline sign, which is for a lost connection.
+  alert: { c: [[10, 10, 7]], d: ['M10 6.5v4.5', 'M10 13.6v.01'] },
+  search: { c: [[9, 9, 5.5]], d: ['M13.5 13.5L17 17'] },
+  expand: { d: ['M11.5 4.5h4v4', 'M15.5 4.5L11 9', 'M8.5 15.5h-4v-4', 'M4.5 15.5L9 11'] },
+  down: { d: ['M5 7.5l5 5 5-5'] },
+  up: { d: ['M10 15.5V4.5', 'M5.5 9L10 4.5 14.5 9'] },
 };
 
 export type IconName = keyof typeof SHAPES;

@@ -4,6 +4,7 @@
 // nothing here talks to herdr or GitHub, and nothing decides anything.
 import { alwaysGrantText, optionForDecision } from "./approvals.mjs";
 import { cleanText } from "./clean.mjs";
+import { renderMarkdown } from "./markdown.mjs";
 
 const UNKNOWN_EXPECT = { terminalId: null, sessionId: null, status: "unknown", seq: 0 };
 const WEB_STATUS = { blocked: "blocked", working: "working", idle: "idle", done: "done", unknown: "unknown", starting: "unknown", closed: "done", failed: "done" };
@@ -34,8 +35,8 @@ export function sessionLine(session) {
   return "Ready for your next message";
 }
 
-/** A session as core/models.ts Session. */
-export function webSession(session, links = null) {
+/** A session as core/models.ts Session. `run` is its mexxi run track (run-track.mjs), null when it isn't a mexxi run. */
+export function webSession(session, links = null, run = null) {
   return {
     id: session.id,
     title: cleanText(session.title ?? "", 200),
@@ -52,6 +53,7 @@ export function webSession(session, links = null) {
     waitingOn: session.status === "blocked" ? (session.waiting === "question" ? "question" : "permission") : null,
     pendingCount: session.pendingCount ?? 0,
     links: webLinks(links, session.repo ?? ""),
+    run,
   };
 }
 
@@ -78,7 +80,11 @@ export function webTranscript(rows) {
     }
     flush();
     if (kind === "user") entries.push({ seq, at, kind: "you", text: cleanText(data.text ?? "") });
-    else if (kind === "assistant") entries.push({ seq, at, kind: "agent", text: cleanText(data.text ?? "") });
+    else if (kind === "assistant") {
+      // The session's markdown, rendered and sanitised here, so the app shows it with the prose of a pull request.
+      const text = cleanText(data.text ?? "");
+      entries.push({ seq, at, kind: "agent", text, html: renderMarkdown(text) });
+    }
     else if (kind === "question") {
       entries.push({ seq, at, kind: "agent", text: cleanText((data.questions ?? []).map((entry) => entry?.question ?? "").filter(Boolean).join("\n")) });
       if (data.answers) entries.push({ seq, at, kind: "answer", text: cleanText(Object.values(data.answers).join(", ")) });
@@ -201,13 +207,18 @@ export function webIssue(issue, session = null) {
 
 const runState = (run) => (run.status !== "completed" ? "running" : run.conclusion === "success" ? "pass" : "fail");
 
-/** A repository's Actions (github-board ci) as github/models.ts CiRepo: the newest default-branch run and its history. */
+/**
+ * A repository's Actions (github-board ci) as github/models.ts CiRepo: the newest default-branch run and its history.
+ * status says why a repository shows no run: it has no workflows, or (ciUnavailable) GitHub couldn't be read.
+ */
 export function webCi(ci) {
   const onDefault = (ci.runs ?? []).filter((run) => run.branch === ci.defaultBranch).sort((a, b) => b.id - a.id);
   const latest = onDefault[0] ?? null;
   const seconds = (run) => (run.status === "completed" && run.startedAt && run.updatedAt ? Math.max(0, Math.round((Date.parse(run.updatedAt) - Date.parse(run.startedAt)) / 1000)) : null);
   return {
     repo: ci.repo,
+    status: ci.workflows === 0 ? "no-workflows" : "ok",
+    reason: null,
     latest: latest ? {
       id: latest.id, workflow: latest.name, branch: latest.branch, status: latest.status, conclusion: latest.conclusion ?? null, startedAt: latest.startedAt ?? latest.createdAt,
       durationSeconds: seconds(latest), jobsDone: null, jobsTotal: null, failedJob: null, failedStep: null, url: latest.url,
@@ -215,6 +226,9 @@ export function webCi(ci) {
     history: onDefault.slice(0, 20).reverse().map(runState),
   };
 }
+
+/** A configured repository whose Actions GitHub couldn't give, with the reason; never shown as green or as "no runs". */
+export const ciUnavailable = (repo, reason) => ({ repo, status: "unavailable", reason, latest: null, history: [] });
 
 /** What kind of thing an audit row records, for the Activity page's grouping. */
 export function activityKind(action) {

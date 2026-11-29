@@ -1,12 +1,14 @@
 import type { CiRepo, CiRun } from './models';
-import { formatDuration, historyAria, paddedHistory, progress, repoState, runLine, runWhen, sortRepos, summarise, tally } from './ci-logic';
+import { formatDuration, historyAria, paddedHistory, progress, repoState, runLine, runWhen, shortLine, sortRepos, summarise, tally } from './ci-logic';
 
 const NOW = Date.parse('2026-06-10T12:00:00Z');
 const run = (over: Partial<CiRun>): CiRun => ({
   id: 1, workflow: 'verify', branch: 'main', status: 'completed', conclusion: 'success', startedAt: '2026-06-10T11:20:00Z',
   durationSeconds: 112, jobsDone: null, jobsTotal: null, failedJob: null, failedStep: null, url: 'https://github.com/x/y/actions/runs/1', ...over,
 });
-const repo = (name: string, latest: CiRun | null): CiRepo => ({ repo: name, latest, history: [] });
+const repo = (name: string, latest: CiRun | null): CiRepo => ({ repo: name, status: 'ok', reason: null, latest, history: [] });
+const noWorkflows = (name: string): CiRepo => ({ repo: name, status: 'no-workflows', reason: null, latest: null, history: [] });
+const unreadable = (name: string): CiRepo => ({ repo: name, status: 'unavailable', reason: 'GitHub answered 404.', latest: null, history: [] });
 const failing = (name: string) => repo(name, run({ conclusion: 'failure', failedJob: 'lint', failedStep: 'oxlint' }));
 const running = (name: string) => repo(name, run({ status: 'in_progress', conclusion: null, jobsDone: 3, jobsTotal: 5, durationSeconds: null }));
 const passing = (name: string) => repo(name, run({}));
@@ -30,31 +32,37 @@ describe('repo state', () => {
   });
 
   it('counts each state for the status bar', () => {
-    expect(tally([failing('a'), running('b'), passing('c'), passing('d'), repo('e', null)])).toEqual({ failing: 1, running: 1, passing: 2, idle: 1 });
+    expect(tally([failing('a'), running('b'), passing('c'), passing('d'), repo('e', null), noWorkflows('f')])).toEqual({ failing: 1, running: 1, passing: 2, idle: 1, none: 1, unknown: 0 });
   });
 });
 
 describe('the summary above the list', () => {
-  it('names the failing repo, the running one and how many are green', () => {
-    const s = summarise([failing('verifika'), running('thats-fair'), passing('a'), passing('b'), passing('c'), passing('d')]);
-    expect(s).toEqual({
-      headline: 'Main is failing on verifika',
-      running: 'One run is in progress on thats-fair.',
-      others: 'The other four repos are green.',
+  it('says how many repos are red, what failed and when, and that the rest is green', () => {
+    expect(summarise([failing('verifika'), passing('a'), passing('b')], NOW)).toEqual({
+      headline: 'Main is red in one repo', detail: 'verifika failed at lint 40 minutes ago.', others: 'Everything else is green.',
+    });
+    expect(summarise([failing('a'), failing('b'), running('c')], NOW)).toEqual({
+      headline: 'Main is red in two repos', detail: 'a and b failed. One run is in progress on c.', others: null,
     });
   });
 
-  it('names two failing repos and counts three or more instead of listing them', () => {
-    expect(summarise([failing('a'), failing('b')]).headline).toBe('Main is failing on a and b');
-    expect(summarise([failing('a'), failing('b'), failing('c')]).headline).toBe('Main is failing on 3 repos');
+  it('says main is green when every repo with runs passed', () => {
+    expect(summarise([passing('a'), passing('b'), noWorkflows('c')], NOW)).toEqual({ headline: 'Main is green', detail: null, others: null });
   });
 
-  it('says main is green with nothing else to add when every repo passes', () => {
-    expect(summarise([passing('a'), passing('b')])).toEqual({ headline: 'Main is green', running: null, others: null });
+  // Break caught: "Main is green" printed when no repo has a run behind it (no workflows, or GitHub unreadable).
+  it('never says green without a green run: repos with no workflows or that couldn’t be read say nothing is known', () => {
+    expect(summarise([noWorkflows('a'), unreadable('b'), repo('c', null)], NOW).headline).toBe('No CI runs to show');
+    expect(summarise([], NOW).headline).toBe('No CI runs to show');
   });
 
   it('uses the plural for several running repos', () => {
-    expect(summarise([running('a'), running('b')]).running).toBe('Two runs are in progress on a and b.');
+    expect(summarise([running('a'), running('b')], NOW).detail).toBe('Two runs are in progress on a and b.');
+  });
+
+  it('keeps repos with no workflows and unreadable ones apart from idle ones, and last in the list', () => {
+    expect([repoState(noWorkflows('a')), repoState(unreadable('b')), repoState(repo('c', null))]).toEqual(['none', 'unknown', 'idle']);
+    expect(sortRepos([noWorkflows('n'), unreadable('u'), passing('p')]).map((r) => r.repo)).toEqual(['p', 'u', 'n']);
   });
 });
 
@@ -85,6 +93,14 @@ describe('a run in words', () => {
     expect(progress(running('x').latest!)).toBe(60);
     expect(progress(run({}))).toBeNull();
     expect(progress(run({ status: 'in_progress', conclusion: null, jobsTotal: null, jobsDone: null }))).toBeNull();
+  });
+});
+
+describe('the phone line', () => {
+  it('says what happened and when, in a few words', () => {
+    expect(shortLine(failing('x'), NOW)).toBe('Failed at lint, 40 minutes ago');
+    expect(shortLine(running('x'), NOW)).toBe('Running verify, 3 of 5 jobs');
+    expect(shortLine(passing('x'), NOW)).toBe('Passed, 40 minutes ago');
   });
 });
 

@@ -10,11 +10,12 @@ import { now } from '../core/clock';
 import { Banner } from '../ui/banner';
 import { Button } from '../ui/button';
 import { Icon } from '../ui/icon';
-import { Lantern } from '../ui/lantern';
 import { PermissionSummary } from '../ui/permission-summary';
 import { QuestionCard } from '../ui/question-card';
 import { SessionRow } from '../ui/session-row';
 import { Skeleton } from '../ui/skeleton';
+import { TopBar } from '../ui/top-bar';
+import { statusOf } from './github/pr-logic';
 import { StatusBar } from '../ui/status-bar';
 import { brand } from '../words';
 import { CockpitPage } from './cockpit';
@@ -26,51 +27,36 @@ import { CockpitPage } from './cockpit';
  * waiting for your review. On a desktop the same data is the cockpit.
  */
 @Component({
-  imports: [Banner, Button, CockpitPage, Icon, Lantern, PermissionSummary, QuestionCard, RouterLink, SessionRow, Skeleton, StatusBar],
+  imports: [Banner, Button, CockpitPage, Icon, PermissionSummary, QuestionCard, RouterLink, SessionRow, Skeleton, StatusBar, TopBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'flex-1' },
   template: `
     @if (viewport.desktop()) {
       <hares-cockpit />
     } @else {
-      <header class="flex items-center justify-between px-5 pt-3">
-        <span class="flex items-center gap-4">
-          <span class="inline-flex min-h-11 items-center gap-2.5">
-            <hares-lantern [phase]="live.counts().waiting ? 'waiting' : live.counts().working ? 'working' : 'idle'" />
-            <span class="text-xl font-bold tracking-[-0.025em]">{{ brand }}</span>
-          </span>
-          <span class="inline-flex items-center gap-1.5 text-[13px] font-medium" [class]="live.offline() ? 'text-red' : 'text-teal'">
-            <span aria-hidden="true" class="size-1.5 rounded-full" [class]="live.offline() ? 'bg-red' : 'bg-teal'"></span>{{ host() }} {{ live.offline() ? 'offline' : 'live' }}
-          </span>
-        </span>
-        <span class="flex items-center gap-1">
+      <hares-top-bar [brand]="true">
+        <span actions class="flex items-center gap-1">
           <a routerLink="/settings" aria-label="Settings" class="inline-flex size-11 items-center justify-center rounded-full text-muted no-underline"><hares-icon name="gear" [size]="22" /></a>
-          <a routerLink="/start" aria-label="Start a session" class="inline-flex size-12 items-center justify-center rounded-full bg-amber text-on-amber no-underline shadow-[0_8px_24px_-10px_var(--amber)]"><hares-icon name="plus" [size]="22" /></a>
+          <a routerLink="/start" aria-label="Start a session" class="inline-flex size-11 items-center justify-center rounded-full bg-amber text-on-amber no-underline shadow-[0_8px_24px_-10px_var(--amber)]"><hares-icon name="plus" [size]="22" /></a>
         </span>
-      </header>
+      </hares-top-bar>
 
-      @if (live.offline()) {
-        <hares-banner class="mx-5 mt-4" kind="error">
-          Can’t reach {{ host() }}.@if (lastSeen()) { You’re seeing what it showed at {{ lastSeen() }}. }
-          <button action hares-button size="sm" variant="quiet" type="button" (click)="live.refresh()">Retry</button>
-        </hares-banner>
-      }
       @if (sent(); as what) {
         <hares-banner class="mx-5 mt-4" kind="ok">Answer sent. The session is working again.</hares-banner>
       }
 
       <div class="flex flex-col gap-8 px-5 pt-6 pb-8">
-        <section class="flex flex-col">
-          <h1 class="text-[34px] leading-[1.06] font-semibold tracking-[-0.03em]">{{ top().title }}</h1>
-          <p class="mt-3 max-w-[32ch] text-base leading-[1.45] text-muted">{{ top().sub }}</p>
-          @if (live.loaded()) {
-            <hares-status-bar class="mt-6" [segments]="segments()" [label]="barText()" />
-          }
-        </section>
-
         @if (!live.loaded()) {
-          <hares-skeleton [count]="4" />
+          <hares-skeleton shape="heading" />
+          <hares-skeleton shape="sessions" [count]="3" />
+          <hares-skeleton shape="prs" [count]="2" />
         } @else {
+          <section class="flex flex-col">
+            <h1 class="text-[34px] leading-[1.06] font-semibold tracking-[-0.03em]">{{ top().title }}</h1>
+            <p class="mt-3 max-w-[32ch] text-base leading-[1.45] text-muted">{{ top().sub }}</p>
+            <hares-status-bar class="mt-6" [segments]="segments()" [label]="barText()" />
+          </section>
+
           @if (!live.offline() && current(); as pending) {
             @if (pending.kind === 'question') {
               <hares-question-card [pending]="pending" [queue]="position()" (previous)="step(-1)" (next)="step(1)" (sent)="onSent()" />
@@ -102,17 +88,17 @@ import { CockpitPage } from './cockpit';
             <section aria-labelledby="h-review" class="flex flex-col">
               <div class="sect-head"><h2 id="h-review">To review</h2>@if (live.boardCount()) { <a routerLink="/prs" class="-my-3 inline-flex min-h-11 items-center text-[14.5px] text-muted no-underline">See all {{ live.boardCount() }}</a> }</div>
               @for (pr of shownPrs(); track pr.repo + pr.number) {
-                <div class="flex items-center gap-4 border-b border-line py-3.5">
-                  <span class="flex min-w-0 flex-1 flex-col gap-1.5">
-                    <a [routerLink]="['/prs', pr.repo, pr.number]" class="-my-2.5 flex min-h-11 items-center truncate text-base leading-[1.3] font-medium text-text no-underline">{{ pr.title }}</a>
-                    <span class="flex items-center gap-2 text-[13.5px] text-faint">
-                      <span role="img" [attr.aria-label]="checksLabel(pr.checks)" class="inline-flex w-9.5 flex-none gap-0.5">
-                        @for (check of pr.checks; track $index) { <span class="size-2 rounded-xs" [class]="check === 'pass' ? 'bg-teal' : check === 'fail' ? 'bg-red' : 'bg-strong'"></span> }
-                      </span>
-                      {{ pr.repo }} #{{ pr.number }}@if (pr.unresolvedThreads) {, {{ pr.unresolvedThreads }} unresolved}
+                <!-- Title in up to two lines, then checks, state and where; the button centred on both. -->
+                <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 border-b border-line py-4">
+                  <a [routerLink]="['/prs', pr.repo, pr.number]" class="col-start-1 -my-3 block py-3 text-base leading-[1.3] font-semibold text-text no-underline"><span class="line-clamp-2">{{ pr.title }}</span></a>
+                  <span class="col-start-2 row-span-2 row-start-1"><a hares-button size="sm" [variant]="isReady(pr) ? 'primary' : 'quiet'" [routerLink]="['/prs', pr.repo, pr.number]" [attr.aria-label]="(isReady(pr) ? 'Merge ' : pr.groups.includes('failing') ? 'Fix ' : 'Review ') + pr.title">{{ isReady(pr) ? 'Merge' : pr.groups.includes('failing') ? 'Fix' : 'Review' }}</a></span>
+                  <span class="col-start-1 flex min-w-0 items-center gap-2 text-[13.5px] text-faint">
+                    <span role="img" [attr.aria-label]="checksLabel(pr.checks)" class="inline-flex flex-none gap-0.5">
+                      @for (check of pr.checks; track $index) { <span class="size-1.75 rounded-xs" [class]="check === 'pass' ? 'bg-teal' : check === 'fail' ? 'bg-red' : 'bg-strong'"></span> }
                     </span>
+                    <span class="min-w-0 shrink truncate" [class]="'tone-' + status(pr).tone">{{ status(pr).text }}</span>
+                    <span class="flex min-w-0 gap-1"><span class="truncate">{{ pr.repo }}</span><span class="flex-none">#{{ pr.number }}</span></span>
                   </span>
-                  <a hares-button size="sm" [variant]="isReady(pr) ? 'primary' : 'quiet'" [routerLink]="['/prs', pr.repo, pr.number]">{{ isReady(pr) ? 'Merge' : pr.groups.includes('failing') ? 'Fix' : 'Review' }}</a>
                 </div>
               }
             </section>
@@ -165,5 +151,6 @@ export class NowPage {
   }
 
   protected age = (iso: string): string => relativeTime(iso, now());
+  protected status = (pr: PrSummary) => statusOf(pr);
   protected checksLabel = (checks: readonly string[]): string => `${checks.filter((check) => check === 'pass').length} of ${checks.length} checks passed`;
 }

@@ -177,6 +177,8 @@ test("no MCP call reaches a web-only route: the bearer token alone is no identit
     ["POST", "/api/prs/my-app/1/merge", { headSha: "a".repeat(40), method: "squash" }],
     ["POST", "/api/prs/my-app/1/review", { event: "APPROVE", body: "" }],
     ["POST", "/api/prs/my-app/1/accept-gate", { headSha: "a".repeat(40) }],
+    ["POST", "/api/issues", { repo: "my-app", title: "x", body: "", labels: [] }],
+    ["POST", "/api/issues/my-app/1/comment", { body: "x" }],
     ["PUT", "/api/notifications/prefs", {}],
   ];
   for (const [method, route, payload] of routes) {

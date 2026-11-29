@@ -12,21 +12,27 @@ import { MergeSheet } from './ui/merge-sheet';
 import { Prose } from './ui/prose';
 import { ReviewSheet } from './ui/review-sheet';
 import { ThreadCard } from './ui/thread-card';
+import { Skeleton } from '../../ui/skeleton';
+import { TopBar } from '../../ui/top-bar';
+import { shortCount } from './pr-logic';
 
 type TabKey = 'description' | 'comments' | 'files' | 'checks';
 
 /** One pull request: description, conversation, checks, readiness and files, with merge and review. */
 @Component({
   selector: 'hares-pr-detail-page',
-  imports: [RouterLink, CheckSquares, CommentCard, GhTabs, MergeSheet, Prose, ReviewSheet, ThreadCard],
+  imports: [RouterLink, CheckSquares, CommentCard, GhTabs, MergeSheet, Prose, ReviewSheet, Skeleton, ThreadCard, TopBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
+    <hares-top-bar [title]="pr() ? '#' + pr()!.number + ' ' + pr()!.title : 'Pull request'" back="/prs" backLabel="Back to pull requests" [heading]="false">
+      @if (pr(); as p) { <a actions class="inline-flex min-h-11 items-center px-2 text-[15px] text-muted no-underline" [href]="p.url" target="_blank" rel="noopener noreferrer">GitHub</a> }
+    </hares-top-bar>
     <div class="gh-page">
       @if (error()) {
         <div class="gh-notice" role="alert"><span>Couldn’t load this pull request. {{ error() }}</span><button type="button" class="gh-btn" (click)="reload()">Try again</button></div>
         <p><a class="back" routerLink="/prs"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg>Pull requests</a></p>
       } @else if (pr(); as p) {
-        <header class="topbar">
+        <header class="topbar gh-d">
           <a class="back" routerLink="/prs"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg>Pull requests</a>
           <a class="out" [href]="p.url" target="_blank" rel="noopener noreferrer">Open on GitHub</a>
         </header>
@@ -38,7 +44,7 @@ type TabKey = 'description' | 'comments' | 'files' | 'checks';
           <div class="status gh-m">
             <hares-checks [states]="states()" />
             <span [class]="'tone-' + status().tone">{{ status().text }}</span>
-            <span class="gh-faint"><span class="gh-add">+{{ p.additions }}</span> <span class="gh-del">−{{ p.deletions }}</span></span>
+            <span class="gh-faint"><span class="gh-add">+{{ short(p.additions) }}</span> <span class="gh-del">−{{ short(p.deletions) }}</span></span>
           </div>
           <p class="opened gh-m">{{ opened() }}</p>
           @if (p.state !== 'open') { <p class="opened">This pull request is {{ p.state }}.</p> }
@@ -131,7 +137,7 @@ type TabKey = 'description' | 'comments' | 'files' | 'checks';
         <hares-gh-merge-sheet [pr]="merging() ? p : null" (dismissed)="merging.set(false)" (merged)="merged()" />
         <hares-gh-review-sheet [open]="reviewOpen()" [repo]="p.repo" [number]="p.number" [preset]="reviewKind()" (dismissed)="closeReview()" (posted)="reviewPosted()" />
       } @else {
-        <p class="gh-empty" role="status">Loading pull request</p>
+        <hares-skeleton shape="detail" [count]="3" />
       }
     </div>
   `,
@@ -146,6 +152,7 @@ export class PrDetailPage {
   readonly view = input<string | undefined>(undefined);
 
   protected readonly pr = signal<PrDetail | null>(null);
+  protected readonly short = shortCount;
   protected readonly error = signal<string | null>(null);
   protected readonly actionError = signal<string | null>(null);
   protected readonly tab = linkedSignal<TabKey>(() => (this.view() === 'review' ? 'comments' : 'description'));
