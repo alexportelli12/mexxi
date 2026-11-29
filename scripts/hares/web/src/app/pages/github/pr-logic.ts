@@ -54,7 +54,7 @@ export function statusOf(pr: StatusInput): { text: string; tone: Tone } {
     tone = 'bad';
     own = pr.failureNote !== null;
     phrase = pr.failureNote ?? 'Checks failing';
-  } else if (pr.checksUnknown !== null) {
+  } else if (pr.checksUnknown) {
     // GitHub didn't say, so nothing shows the checks passed.
     tone = 'warn';
     phrase = 'Checks unknown';
