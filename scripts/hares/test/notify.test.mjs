@@ -139,3 +139,30 @@ test("a payload names the session or pull request and never its task, and only a
   assert.ok(!JSON.stringify(asks(question())).includes("secret task"));
   assert.equal(payloadFor("prReady", { repo: "app", number: 4 }).url, "/prs/app/4");
 });
+
+// Break caught: a session lookup that resolves after the server stopped still pushes, reading a closed store, which
+// surfaced as an unhandled "database is not open" after a test ended.
+test("a question whose lookup finishes after the notifier stopped pushes nothing, and one before it does", async (t) => {
+  const store = openStore(`${tempDir(t, "hares-notify-")}/n.db`);
+  t.after(() => store.close());
+  const asked = [];
+  const push = { identities: () => (asked.push("looked"), []), send: () => {} };
+  const handlers = new Map();
+  let release;
+  const sessions = {
+    on: (name, handler) => { handlers.set(name, handler); return () => handlers.delete(name); },
+    get: () => new Promise((resolve) => { release = () => resolve({ session: { repo: "my-app", title: "t", waiting: "question" }, pending: { items: [] } }); }),
+  };
+  const notifier = createNotifier({ store, push, settings: makeSettings({ repos: [] }), sessions });
+  notifier.start();
+  handlers.get("question.added")({ sessionId: "s1", recordId: null });
+  release();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(asked, ["looked"], "a lookup that finishes while running pushes");
+
+  handlers.get("question.added")({ sessionId: "s2", recordId: null });
+  notifier.stop();
+  release();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(asked, ["looked"], "after stop, nothing reads the store to push");
+});
