@@ -59,10 +59,16 @@
 //     verifyCommand) run by hand inside an ibni worktree instead of ibni verify;
 //   - on Claude Code's Bash in the foreground only, a while or until loop that
 //     sleeps (Monitor, a background call and the other hosts are left alone);
-//   - on Claude Code's Bash and OpenCode only, cat, head, tail (not following)
-//     or sed -n printing a file inside the ibni worktree to the agent, which
-//     does not count as a read before an edit. Codex reads through the shell.
 // A host the guard cannot name (no --host) gets only the host-neutral ones.
+//
+// A plain read through the shell (cat, head, tail not following, sed -n, or
+// rg and grep of a named file) of a file in the ibni worktree or under home
+// runs. On Claude Code's Bash it comes with a note, handed to the agent as
+// additionalContext, naming the Read tool call that opens the file: what the
+// shell showed does not count as a read before an edit, and Claude Code's own
+// check refuses such an edit. The note never decides the call, so the host's
+// permission review still applies. Codex reads through the shell, and
+// OpenCode's plugin has no way to add context before a call.
 //
 // Known gaps, accepted rather than chased (the guard backs up AGENTS.md and the
 // host's permission rules; it is not a sandbox):
@@ -137,7 +143,12 @@ try {
   process.stderr.write(`mexxi guard error; refusing: ${error.message}\n`);
   process.exit(2);
 }
-if (verdict) {
+if (verdict?.reason) {
   process.stderr.write(`${refusalMessage(verdict)}\n`);
   process.exit(2);
+}
+if (verdict?.note) {
+  // No permissionDecision: the note adds context and leaves the decision to
+  // the host's own permission flow.
+  process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: `mexxi guard note: ${verdict.note}` } })}\n`);
 }

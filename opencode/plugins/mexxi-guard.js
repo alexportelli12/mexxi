@@ -38,7 +38,8 @@ async function server({ directory }) {
           cwd: path.resolve(directory, output.args?.workdir ?? "."),
           session_id: input.sessionID,
         }, { host: "opencode" });
-      if (verdict) throw new Error(refusalMessage(verdict));
+      // A note-only verdict lets the call run; OpenCode has no context to add it to.
+      if (verdict?.reason) throw new Error(refusalMessage(verdict));
     },
     "tool.execute.after": async (input, output) => {
       const base = { session_id: input.sessionID, tool_name: input.tool, tool_input: input.args ?? {} };

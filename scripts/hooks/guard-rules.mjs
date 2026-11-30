@@ -2,7 +2,7 @@
 // what they refuse and which gaps are accepted; OpenCode's plugin imports
 // guardToolCall and refusalMessage, and the loop breaker guardConfig, from here.
 import { execFileSync } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ConfigError, configPath, loadConfig, resolveConfig } from "../lib/config.mjs";
@@ -790,14 +790,10 @@ function inside(file, directory) {
   });
 }
 
-// The host's own tool for reading a file, written as a call with the range
-// the shell command showed.
-function readToolCall(host, file, { offset, limit, fromEnd }) {
+// Claude Code's Read tool call for a file, with the range the shell command
+// showed.
+function readToolCall(file, { offset, limit, fromEnd }) {
   const start = fromEnd ? "<near the end: the line count minus " + limit + ">" : offset;
-  if (host === "opencode") {
-    const args = [`filePath: ${file}`, ...(start !== undefined ? [`offset: ${start}`] : []), ...(limit !== undefined ? [`limit: ${limit}`] : [])];
-    return `use the read tool with offset and limit: read(${args.join(", ")})`;
-  }
   const args = [file, ...(start !== undefined ? [`offset: ${start}`] : []), ...(limit !== undefined ? [`limit: ${limit}`] : [])];
   return `use the Read tool with offset and limit: Read(${args.join(", ")})`;
 }
@@ -883,33 +879,81 @@ export function helpReason(line, { cwd, host = null, tool = null, background = f
     }
   }
 
-  // A plain read of a worktree file through the shell: what the shell shows
-  // does not count as a read, so a later edit of the file is refused. Codex
-  // has no read tool and reads through the shell.
-  if ((host === "claude" && tool === "Bash") || host === "opencode") {
-    directory = cwd;
-    for (const simple of simples) {
-      const moved = changedDirectory(simple.argv, directory, home);
-      if (moved !== null) {
-        directory = moved;
-        continue;
-      }
-      if (simple.stdoutToFile || simple.nested) continue;
-      let read = fileRead(simple);
-      // cat file | head -n 20 reads the file as surely as head -n 20 file.
-      const [producer] = simple.upstream;
-      if (!read && producer?.[0] === "cat" && producer.length === 2 && ["head", "tail", "sed"].includes(simple.argv[0])) {
-        const filtered = fileRead({ argv: [...simple.argv, producer[1]], globs: [], expansions: [] });
-        read = filtered && { ...filtered, files: [producer[1]] };
-      }
-      // A file whose output feeds another command is being processed, not read.
-      if (!read || (simple.pipesOn && simple.argv[0] === "cat")) continue;
-      const worktree = ownerOf(directory)?.worktreePath;
-      const file = worktree && read.files.map((name) => path.resolve(directory, name.replace(/^~(?=\/|$)/, home))).find((name) => inside(name, worktree));
-      if (file) {
-        const others = read.files.length > 1 ? " (and likewise for each other file)" : "";
-        return `${simple.argv[0]} shows ${file} through the shell, which does not count as reading it, so a later edit of it is refused until it is read; ${readToolCall(host, file, read)}${others}`;
-      }
+  return null;
+}
+
+// Searches that print a named file's matching lines, and so show its text:
+// for each, the short options whose value is the next word, and the options
+// after which it prints names, counts or nothing rather than lines.
+const SEARCHES = {
+  rg: { values: "efgtTABCmMjrE", silent: /^(?:-[A-Za-z]*[lLcq][A-Za-z]*|--files(?:-with(?:out)?-matches?)?|--count(?:-matches)?|--quiet)$/ },
+  grep: { values: "efABCmdD", silent: /^(?:-[A-Za-z]*[lLcq][A-Za-z]*|--files-with(?:out)?-match(?:es)?|--count|--quiet|--silent)$/ },
+};
+
+// The files a search names, or none when it prints no file's text. Its first
+// operand is the pattern, but a word is only kept when it is a file, so a
+// pattern that is no file's name drops out on its own.
+function searchedFiles({ argv, globs, expansions }, directory, home) {
+  const { values, silent } = SEARCHES[argv[0]];
+  if (argv.some((arg) => silent.test(arg))) return [];
+  const files = [];
+  for (let at = 1; at < argv.length; at += 1) {
+    const arg = argv[at];
+    if (arg.startsWith("-")) {
+      if (!arg.startsWith("--") && values.includes(arg.at(-1))) at += 1;
+      continue;
+    }
+    if (!globs[at] && !expansions[at] && isFile(path.resolve(directory, arg.replace(/^~(?=\/|$)/, home)))) files.push(arg);
+  }
+  return files;
+}
+
+function isFile(name) {
+  try {
+    return statSync(name).isFile();
+  } catch {
+    return false;
+  }
+}
+
+// The note a plain read through the shell earns, or null. A read of a file in
+// the ibni worktree or under home runs: it is read-only, and Claude Code's own
+// read-before-edit check still refuses an edit of a file the Read tool never
+// opened. The note names that tool so the agent can open the file before
+// editing it rather than learn it from a refused edit. Only Claude Code's
+// Bash gets it: Codex has no read tool, and OpenCode's plugin cannot add
+// context before a call.
+export function readNote(line, { cwd, host = null, tool = null, home = os.homedir() }) {
+  if (host !== "claude" || tool !== "Bash") return null;
+  const owned = new Map();
+  let directory = cwd;
+  for (const simple of simpleCommands(line)) {
+    const moved = changedDirectory(simple.argv, directory, home);
+    if (moved !== null) {
+      directory = moved;
+      continue;
+    }
+    if (simple.stdoutToFile || simple.nested) continue;
+    let read = fileRead(simple);
+    // cat file | head -n 20 reads the file as surely as head -n 20 file.
+    const [producer] = simple.upstream;
+    if (!read && producer?.[0] === "cat" && producer.length === 2 && ["head", "tail", "sed"].includes(simple.argv[0])) {
+      const filtered = fileRead({ argv: [...simple.argv, producer[1]], globs: [], expansions: [] });
+      read = filtered && { ...filtered, files: [producer[1]] };
+    }
+    if (!read && Object.hasOwn(SEARCHES, simple.argv[0])) {
+      const files = searchedFiles(simple, directory, home);
+      read = files.length ? { files } : null;
+    }
+    // A file whose output feeds another command is being processed, not read.
+    if (!read || (simple.pipesOn && simple.argv[0] === "cat")) continue;
+    if (!owned.has(directory)) owned.set(directory, ownedWorktree(directory));
+    const worktree = owned.get(directory)?.worktreePath;
+    const file = read.files.map((name) => path.resolve(directory, name.replace(/^~(?=\/|$)/, home)))
+      .find((name) => (worktree && inside(name, worktree)) || inside(name, home));
+    if (file) {
+      const others = read.files.length > 1 ? " (and likewise for each other file)" : "";
+      return `${simple.argv[0]} shows ${file} through the shell, which does not count as reading it: an edit of it is refused until it is opened with the read tool, so before editing it ${readToolCall(file, read)}${others}`;
     }
   }
   return null;
@@ -959,8 +1003,9 @@ function reviewModeReason(command, { cwd, sessionId, home = os.homedir() }) {
 }
 
 // Host-neutral entry: the tool call in Claude Code's PreToolUse shape, which
-// Codex shares and OpenCode's plugin builds. Returns null, or { reason, help }:
-// help is true for a refusal that only hands back a corrected command. Edit
+// Codex shares and OpenCode's plugin builds. Returns null, { reason, help }
+// for a refusal (help is true for one that only hands back a corrected
+// command), or { note } for a call that runs with a hint for the agent. Edit
 // tools reach it only to be refused in review mode; anywhere else they pass.
 export async function guardToolCall(input, { config, home, host = null } = {}) {
   const cwd = input?.cwd || process.cwd();
@@ -977,7 +1022,9 @@ export async function guardToolCall(input, { config, home, host = null } = {}) {
     ?? reviewModeReason(command, { cwd, sessionId: input.session_id, home });
   if (reason) return { reason, help: false };
   const help = helpReason(command, { cwd, host, tool: input.tool_name, background: input.tool_input?.run_in_background === true, home });
-  return help ? { reason: help, help: true } : null;
+  if (help) return { reason: help, help: true };
+  const note = readNote(command, { cwd, host, tool: input.tool_name, home });
+  return note ? { note } : null;
 }
 
 // The shell command line a tool call runs. Codex has sent an argv array
