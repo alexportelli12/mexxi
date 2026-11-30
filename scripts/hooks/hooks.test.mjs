@@ -746,10 +746,29 @@ test("a host the guard cannot name gets only the host-neutral help refusals", as
   await assertHelped("grep -r x --include=*.ts .", "Run instead: grep -r x --include='*.ts' .", { hosts: [null] });
 });
 
-test("cat, head, tail or sed -n on a worktree file is refused on Claude Code and OpenCode with the read tool call to use instead", async () => {
+// The note a plain read earns on Claude Code's Bash: the call runs (exit 0),
+// and the note reaches the agent as PreToolUse additionalContext.
+function readNoteFor(command, { cwd = owned, tool } = {}) {
+  const input = claudeInput(command, cwd);
+  if (tool) input.tool_name = tool;
+  const { code, stdout, stderr } = runHook("guard.mjs", input, ["--host", "claude"]);
+  assert.equal(code, 0, `Claude Code should run: ${command}\n${stderr}`);
+  if (!stdout.trim()) return null;
+  const { hookSpecificOutput } = JSON.parse(stdout);
+  assert.equal(hookSpecificOutput.hookEventName, "PreToolUse");
+  assert.equal(hookSpecificOutput.permissionDecision, undefined, "a note must never approve the call past the host's permission review");
+  return hookSpecificOutput.additionalContext;
+}
+
+test("cat, head, tail, sed -n, rg or grep of a worktree or home file runs, with a note on Claude Code naming the Read tool call to open it before an edit", async (t) => {
   const file = path.join(owned, "README.md");
-  await assertHelped("head -n 40 README.md", `head shows ${file} through the shell, which does not count as reading it, so a later edit of it is refused until it is read; use the Read tool with offset and limit: Read(${file}, offset: 1, limit: 40)`, { cwd: owned, hosts: ["claude"] });
-  await assertHelped("head -n 40 README.md", `use the read tool with offset and limit: read(filePath: ${file}, offset: 1, limit: 40)`, { cwd: owned, hosts: ["opencode"] });
+  const notes = path.join(home, "notes.md");
+  await writeFile(file, "# readme\n");
+  await mkdir(home, { recursive: true });
+  await writeFile(notes, "notes\n");
+  t.after(() => Promise.all([rm(file, { force: true }), rm(notes, { force: true })]));
+
+  assert.equal(readNoteFor("head -n 40 README.md"), `mexxi guard note: head shows ${file} through the shell, which does not count as reading it: an edit of it is refused until it is opened with the read tool, so before editing it use the Read tool with offset and limit: Read(${file}, offset: 1, limit: 40)`);
   for (const [command, call] of [
     ["head README.md", `Read(${file}, offset: 1, limit: 10)`],
     ["head -20 README.md", `Read(${file}, offset: 1, limit: 20)`],
@@ -762,11 +781,19 @@ test("cat, head, tail or sed -n on a worktree file is refused on Claude Code and
     [`cat ${file}`, `Read(${file})`],
     ["cat README.md | head -n 5", `Read(${file}, offset: 1, limit: 5)`],
     ["head -n 3 ../task/README.md", `Read(${file}, offset: 1, limit: 3)`],
-  ]) await assertHelped(command, call, { cwd: owned, hosts: ["claude"] });
-  await assertHelped(`cd ${owned} && cat README.md`, `Read(${file})`, { cwd: clone, hosts: ["claude"] });
-  // Codex has no read tool, and reads through the shell.
-  await assertNotHelped("sed -n '1,5p' README.md", { cwd: owned, hosts: ["codex"] });
-  await assertNotHelped("head -n 5 README.md", { cwd: owned, hosts: ["claude"], tool: "Monitor" });
+    ["rg -n readme README.md", `Read(${file})`],
+    ["grep -n readme README.md", `Read(${file})`],
+  ]) {
+    const note = readNoteFor(command);
+    assert.ok(note?.includes(call), `${command}\nexpected the call: ${call}\ngot: ${note}`);
+  }
+  assert.match(readNoteFor(`cd ${owned} && cat README.md`, { cwd: clone }), new RegExp(`Read\\(${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\)`));
+  // A file under home is protected by the same read-before-edit check, inside a worktree or not.
+  assert.ok(readNoteFor("cat ~/notes.md", { cwd: clone })?.includes(`Read(${notes})`));
+
+  // Every host runs the read; only Claude Code's Bash hears about the Read tool.
+  await assertNotHelped("sed -n '1,5p' README.md", { cwd: owned });
+  assert.equal(readNoteFor("head -n 5 README.md", { tool: "Monitor" }), null);
   for (const command of [
     `cat ${path.join(clone, "README.md")}`,
     "git log | head -n 5",
@@ -776,17 +803,28 @@ test("cat, head, tail or sed -n on a worktree file is refused on Claude Code and
     "cat README.md > copy.md",
     "head -n 5 README.md >/dev/null",
     "cat README.md | jq .",
-    "grep -n x README.md",
-    "rg x README.md",
+    "rg readme .",
     "sed -i 's/a/b/' README.md",
     "sed 's/a/b/' README.md",
     "cat \"$FILE\"",
     "head -n 5 *.md",
     "cat <<'EOF'\nhead -n 40 README.md\nEOF",
     "echo 'cat README.md'",
-  ]) await assertNotHelped(command, { cwd: owned, hosts: ["claude", "opencode"] });
-  // Outside an ibni worktree there is nothing to protect an edit of.
-  await assertNotHelped("cat README.md", { cwd: clone, hosts: ["claude", "opencode"] });
+  ]) assert.equal(readNoteFor(command), null, `no note: ${command}`);
+  // Outside a worktree and home there is no edit check to warn about.
+  assert.equal(readNoteFor("cat README.md", { cwd: clone }), null);
+});
+
+test("a read still refuses an unquoted --include glob or checks piped into head or tail, and a red line beside a read still blocks", async (t) => {
+  // The file exists, so each read below would earn a note on its own: the refusal must win over it.
+  const file = path.join(owned, "README.md");
+  await writeFile(file, "# readme\n");
+  t.after(() => rm(file, { force: true }));
+  await assertHelped("rg readme --include=*.md README.md", "Run instead: rg readme --include='*.md' README.md", { cwd: owned, hosts: ["claude"] });
+  await assertHelped("npm test | head -n 20", "npm test piped into head reports head's exit status, so a failing run reads as a pass; keep the checks' status with pipefail. Run instead: set -o pipefail; npm test | head -n 20", { cwd: owned, hosts: ["claude"] });
+  await assertHelped("cat README.md && npm test 2>&1 | tail -n 30", "Run instead: set -o pipefail; cat README.md && npm test 2>&1 | tail -n 30", { cwd: owned, hosts: ["claude"] });
+  await assertBlocked("cat README.md; git push --force origin agent/task", /force/, owned);
+  await assertBlocked("head -n 5 README.md && git reset --hard", /outside an owned ibni worktree/, clone);
 });
 
 test("a red line wins over a help refusal in the same line", async () => {
