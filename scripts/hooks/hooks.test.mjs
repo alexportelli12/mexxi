@@ -783,6 +783,7 @@ test("cat, head, tail, sed -n, rg or grep of a worktree or home file runs, with 
     ["head -n 3 ../task/README.md", `Read(${file}, offset: 1, limit: 3)`],
     ["rg -n readme README.md", `Read(${file})`],
     ["grep -n readme README.md", `Read(${file})`],
+    ["rg -A 3 -e readme README.md", `Read(${file})`],
   ]) {
     const note = readNoteFor(command);
     assert.ok(note?.includes(call), `${command}\nexpected the call: ${call}\ngot: ${note}`);
@@ -804,6 +805,10 @@ test("cat, head, tail, sed -n, rg or grep of a worktree or home file runs, with 
     "head -n 5 README.md >/dev/null",
     "cat README.md | jq .",
     "rg readme .",
+    "rg -l readme README.md",
+    "grep -c readme README.md",
+    // An option's value is not a file read, even when a file has its name.
+    "rg -f README.md readme .",
     "sed -i 's/a/b/' README.md",
     "sed 's/a/b/' README.md",
     "cat \"$FILE\"",

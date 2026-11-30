@@ -882,8 +882,31 @@ export function helpReason(line, { cwd, host = null, tool = null, background = f
   return null;
 }
 
-// Searches that print a named file's matching lines, and so show its text.
-const SEARCHES = new Set(["rg", "grep"]);
+// Searches that print a named file's matching lines, and so show its text:
+// for each, the short options whose value is the next word, and the options
+// after which it prints names, counts or nothing rather than lines.
+const SEARCHES = {
+  rg: { values: "efgtTABCmMjrE", silent: /^(?:-[A-Za-z]*[lLcq][A-Za-z]*|--files(?:-with(?:out)?-matches?)?|--count(?:-matches)?|--quiet)$/ },
+  grep: { values: "efABCmdD", silent: /^(?:-[A-Za-z]*[lLcq][A-Za-z]*|--files-with(?:out)?-match(?:es)?|--count|--quiet|--silent)$/ },
+};
+
+// The files a search names, or none when it prints no file's text. Its first
+// operand is the pattern, but a word is only kept when it is a file, so a
+// pattern that is no file's name drops out on its own.
+function searchedFiles({ argv, globs, expansions }, directory, home) {
+  const { values, silent } = SEARCHES[argv[0]];
+  if (argv.some((arg) => silent.test(arg))) return [];
+  const files = [];
+  for (let at = 1; at < argv.length; at += 1) {
+    const arg = argv[at];
+    if (arg.startsWith("-")) {
+      if (!arg.startsWith("--") && values.includes(arg.at(-1))) at += 1;
+      continue;
+    }
+    if (!globs[at] && !expansions[at] && isFile(path.resolve(directory, arg.replace(/^~(?=\/|$)/, home)))) files.push(arg);
+  }
+  return files;
+}
 
 function isFile(name) {
   try {
@@ -918,11 +941,8 @@ export function readNote(line, { cwd, host = null, tool = null, home = os.homedi
       const filtered = fileRead({ argv: [...simple.argv, producer[1]], globs: [], expansions: [] });
       read = filtered && { ...filtered, files: [producer[1]] };
     }
-    // rg and grep name a pattern, then paths; only a word that is a file
-    // shows that file's text (a directory search reads nothing in full).
-    if (!read && SEARCHES.has(simple.argv[0])) {
-      const files = simple.argv.slice(1).filter((arg, at) => !arg.startsWith("-") && !simple.globs[at + 1] && !simple.expansions[at + 1]
-        && isFile(path.resolve(directory, arg.replace(/^~(?=\/|$)/, home))));
+    if (!read && Object.hasOwn(SEARCHES, simple.argv[0])) {
+      const files = searchedFiles(simple, directory, home);
       read = files.length ? { files } : null;
     }
     // A file whose output feeds another command is being processed, not read.
