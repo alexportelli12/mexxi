@@ -156,7 +156,7 @@
       "additionalProperties": false,
       "default": {},
       "properties": {
-        "playwrightMcpVersion": { "description": "Exact @playwright/mcp version.", "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$", "default": "0.0.83" },
+        "playwrightMcpVersion": { "description": "Exact @playwright/mcp version.", "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$", "default": "0.0.86" },
         "executablePath": { "description": "Browser executable Playwright drives, such as /usr/bin/chromium. null uses Playwright's own Chromium for both the MCP server (--browser=chromium) and the rendered-QA sweep; install it once with npx -y @playwright/mcp@<playwrightMcpVersion> install-browser chromium.", "type": ["string", "null"], "pattern": "^(~/|/)", "default": null },
         "outputDir": { "description": "Where Playwright may write screenshots and recordings; null means paths.worktreeRoot, so evidence directories are writable.", "type": ["string", "null"], "pattern": "^(~/|/)", "default": null }
       }

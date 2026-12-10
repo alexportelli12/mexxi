@@ -51,7 +51,7 @@
     "tool": "ocr"
   },
   "browser": {
-    "playwrightMcpVersion": "0.0.83",
+    "playwrightMcpVersion": "0.0.86",
     "executablePath": null,
     "outputDir": null
   },

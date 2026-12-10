@@ -3,7 +3,7 @@
 // The contact address sent with each push is config (hares.vapidSubject), not part of the keys.
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import webpush from "web-push";
+import { generateVAPIDKeys } from "web-push";
 
 export const vapidFile = (stateDir) => path.join(stateDir, "segwi-vapid.json");
 
@@ -24,7 +24,7 @@ export function initVapid(stateDir, { force = false } = {}) {
     throw new Error("VAPID keys already exist. Replacing them breaks every existing push subscription, so hares keeps them; pass --force to replace them.");
   }
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-  const { publicKey, privateKey } = webpush.generateVAPIDKeys();
+  const { publicKey, privateKey } = generateVAPIDKeys();
   writeFileSync(file, `${JSON.stringify({ publicKey, privateKey }, null, 2)}\n`, { mode: 0o600 });
   chmodSync(file, 0o600);
   return publicKey;

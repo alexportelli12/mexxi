@@ -20,11 +20,14 @@ describe('PrsPage', () => {
     HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) { this.removeAttribute('open'); this.dispatchEvent(new Event('close')); };
   });
   beforeEach(() => {
+    // These cases exercise the phone layout, regardless of jsdom's default viewport.
+    vi.stubGlobal('matchMedia', (media: string) => Object.assign(new EventTarget(), { media, matches: false }));
     vi.clearAllMocks();
     api.freshness.set(null);
     api.prs.mockImplementation(async () => prs);
     TestBed.configureTestingModule({ imports: [PrsPage], providers: [provideRouter([]), { provide: GithubApi, useValue: api }] });
   });
+  afterEach(() => vi.unstubAllGlobals());
 
   async function render() {
     const fixture = TestBed.createComponent(PrsPage);
