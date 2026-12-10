@@ -371,6 +371,14 @@ test("a retro writes only to retro.output, carries ibni runs forward, reads the 
   const named = await readFile(third.files[0], "utf8");
   assert.match(named, /\| zsh shell errors \| 1 \| 1 \| 50 \| 100 \| -50 \|/);
   assert.match(named, /Baseline: retro-2026-10-21-0900 of 2026-10-21 \(\d+ sessions\), named with --baseline\./);
+  const externalDir = await temporary(t, "mexxi-external-retro-");
+  const externalFile = path.join(externalDir, "retro-2026-10-21-0900.json");
+  const foreignRun = logRun({ runId: "foreign-run", worktreePath: "/external/workspace", startedAt: "2026-11-06T08:00:00Z" });
+  await writeFile(externalFile, JSON.stringify({ ...first.report, ibniHistory: [foreignRun] }));
+  const external = await retro([...later, "--baseline", externalFile], { now: new Date("2027-01-02T09:30:00Z") });
+  assert.match(renderMarkdown(external.report), /\| zsh shell errors \| 1 \| 1 \| 50 \| 100 \| -50 \|/);
+  assert.equal(external.report.ibni.runs, 1, "an external comparison report does not count as a local run");
+  assert.ok(external.report.ibniHistory.every(({ runId }) => runId !== foreignRun.runId), "the external run is not saved in local history");
   const byPath = await retro([...args, "--baseline", path.join(output, "retro-2026-10-22-0900.json")], { now: new Date("2027-01-02T10:00:00Z") });
   assert.equal(byPath.report.baseline.report, "retro-2026-10-22-0900");
   assert.equal(byPath.report.ibni.runs, 3, "the swept October workspace survives the intervening November report");

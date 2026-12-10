@@ -494,8 +494,7 @@ export async function retro(args, { now = new Date() } = {}) {
   };
   const runLog = await readRunLog(path.join(config.paths.worktreeRoot, RUN_LOG));
   const archived = await archivedRuns(output, latest);
-  const namedRuns = baseline?.file !== latest?.file ? savedRuns(baseline?.report) : [];
-  const carried = [...namedRuns, ...archived.runs].map(carriedRun);
+  const carried = archived.runs.map(carriedRun);
   const live = (await workspaceMetadata(roots)).map(({ metadata, worktreePath }) => liveRun(metadata, worktreePath));
   const ibniHistory = mergeRuns(carried, runLog.runs, live);
   const runs = ibniHistory.filter(inWindow);
