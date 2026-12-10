@@ -1,3 +1,13 @@
 {
-  "include": ["skills/commit-pr-writing/SKILL.md", "claude/mods/**/tests/**", "scripts/hares/web/src/**/*.spec.ts"]
+  "include": [
+    "AGENTS.md",
+    "commands/irrifletti.md",
+    "commands/wettaq.md",
+    "skills/commit-pr-writing/SKILL.md",
+    "skills/implement-review/SKILL.md",
+    "skills/rendered-qa/SKILL.md",
+    "skills/workflow-for-alex/SKILL.md",
+    "claude/mods/**/tests/**",
+    "scripts/hares/web/src/**/*.spec.ts"
+  ]
 }

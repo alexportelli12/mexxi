@@ -39,9 +39,7 @@ const UNKNOWN_PRODUCER = [];
 // `stdin`, the text of a heredoc or herestring fed to it; `stdinExpanded`,
 // when the shell expands that text before feeding it; `stdinSubstituted`,
 // when its input is redirected from a process substitution; `pipedFrom`,
-// the command whose output a `|` feeds it; `pipesOn`, when its own output
-// feeds a `|`; and `stdoutToFile`, when its standard output is redirected to a
-// file (> out, >> out, &> out, 1> out).
+// the command whose output a `|` feeds it.
 function read(text, start, nested) {
   const commands = [];
   let words = [];
@@ -69,7 +67,7 @@ function read(text, start, nested) {
     words = [];
     if (!finished.length) {
       // A redirection written before the command (<<<x cmd) still feeds it.
-      for (const key of ["stdin", "stdinExpanded", "stdinSubstituted", "stdoutToFile"]) {
+      for (const key of ["stdin", "stdinExpanded", "stdinSubstituted"]) {
         if (finished[key] !== undefined) words[key] = finished[key];
       }
       return null;
@@ -208,13 +206,11 @@ function read(text, start, nested) {
       finishWord();
       index += text[index + 2] === ">" ? 3 : 2;
       redirect = true;
-      words.stdoutToFile = true;
       continue;
     }
     if (char === "|" && text[index + 1] !== "|") {
       // A pipe (| or |&): the next command reads this one's output.
       pipedFrom = finishCommand() ?? UNKNOWN_PRODUCER;
-      if (pipedFrom !== UNKNOWN_PRODUCER) pipedFrom.pipesOn = true;
       index += text[index + 1] === "&" ? 2 : 1;
       continue;
     }
@@ -230,11 +226,7 @@ function read(text, start, nested) {
     }
     if (char === ">" || char === "<") {
       // A file descriptor written right before the operator (2>) is not a word.
-      let descriptor = null;
-      if (word && /^\d+$/.test(word.value)) {
-        descriptor = word.value;
-        word = null;
-      }
+      if (word && /^\d+$/.test(word.value)) word = null;
       finishWord();
       if (char === "<" && text[index + 1] === "<" && text[index + 2] !== "<") {
         index += 2;
@@ -268,7 +260,6 @@ function read(text, start, nested) {
         }
       }
       redirect = input ? "input" : true;
-      if (char === ">" && (descriptor === null || descriptor === "1")) words.stdoutToFile = true;
       continue;
     }
     if (char === " " || char === "\t") {
@@ -526,8 +517,7 @@ function settledParameters(word, line) {
 }
 
 // Every simple command the text would run, in order, each { argv, globs,
-// expansions, nameExpanded, upstream, pipesOn, stdoutToFile, nested } (see
-// described).
+// expansions, nameExpanded, upstream, nested } (see described).
 // Scripts handed to a shell with -c, or to eval, or fed to a shell's standard
 // input, are read in their place. A script the reader cannot see (`curl ... |
 // sh`, `bash < <(curl ...)`, `source <(...)`, `bash -c "$(...)"`) comes back
@@ -598,7 +588,7 @@ export function simpleCommands(text, depth = 0, line = text) {
   return found;
 }
 
-// A command with where its output goes and what feeds it, for the guard's
+// A command with what feeds it, for the guard's
 // help rules and review mode: `upstream` is the argv of each earlier pipeline stage, nearest
 // first; `nested` is whether the command sits in a script another shell reads.
 function described(command, words, depth) {
@@ -609,7 +599,7 @@ function described(command, words, depth) {
   // stdin is the text of a heredoc or herestring the command reads, which
   // review mode reads as the body of gh api --input -.
   return {
-    ...command, upstream, pipesOn: Boolean(words.pipesOn), stdoutToFile: Boolean(words.stdoutToFile), nested: depth > 0,
+    ...command, upstream, nested: depth > 0,
     ...(words.stdin !== undefined ? { stdin: words.stdin, stdinExpanded: Boolean(words.stdinExpanded) } : {}),
   };
 }

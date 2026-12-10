@@ -6,7 +6,7 @@ const sentence = (text) => `${text[0].toUpperCase()}${text.slice(1)}`;
 
 // null when the tree passed; otherwise why not and what to run. Sessions from
 // before ibni ran the verify command have no verification and are told so.
-export function verifyRefusal(metadata, treeSha, then = "run record-evidence, then publish again") {
+export function verifyRefusal(metadata, treeSha, then = "publish again") {
   const { verification, sessionId } = metadata;
   const nextAction = sentence(verifyAction(sessionId, then));
   if (!verification) {

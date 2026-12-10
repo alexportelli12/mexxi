@@ -746,47 +746,16 @@ test("a host the guard cannot name gets only the host-neutral help refusals", as
   await assertHelped("grep -r x --include=*.ts .", "Run instead: grep -r x --include='*.ts' .", { hosts: [null] });
 });
 
-test("cat, head, tail or sed -n on a worktree file is refused on Claude Code and OpenCode with the read tool call to use instead", async () => {
-  const file = path.join(owned, "README.md");
-  await assertHelped("head -n 40 README.md", `head shows ${file} through the shell, which does not count as reading it, so a later edit of it is refused until it is read; use the Read tool with offset and limit: Read(${file}, offset: 1, limit: 40)`, { cwd: owned, hosts: ["claude"] });
-  await assertHelped("head -n 40 README.md", `use the read tool with offset and limit: read(filePath: ${file}, offset: 1, limit: 40)`, { cwd: owned, hosts: ["opencode"] });
-  for (const [command, call] of [
-    ["head README.md", `Read(${file}, offset: 1, limit: 10)`],
-    ["head -20 README.md", `Read(${file}, offset: 1, limit: 20)`],
-    ["sed -n '10,30p' README.md", `Read(${file}, offset: 10, limit: 21)`],
-    ["sed -n 5p README.md", `Read(${file}, offset: 5, limit: 1)`],
-    ["tail -n 25 README.md", `Read(${file}, offset: <near the end: the line count minus 25>, limit: 25)`],
-    ["tail -n +100 README.md", `Read(${file}, offset: 100)`],
-    ["cat README.md", `Read(${file})`],
-    ["cat -n README.md", `Read(${file})`],
-    [`cat ${file}`, `Read(${file})`],
-    ["cat README.md | head -n 5", `Read(${file}, offset: 1, limit: 5)`],
-    ["head -n 3 ../task/README.md", `Read(${file}, offset: 1, limit: 3)`],
-  ]) await assertHelped(command, call, { cwd: owned, hosts: ["claude"] });
-  await assertHelped(`cd ${owned} && cat README.md`, `Read(${file})`, { cwd: clone, hosts: ["claude"] });
-  // Codex has no read tool, and reads through the shell.
-  await assertNotHelped("sed -n '1,5p' README.md", { cwd: owned, hosts: ["codex"] });
-  await assertNotHelped("head -n 5 README.md", { cwd: owned, hosts: ["claude"], tool: "Monitor" });
+test("worktree shell reads pass on all hosts; a read beside a prohibited command does not allow it", async () => {
   for (const command of [
-    `cat ${path.join(clone, "README.md")}`,
-    "git log | head -n 5",
-    "tail -F app.log",
-    "tail -f README.md",
-    "tail --follow=name app.log",
-    "cat README.md > copy.md",
-    "head -n 5 README.md >/dev/null",
-    "cat README.md | jq .",
-    "grep -n x README.md",
-    "rg x README.md",
-    "sed -i 's/a/b/' README.md",
-    "sed 's/a/b/' README.md",
-    "cat \"$FILE\"",
-    "head -n 5 *.md",
-    "cat <<'EOF'\nhead -n 40 README.md\nEOF",
-    "echo 'cat README.md'",
-  ]) await assertNotHelped(command, { cwd: owned, hosts: ["claude", "opencode"] });
-  // Outside an ibni worktree there is nothing to protect an edit of.
-  await assertNotHelped("cat README.md", { cwd: clone, hosts: ["claude", "opencode"] });
+    "cat README.md",
+    "head -n 40 README.md",
+    "tail -n 25 README.md",
+    "sed -n '10,30p' README.md",
+    "cat README.md | head -n 5",
+  ]) await assertNotHelped(command, { cwd: owned });
+  await assertNotHelped(`cd ${owned} && cat README.md`, { cwd: clone });
+  await assertBlocked("cat README.md; git push --force origin feature", /force/, owned);
 });
 
 test("a red line wins over a help refusal in the same line", async () => {

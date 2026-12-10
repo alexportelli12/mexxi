@@ -24,9 +24,6 @@ artifact. When `$ARGUMENTS` is a pull request URL, or continues one, load
   and never offer a menu of options: pick one and record why.
 - **Wait inside the turn.** Never end your turn while a background job you
   started is still running; wait for it, then carry on.
-- **View with your read tool before you edit.** Open a file with the host's
-  read tool (offset and limit for a long one) before editing it; `cat` or
-  `sed -n` output does not count.
 - **Claim only checks that ran.** Every "passes" names a run you saw, with its
   result.
 
@@ -42,7 +39,8 @@ From then on, everything runs in `worktreePath`, never the control checkout,
 with `sessionId` passed to `ibni` and transient evidence in `evidenceDir`.
 
 - **"Run the verify command"** means `ibni verify --session "<sessionId>"` in
-  the background, reading only its final JSON (`passed`, `logPath`, `logTail`).
+  the background from the owned worktree. Read its final JSON (`passed`,
+  `recorded`, `logPath`, `logTail`).
   A long `queuedMs` is the slot queue, not a hang. Never run `verifyCommand` by
   hand: only a run `ibni verify` recorded on the exact tree can be delivered.
 - **A server you start** gets `portEnv` exported and serves on `port`; a second
@@ -79,9 +77,8 @@ If nobody answers, take the safest reading, record it as a decision under
 Run the verify command once on the untouched worktree: that is the baseline.
 With `baseline.reused: true` it records CI's passing run on `baseSha`; cite it.
 If the baseline fails, stop and report; never start work or call failures
-pre-existing. When the change alters existing UI, take before-shots now
-through the rendered-QA subagent, and record `ibni record --session
-"<sessionId>" --before-shots taken|skipped`.
+pre-existing. Capture an existing UI state before editing only when a
+before-and-after comparison helps judge the change. Save it in `evidenceDir`.
 
 ## Implementation
 
@@ -100,9 +97,11 @@ verification and delivery.
    the block is bound, and names the holder.
 2. Run the repository's formatter and other auto-fix steps.
 3. Inspect the diff and commit only intended changes (`commit-pr-writing`).
-4. Run the verify command. On failure, diagnose from `logTail` and `logPath`
-   (see the `verifika` skill), fix in a new commit and run it again. Never
-   weaken a safeguard to pass.
+   Confirm the worktree is clean before starting verify.
+4. Run the verify command. If `ibni` refuses to start or reports
+   `recorded: false`, resolve its diagnostic first. If checks ran and failed,
+   diagnose from `logTail` and `logPath` (see `verifika`), fix in a new commit
+   and run it again. Never weaken a safeguard to pass.
 5. Record each QA and review pass with its count per grade and what it left
    open: `ibni record --session "<sessionId>" --qa <findings>` or `--review
    <findings> --accepted <fixed>`, plus `--blocker`, `--major`, `--minor`,
@@ -128,8 +127,8 @@ review leave no unresolved blocker.
 
 1. Everything intended is committed, nothing else, and the last `ibni verify`
    passed on this commit.
-2. `ibni record-evidence --session "<sessionId>"`, then `ibni publish
-   --session "<sessionId>"`, following any `nextAction`. Verify again only when
+2. `ibni publish --session "<sessionId>"`, following any `nextAction`.
+   It records the receipt for the tree it pushes. Verify again only when
    `publish` reports `requiresRevalidation`; then also check the integration
    diff and refresh evidence the upstream change could affect.
 3. Publish the screenshots the pull request shows with `ibni publish-media`;
@@ -149,8 +148,8 @@ Run `ibni ci-wait --session "<sessionId>"` in the background and wait for it.
 
 - `green`: update the description's Evidence with CI's result; the run is
   done.
-- `failed`: fix the failed jobs from their log tails in a new commit, verify,
-  record evidence and publish, then wait again; at most three rounds.
+- `failed`: fix the failed jobs from their log tails in a new commit, verify
+  and publish, then wait again; at most three rounds.
 - `none`: the repository has no CI configuration; done, and say so in
   Evidence.
 - `pending`: checks still running, or configured CI that registered none, at

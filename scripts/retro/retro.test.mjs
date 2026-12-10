@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { REDACTION, redact } from "../lib/redact.mjs";
-import { RUN_LOG, RetroError, assertPrivateOutput, carriedRun, goalTable, liveRun, logRun, mergeRuns, readRunLog, renderMarkdown, retro, summarizeRuns } from "./retro.mjs";
+import { RUN_LOG, RetroError, assertPrivateOutput, carriedRun, liveRun, logRun, mergeRuns, readRunLog, renderMarkdown, retro, summarizeRuns } from "./retro.mjs";
 
 const run = promisify(execFile);
 const EXTRACTOR = fileURLToPath(new URL("./session_retro.py", import.meta.url));
@@ -27,14 +27,14 @@ function transcript(sessionStart, calls, { cwd = "/work/app", entrypoint = "cli"
   const base = (seconds) => ({ uuid: `u${++n}`, timestamp: at(seconds), cwd, entrypoint });
   let clock = 0;
   if (skills) lines.push({ ...base(clock), type: "attachment", attachment: { type: "skill_listing", names: skills } });
-  for (const { tool, input, result, isError, prompt } of calls) {
+  for (const { tool, input, result, isError, prompt, duration = 5 } of calls) {
     if (prompt) {
       lines.push({ ...base(clock += 5), type: "user", message: { role: "user", content: prompt } });
       continue;
     }
     const id = `t${++n}`;
     lines.push({ ...base(clock += 5), type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name: tool, input }] } });
-    lines.push({ ...base(clock += 5), type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, is_error: Boolean(isError), content: result }] } });
+    lines.push({ ...base(clock += duration), type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, is_error: Boolean(isError), content: result }] } });
   }
   return `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`;
 }
@@ -69,7 +69,7 @@ test("the extractor counts each signal once, redacts snippets with the shared pa
   const dir = await projects(t);
   const signals = await extract(dir);
   assert.equal(signals.inventory.sessions, 3);
-  assert.equal(signals.inventory.subagent_transcripts_not_analysed, 1);
+  assert.equal(signals.friction.subagents.transcripts, 0);
   assert.deepEqual([signals.zsh_pitfalls.total, signals.zsh_pitfalls.sessions, signals.zsh_pitfalls.silent_in_successful_calls], [2, 2, 2]);
   assert.deepEqual([signals.error_families.edit_before_read.occurrences, signals.error_families.edit_before_read.sessions], [2, 2]);
   assert.deepEqual([signals.wait_loops.total, signals.wait_loops.sessions], [1, 1]);
@@ -81,6 +81,34 @@ test("the extractor counts each signal once, redacts snippets with the shared pa
   const excluded = await extract(dir, "--exclude", "aaaa");
   assert.equal(excluded.inventory.sessions, 2);
   assert.equal(excluded.zsh_pitfalls.total, 1);
+});
+
+test("friction separates hook refusals, native edit failures and foreground waits from background waits and subagent calls", async (t) => {
+  const dir = await projects(t);
+  const project = path.join(dir, "-work-app");
+  const stamp = "2026-09-30T10:00:00Z";
+  const wait = { tool: "Bash", input: { command: "until grep -q done log; do sleep 1; done" }, result: "done" };
+  const hook = { ...wait, result: "PreToolUse:Bash hook error: mexxi guard refused this command to help, not over a red line: use the background.", isError: true };
+  const policy = { tool: "Bash", input: { command: "git reset --hard" }, result: "mexxi guard blocked this command: unowned worktree", isError: true };
+  const background = { ...wait, input: { ...wait.input, run_in_background: true }, result: "Command running in background with ID: abc" };
+  const autoBackground = { ...wait, result: background.result };
+  await writeFile(path.join(project, "aaaa1111-0000-0000-0000-000000000000.jsonl"), transcript(stamp, [
+    hook, policy, FIRST[1], wait, background, autoBackground, { ...wait, duration: 0 },
+  ]));
+  const child = path.join(project, "aaaa1111-0000-0000-0000-000000000000", "subagents");
+  await writeFile(path.join(child, "agent-1.jsonl"), transcript(stamp, [hook, hook]));
+  await writeFile(path.join(child, "agent-later.jsonl"), transcript("2026-10-10T10:00:00Z", [hook]));
+
+  const { friction } = await extract(dir, "--since", "2026-09-30", "--until", "2026-09-30");
+  assert.equal(friction.interactive.transcripts, 1);
+  assert.deepEqual(friction.interactive.signals.hookHelpRefusals, { count: 1, transcripts: 1 });
+  assert.deepEqual(friction.interactive.signals.hookPolicyRefusals, { count: 1, transcripts: 1 });
+  assert.deepEqual(friction.interactive.signals.editFailures, { count: 1, transcripts: 1 });
+  assert.deepEqual(friction.interactive.signals.foregroundWaits, { count: 1, transcripts: 1 });
+  assert.deepEqual(friction.interactive.signals.backgroundWaits, { count: 2, transcripts: 1 });
+  assert.equal(friction.subagents.transcripts, 1);
+  assert.deepEqual(friction.subagents.signals.hookHelpRefusals, { count: 2, transcripts: 1 });
+  assert.equal((await extract(dir, "--since", "2026-09-30", "--until", "2026-09-30", "--exclude", "aaaa")).friction.subagents.transcripts, 0);
 });
 
 test("only interactive sessions count: a skill-eval run and a session under /tmp are excluded by reason, a stale eval command in an interactive session is not", async (t) => {
@@ -313,8 +341,8 @@ test("a retro writes only to retro.output, carries ibni runs forward, reads the 
   assert.equal(first.report.ibni.runs, 3);
   assert.deepEqual(first.report.ibni.ci, { waited: 1, greenFirst: 0, greenFirstPercent: 0, greenAfterFixes: 1, greenAfterFixesPercent: 100 });
   assert.deepEqual(first.report.runLog, { found: true, lines: 4, unreadable: 1 });
-  assert.equal(first.report.goalTable.zshGlobAborts.count, 2);
-  assert.match(renderMarkdown(first.report), /\| zsh glob aborts \| 2 \| 2 \| 100 \| n\/a \| n\/a \|/);
+  assert.equal(first.report.signals.friction.interactive.signals.zshAborts.count, 2);
+  assert.match(renderMarkdown(first.report), /\| zsh shell errors \| 2 \| 2 \| 100 \| n\/a \| n\/a \|/);
 
   // The first workspace is swept; the next retro still has it, and sees the second transcript set shrink.
   await rm(path.join(legacy, "app-0123456789"), { recursive: true });
@@ -323,26 +351,33 @@ test("a retro writes only to retro.output, carries ibni runs forward, reads the 
   assert.equal(second.report.ibni.runs, 3);
   assert.deepEqual([second.report.baseline.report, second.report.baseline.named], ["retro-2026-10-21-0900", false]);
   const markdown = await readFile(second.files[0], "utf8");
-  assert.match(markdown, /\| zsh glob aborts \| 1 \| 1 \| 100 \| 2 \| -1 \|/);
+  assert.match(markdown, /\| zsh shell errors \| 1 \| 1 \| 100 \| n\/a \| n\/a \|/);
+  assert.match(markdown, /windows overlap/);
   assert.match(markdown, /Baseline: retro-2026-10-21-0900 .*the latest earlier retro/);
   assert.doesNotMatch(markdown, /sk-abcdef|REDACTED/);
   assert.deepEqual((await readdir(output)).sort(), [
     "retro-2026-10-21-0900.json", "retro-2026-10-21-0900.md", "retro-2026-10-22-0900.json", "retro-2026-10-22-0900.md",
   ]);
 
-  // Break caught: --baseline ignored in favour of the latest report (which had 1, not 2).
-  const third = await retro([...args, "--baseline", "retro-2026-10-21-0900"], { now: new Date("2026-10-23T09:00:00Z") });
+  // The explicitly named report has two transcripts with errors. Its window
+  // is the same length as this later one, which has one affected out of two.
+  const project = path.join(projectsDir, "-work-app");
+  await writeFile(path.join(project, "dddd0001.jsonl"), transcript("2026-11-02T10:00:00Z", FIRST.slice(0, 1)));
+  await writeFile(path.join(project, "dddd0002.jsonl"), transcript("2026-11-03T10:00:00Z", [{ prompt: "Check the docs" }]));
+  const later = ["--projects-dir", projectsDir, "--since", "2026-11-01", "--until", "2026-12-31"];
+  const third = await retro([...later, "--baseline", "retro-2026-10-21-0900"], { now: new Date("2027-01-02T09:00:00Z") });
   assert.equal(third.report.baseline.named, true);
   const named = await readFile(third.files[0], "utf8");
-  assert.match(named, /\| zsh glob aborts \| 1 \| 1 \| 100 \| 2 \| -1 \|/);
+  assert.match(named, /\| zsh shell errors \| 1 \| 1 \| 50 \| 100 \| -50 \|/);
   assert.match(named, /Baseline: retro-2026-10-21-0900 of 2026-10-21 \(\d+ sessions\), named with --baseline\./);
   const byPath = await retro([...args, "--baseline", path.join(output, "retro-2026-10-22-0900.json")], { now: new Date("2026-10-24T09:00:00Z") });
   assert.equal(byPath.report.baseline.report, "retro-2026-10-22-0900");
+  const uneven = await retro([...later.slice(0, -1), "2026-12-30", "--baseline", "retro-2026-10-21-0900"], { now: new Date("2027-01-03T09:00:00Z") });
+  assert.match(renderMarkdown(uneven.report), /different lengths/);
+  assert.match(renderMarkdown(uneven.report), /\| zsh shell errors \| 1 \| 1 \| 50 \| n\/a \| n\/a \|/);
   // Break caught: a missing baseline silently replaced by the latest report.
   await assert.rejects(retro([...args, "--baseline", "retro-2026-01-01-0000"]), /baseline retro .*retro-2026-01-01-0000\.json does not exist/);
   await assert.rejects(retro([...args, "--baseline", "notes.json"]), RetroError);
-  // The goal table covers every signal the plan's baseline lists.
-  assert.equal(Object.keys(goalTable(second.report.signals)).length, 10);
 });
 
 test("a retro refuses a folder inside a repository without writing or running anything", async (t) => {

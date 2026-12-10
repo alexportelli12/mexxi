@@ -102,7 +102,7 @@ Every run starts by running verify once, to prove the starting point is green. B
 { "ciCheck": "verify" }
 ```
 
-The CI result counts only when that check succeeded on exactly the commit the task starts from. Otherwise, such as when the run is pending, failed or on another commit, the agent runs verify itself as usual. [Configuration](configuration/index.md#settings-in-mexxi-json) lists every `.mexxi.json` key.
+The CI result counts only when that check succeeded on exactly the commit the task starts from. If the check is missing, pending, failed or on another commit, `ibni` runs verify locally. mexxi itself uses the `verify` check in this example. [Configuration](configuration/index.md#settings-in-mexxi-json) lists every `.mexxi.json` key.
 
 ## Try it
 

@@ -732,76 +732,6 @@ function fullVerify(argv, metadata) {
   return own.length === 1 && own[0].argv.length > 0 && own[0].argv.every((word, at) => argv[at] === word);
 }
 
-// head and tail options that take a value, and the ones that follow a file.
-const HEAD_TAIL_VALUES = new Set(["-n", "-c", "--lines", "--bytes", "-s", "--sleep-interval", "--pid", "--max-unchanged-stats"]);
-const FOLLOW = /^(?:-[A-Za-z]*[fF][A-Za-z]*|--follow(?:=.*)?|--retry)$/;
-
-// What a plain file read shows: { files, offset, limit, fromEnd } when argv
-// prints files as they are (cat, head, tail without following, sed -n), or
-// null. Words the shell expands are skipped: they name no file for certain.
-function fileRead({ argv, globs, expansions }) {
-  const [name] = argv;
-  const operand = (at) => !globs[at] && !expansions[at] && argv[at] !== "-";
-  if (name === "cat") {
-    const files = argv.slice(1).filter((arg, at) => !arg.startsWith("-") && operand(at + 1));
-    return files.length ? { files } : null;
-  }
-  if (name === "head" || name === "tail") {
-    const files = [];
-    let lines = null;
-    for (let at = 1; at < argv.length; at += 1) {
-      const [option, inline] = argv[at].split(/=(.*)/s);
-      if (FOLLOW.test(argv[at])) return null;
-      if (HEAD_TAIL_VALUES.has(option)) {
-        const value = inline ?? argv[++at];
-        if (option === "-n" || option === "--lines") lines = value;
-      } else if (/^-n.+/.test(argv[at])) lines = argv[at].slice(2);
-      else if (/^-\d+$/.test(argv[at])) lines = argv[at].slice(1);
-      else if (!argv[at].startsWith("-") && operand(at)) files.push(argv[at]);
-    }
-    if (!files.length) return null;
-    const count = lines ?? "10";
-    if (name === "head") return /^\d+$/.test(count) ? { files, offset: 1, limit: Number(count) } : { files };
-    if (/^\+\d+$/.test(count)) return { files, offset: Number(count.slice(1)) };
-    return /^\d+$/.test(count) ? { files, limit: Number(count), fromEnd: true } : { files };
-  }
-  if (name === "sed") {
-    const options = argv.slice(1).filter((arg) => arg.startsWith("-"));
-    if (!options.some((arg) => /^-[A-Za-z]*n[A-Za-z]*$/.test(arg) || arg === "--quiet" || arg === "--silent")) return null;
-    if (options.some((arg) => /^-[A-Za-z]*i/.test(arg) || arg.startsWith("--in-place") || /^-[A-Za-z]*[ef]$/.test(arg) || arg === "--expression")) return null;
-    const positional = argv.map((arg, at) => ({ arg, at })).slice(1).filter(({ arg }) => !arg.startsWith("-"));
-    const [script, ...rest] = positional;
-    const files = rest.filter(({ at }) => operand(at)).map(({ arg }) => arg);
-    if (!script || !files.length) return null;
-    const range = script.arg.match(/^(\d+)(?:,(\d+))?p$/);
-    if (!range) return { files };
-    const from = Number(range[1]);
-    return { files, offset: from, limit: range[2] ? Number(range[2]) - from + 1 : 1 };
-  }
-  return null;
-}
-
-// Whether file sits inside directory, as written or as real paths (a file
-// that does not exist yet has no real path to compare).
-function inside(file, directory) {
-  return [[file, directory], [canonical(file), canonical(directory)]].some(([one, other]) => {
-    const relative = path.relative(path.resolve(other), path.resolve(one));
-    return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
-  });
-}
-
-// The host's own tool for reading a file, written as a call with the range
-// the shell command showed.
-function readToolCall(host, file, { offset, limit, fromEnd }) {
-  const start = fromEnd ? "<near the end: the line count minus " + limit + ">" : offset;
-  if (host === "opencode") {
-    const args = [`filePath: ${file}`, ...(start !== undefined ? [`offset: ${start}`] : []), ...(limit !== undefined ? [`limit: ${limit}`] : [])];
-    return `use the read tool with offset and limit: read(${args.join(", ")})`;
-  }
-  const args = [file, ...(start !== undefined ? [`offset: ${start}`] : []), ...(limit !== undefined ? [`limit: ${limit}`] : [])];
-  return `use the Read tool with offset and limit: Read(${args.join(", ")})`;
-}
-
 const URL_IN_LINE = /https?:\/\/[^\s'"`;|&()<>]+/;
 const LOG_IN_LINE = /[^\s'"`;|&()<>=]+\.(?:log|out)\b/;
 
@@ -883,35 +813,6 @@ export function helpReason(line, { cwd, host = null, tool = null, background = f
     }
   }
 
-  // A plain read of a worktree file through the shell: what the shell shows
-  // does not count as a read, so a later edit of the file is refused. Codex
-  // has no read tool and reads through the shell.
-  if ((host === "claude" && tool === "Bash") || host === "opencode") {
-    directory = cwd;
-    for (const simple of simples) {
-      const moved = changedDirectory(simple.argv, directory, home);
-      if (moved !== null) {
-        directory = moved;
-        continue;
-      }
-      if (simple.stdoutToFile || simple.nested) continue;
-      let read = fileRead(simple);
-      // cat file | head -n 20 reads the file as surely as head -n 20 file.
-      const [producer] = simple.upstream;
-      if (!read && producer?.[0] === "cat" && producer.length === 2 && ["head", "tail", "sed"].includes(simple.argv[0])) {
-        const filtered = fileRead({ argv: [...simple.argv, producer[1]], globs: [], expansions: [] });
-        read = filtered && { ...filtered, files: [producer[1]] };
-      }
-      // A file whose output feeds another command is being processed, not read.
-      if (!read || (simple.pipesOn && simple.argv[0] === "cat")) continue;
-      const worktree = ownerOf(directory)?.worktreePath;
-      const file = worktree && read.files.map((name) => path.resolve(directory, name.replace(/^~(?=\/|$)/, home))).find((name) => inside(name, worktree));
-      if (file) {
-        const others = read.files.length > 1 ? " (and likewise for each other file)" : "";
-        return `${simple.argv[0]} shows ${file} through the shell, which does not count as reading it, so a later edit of it is refused until it is read; ${readToolCall(host, file, read)}${others}`;
-      }
-    }
-  }
   return null;
 }
 

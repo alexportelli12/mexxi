@@ -1092,7 +1092,7 @@ test("prepare keeps workspaces and still succeeds when gh cannot report state", 
   assert.equal(await pathExists(merged.json.worktreePath), true);
 });
 
-test("publish explains how to proceed when evidence is missing or stale", async (t) => {
+test("publish records the receipt for the verified tree without a separate command and requires a new verify when the tree changes", async (t) => {
   const fixture = await createFixture(t);
   const prepared = await lifecycle(fixture, fixture.control, "prepare", { slug: "publish guidance" });
   await commit(prepared.json.worktreePath, "feature.txt", "feature\n", "feature");
@@ -1101,20 +1101,22 @@ test("publish explains how to proceed when evidence is missing or stale", async 
   assert.equal(missing.json.requiresEvidence, true);
   assert.equal(missing.json.requiresVerify, true);
   assert.equal(missing.json.requiresRevalidation, false);
-  assert.match(missing.json.nextAction, /ibni verify --session .*record-evidence/);
+  assert.match(missing.json.nextAction, /ibni verify --session/);
 
-  await verify(fixture, prepared);
-  const unrecorded = await lifecycle(fixture, prepared.json.worktreePath, "publish", { session: prepared.json.sessionId });
-  assert.equal(unrecorded.json.requiresEvidence, true);
-  assert.equal(unrecorded.json.requiresVerify, undefined);
-  assert.match(unrecorded.json.nextAction, /^Run record-evidence/);
+  const verified = await verify(fixture, prepared);
+  const published = await lifecycle(fixture, prepared.json.worktreePath, "publish", { session: prepared.json.sessionId });
+  assert.equal(published.json.published, true);
+  assert.equal(published.json.headSha, verified.json.headSha);
+  const info = await lifecycle(fixture, fixture.control, "info", { session: prepared.json.sessionId });
+  assert.equal(info.json.evidenceTreeSha, verified.json.treeSha);
+  assert.ok(info.json.evidenceRecordedAt);
 
-  await recordEvidence(fixture, prepared);
   await advanceRemote(fixture);
   const stale = await lifecycle(fixture, prepared.json.worktreePath, "publish", { session: prepared.json.sessionId });
   assert.equal(stale.json.requiresRevalidation, true);
   assert.equal(stale.json.requiresVerify, true);
-  assert.match(stale.json.nextAction, new RegExp(`^Run ibni verify --session ${prepared.json.sessionId} in the background \\(it runs the verify command, npm run verify unless the default branch has none, on the integrated tree\\).*record-evidence, then publish again\\.$`));
+  assert.match(stale.json.nextAction, /ibni verify --session .*publish again/);
+  assert.equal((await lifecycle(fixture, fixture.control, "info", { session: prepared.json.sessionId })).json.evidenceTreeSha, null);
 });
 
 // The configured URL names a forge repository while insteadOf routes the

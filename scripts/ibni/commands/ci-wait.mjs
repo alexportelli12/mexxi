@@ -25,7 +25,7 @@ function staleness({ request, remoteSha, head, publishedSha, sessionId }) {
     };
   }
   if (head !== publishedSha) {
-    return { reason: `local HEAD (${head}) has commits CI has not seen`, nextAction: `Run ibni verify, record-evidence and ibni publish --session ${sessionId}, then ibni ci-wait again.` };
+    return { reason: `local HEAD (${head}) has commits CI has not seen`, nextAction: `Run ibni verify and ibni publish --session ${sessionId}, then ibni ci-wait again.` };
   }
   return null;
 }
@@ -114,7 +114,7 @@ export async function waitForCi({ cwd = process.cwd(), sessionId, timeoutMinutes
   const minutes = timeoutMs / 60_000;
   const nextAction = {
     green: undefined,
-    failed: "Fix each failure from its logTail (or its url), commit, verify, record-evidence and publish, then ibni ci-wait again; report what blocks after three rounds.",
+    failed: "Fix each failure from its logTail (or its url), commit, verify and publish, then ibni ci-wait again; report what blocks after three rounds.",
     pending: unregistered
       ? `No checks registered within ${minutes} minutes although the commit configures CI (${ciConfig.join(", ")}); report CI as pending, naming those files.`
       : `Checks were still running after ${minutes} minutes; report CI as pending, naming the running checks.`,

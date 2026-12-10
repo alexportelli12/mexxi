@@ -15,8 +15,8 @@ format. QA never edits code.
 
 ## Run In A Subagent, Report In Text
 
-In a `/wettaq` run, this pass, before-shots included, runs in a subagent that
-loads this skill and keeps the browser to itself. Screenshots stay on disk in
+In a `/wettaq` run, the final pass runs in a subagent that loads this skill
+and keeps the browser to itself. A separate before-shot is optional. Screenshots stay on disk in
 `evidenceDir`: the subagent reads them, and returns only text, findings and
 evidence file paths, never images, so the run's own context stays small. The
 orchestrator opens a screenshot only to choose what the pull request shows.

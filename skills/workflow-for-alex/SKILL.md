@@ -142,9 +142,10 @@ handling, and logs; its published `verifika` skill, installed from the pinned
 npm package, owns how agents run it and read its results. Do not restate either
 here. Selective runs are implementation feedback; the verify command remains
 the only delivery gate. `ibni` installs each worktree's dependencies and runs
-that gate itself (`ibni verify`), and `record-evidence` and `publish` accept
-only a passing run it recorded on the exact tree being delivered (decision
-0014). The lifecycle commands separately enforce workspace and Git safety.
+that gate itself (`ibni verify`). `publish` accepts only a passing run that
+`ibni` recorded on the exact tree being delivered, then records the receipt
+itself (decisions 0014 and 0030). The lifecycle commands separately enforce
+workspace and Git safety.
 
 Metrics such as CRAP score and duplication are bounded signals, not global
 ideology. Prefer scoped or differential enforcement where practical, calibrate
