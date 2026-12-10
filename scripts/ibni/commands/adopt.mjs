@@ -130,7 +130,10 @@ async function settleInterruptedOperation(located) {
   if (operation.type === "publication") {
     const remoteSha = await remoteBranchSha(worktreePath, metadata.pushUrl, metadata.branch);
     if (remoteSha === operation.headSha) {
-      await updateMetadata(session, { publishedSha: operation.headSha, pendingOperation: null });
+      // Older pending publications already recorded their receipt before pushing.
+      if (operation.treeSha && verifyRefusal(metadata, operation.treeSha)) throw unclear;
+      const receipt = operation.treeSha ? { evidenceTreeSha: operation.treeSha, evidenceRecordedAt: new Date().toISOString() } : {};
+      await updateMetadata(session, { publishedSha: operation.headSha, pendingOperation: null, ...receipt });
       return { type: "publication", outcome: "pushed", headSha: operation.headSha };
     }
     if (remoteSha === (operation.priorPublishedSha ?? null)) {

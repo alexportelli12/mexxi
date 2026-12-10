@@ -323,11 +323,38 @@ async function readReport(file, what) {
   }
 }
 
+async function reportFiles(output) {
+  return (await readdir(output).catch(() => [])).filter((name) => REPORT_PATTERN.test(name)).sort();
+}
+
 async function latestReport(output) {
-  const names = (await readdir(output).catch(() => [])).filter((name) => REPORT_PATTERN.test(name)).sort();
+  const names = await reportFiles(output);
   if (!names.length) return null;
   const file = path.join(output, names.at(-1));
   return { file, report: await readReport(file, "the previous retro") };
+}
+
+const savedRuns = (report) => report?.ibniHistory ?? report?.ibniRuns ?? report?.ibniSessions ?? [];
+
+// Migrate windowed reports once. After that the latest report keeps the full
+// run history, even if its own window did not cover an older workspace.
+async function archivedRuns(output, latest) {
+  if (!latest || latest.report.ibniHistory) {
+    return { runs: savedRuns(latest?.report), unreadable: latest?.report.archivesUnreadable ?? 0 };
+  }
+  const runs = [];
+  let unreadable = 0;
+  for (const name of await reportFiles(output)) {
+    const file = path.join(output, name);
+    try {
+      const report = file === latest.file ? latest.report : await readReport(file, "an earlier retro");
+      for (const run of savedRuns(report)) runs.push(run);
+    } catch (error) {
+      if (!(error instanceof RetroError)) throw error;
+      unreadable += 1;
+    }
+  }
+  return { runs, unreadable };
 }
 
 // The report to compare with: the one --baseline names (a path, or a stem
@@ -380,7 +407,7 @@ function frictionTable(heading, group, baseline) {
 }
 
 export function renderMarkdown(report) {
-  const { baseline, ibni, runLog, signals } = report;
+  const { baseline, ibni, runLog, signals, archivesUnreadable } = report;
   const excluded = signals.inventory.excluded_non_interactive ?? {};
   const window = signals.inventory.window;
   const baselineFriction = baseline?.comparisonLimit === null ? baseline.friction : null;
@@ -418,6 +445,7 @@ export function renderMarkdown(report) {
       ? `Run log: ${runLog.lines} lines${runLog.unreadable ? `, ${runLog.unreadable} unreadable and skipped` : ""}.`
       : "Run log: none yet.",
   );
+  if (archivesUnreadable) lines.push(`Earlier reports skipped as unreadable during history import: ${archivesUnreadable}.`);
   if (Object.keys(ibni.steps).length) {
     lines.push("", "| Step | Runs | Median minutes | p90 minutes |", "| --- | --- | --- | --- |");
     for (const [step, row] of Object.entries(ibni.steps)) lines.push(`| ${step} | ${row.runs} | ${cell(row.medianMinutes)} | ${cell(row.p90Minutes)} |`);
@@ -465,9 +493,12 @@ export async function retro(args, { now = new Date() } = {}) {
     return start <= time && time < end;
   };
   const runLog = await readRunLog(path.join(config.paths.worktreeRoot, RUN_LOG));
-  const carried = (latest?.report.ibniRuns ?? latest?.report.ibniSessions ?? []).map(carriedRun);
+  const archived = await archivedRuns(output, latest);
+  const namedRuns = baseline?.file !== latest?.file ? savedRuns(baseline?.report) : [];
+  const carried = [...namedRuns, ...archived.runs].map(carriedRun);
   const live = (await workspaceMetadata(roots)).map(({ metadata, worktreePath }) => liveRun(metadata, worktreePath));
-  const runs = mergeRuns(carried, runLog.runs, live).filter(inWindow);
+  const ibniHistory = mergeRuns(carried, runLog.runs, live);
+  const runs = ibniHistory.filter(inWindow);
 
   const report = {
     generatedAt: now.toISOString(),
@@ -482,6 +513,8 @@ export async function retro(args, { now = new Date() } = {}) {
     } : null,
     ibni: summarizeRuns(runs),
     runLog: { found: runLog.found, lines: runLog.lines, unreadable: runLog.unreadable },
+    archivesUnreadable: archived.unreadable,
+    ibniHistory,
     ibniRuns: runs,
     signals,
   };

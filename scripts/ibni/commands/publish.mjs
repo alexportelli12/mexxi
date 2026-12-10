@@ -48,6 +48,7 @@ export async function publishWorkspace({ cwd = process.cwd(), sessionId }) {
       pendingOperation: {
         type: "publication",
         headSha,
+        treeSha,
         priorPublishedSha: metadata.publishedSha,
         startedAt: new Date().toISOString(),
       },

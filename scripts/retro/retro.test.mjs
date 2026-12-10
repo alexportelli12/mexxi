@@ -367,14 +367,25 @@ test("a retro writes only to retro.output, carries ibni runs forward, reads the 
   const later = ["--projects-dir", projectsDir, "--since", "2026-11-01", "--until", "2026-12-31"];
   const third = await retro([...later, "--baseline", "retro-2026-10-21-0900"], { now: new Date("2027-01-02T09:00:00Z") });
   assert.equal(third.report.baseline.named, true);
+  assert.equal(third.report.ibni.runs, 1);
   const named = await readFile(third.files[0], "utf8");
   assert.match(named, /\| zsh shell errors \| 1 \| 1 \| 50 \| 100 \| -50 \|/);
   assert.match(named, /Baseline: retro-2026-10-21-0900 of 2026-10-21 \(\d+ sessions\), named with --baseline\./);
-  const byPath = await retro([...args, "--baseline", path.join(output, "retro-2026-10-22-0900.json")], { now: new Date("2026-10-24T09:00:00Z") });
+  const byPath = await retro([...args, "--baseline", path.join(output, "retro-2026-10-22-0900.json")], { now: new Date("2027-01-02T10:00:00Z") });
   assert.equal(byPath.report.baseline.report, "retro-2026-10-22-0900");
+  assert.equal(byPath.report.ibni.runs, 3, "the swept October workspace survives the intervening November report");
+  await writeFile(byPath.files[1], JSON.stringify({ ...third.report, ibniHistory: undefined }));
+  const migrated = await retro(args, { now: new Date("2027-01-02T11:00:00Z") });
+  assert.equal(migrated.report.ibni.runs, 3, "an older window-only archive does not hide a run saved in earlier reports");
   const uneven = await retro([...later.slice(0, -1), "2026-12-30", "--baseline", "retro-2026-10-21-0900"], { now: new Date("2027-01-03T09:00:00Z") });
   assert.match(renderMarkdown(uneven.report), /different lengths/);
   assert.match(renderMarkdown(uneven.report), /\| zsh shell errors \| 1 \| 1 \| 50 \| n\/a \| n\/a \|/);
+  const previousMeasure = structuredClone(first.report);
+  previousMeasure.signals.friction.version = 0;
+  await writeFile(path.join(output, "retro-2026-10-20-0900.json"), JSON.stringify(previousMeasure));
+  const incompatible = await retro([...later, "--baseline", "retro-2026-10-20-0900"], { now: new Date("2027-01-04T09:00:00Z") });
+  assert.match(renderMarkdown(incompatible.report), /baseline uses an older measure/);
+  assert.match(renderMarkdown(incompatible.report), /\| zsh shell errors \| 1 \| 1 \| 50 \| n\/a \| n\/a \|/);
   // Break caught: a missing baseline silently replaced by the latest report.
   await assert.rejects(retro([...args, "--baseline", "retro-2026-01-01-0000"]), /baseline retro .*retro-2026-01-01-0000\.json does not exist/);
   await assert.rejects(retro([...args, "--baseline", "notes.json"]), RetroError);

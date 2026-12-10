@@ -2949,6 +2949,30 @@ test("cleanup prunes idle workspaces without a PR or with a closed one, keeping 
     [["abandoned", abandoned.json.branch], ["closed", closed.json.branch]].sort());
 });
 
+test("adopt records the verified tree when an interrupted publication reached the remote", async (t) => {
+  const fixture = await createFixture(t);
+  const prepared = await lifecycle(fixture, fixture.control, "prepare", { slug: "interrupted receipt" });
+  const { worktreePath, branch } = prepared.json;
+  await publishAndMark(fixture, prepared, "feature\n", 12);
+  const prUrl = "https://example.test/pull/12";
+  await setGhState(fixture.gh, 12, "OPEN");
+  const headSha = await commit(worktreePath, "follow-up.txt", "follow-up\n", "follow up");
+  const { json: { treeSha } } = await verify(fixture, prepared);
+  // The pending operation is durable before push, but the new receipt is not.
+  await writeMetadataFile(worktreePath, (metadata) => ({
+    ...metadata,
+    pendingOperation: { type: "publication", headSha, treeSha, priorPublishedSha: metadata.publishedSha, startedAt: new Date().toISOString() },
+  }));
+  await git(worktreePath, "push", "--quiet", "origin", branch);
+  await setGhHead(fixture.gh, 12, branch, headSha);
+
+  const adopted = await lifecycle(fixture, fixture.control, "adopt", { pr: prUrl });
+  assert.deepEqual(adopted.json.settled, { type: "publication", outcome: "pushed", headSha });
+  assert.equal(adopted.json.publishedSha, headSha);
+  assert.equal(adopted.json.evidenceTreeSha, treeSha);
+  assert.ok(adopted.json.evidenceRecordedAt);
+});
+
 test("adopt resolves duplicate recorders, a reviewer's push and an interrupted publish, and still refuses lost work", async (t) => {
   const fixture = await createFixture(t);
   const prepared = await lifecycle(fixture, fixture.control, "prepare", { slug: "owner" });
