@@ -15,29 +15,29 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const VALE_VERSION = "3.24.0";
+export const VALE_VERSION = "3.30.0";
 
 // Keyed by `${process.platform}-${process.arch}`.
 export const ASSETS = {
   "linux-x64": {
     name: `vale_${VALE_VERSION}_Linux_64-bit.tar.gz`,
-    sha256: "867534ddb678abca7f214bc4706ead0922bd5252ffe8035fc227013f66c8b214",
+    sha256: "7405d6da97dc2484650a96fefad003f844ff968def2d7a816e6953f001ab4819",
   },
   "linux-arm64": {
     name: `vale_${VALE_VERSION}_Linux_arm64.tar.gz`,
-    sha256: "104cbd349279e50c4cb40adb70adf345d93cc4a3a0191f9e68bdccb97086b582",
+    sha256: "0ca729cfa7bf51f92033c7524a1c8ec9dfe8f6636935de0dc87d8a77ff5b0584",
   },
   "darwin-x64": {
     name: `vale_${VALE_VERSION}_macOS_64-bit.tar.gz`,
-    sha256: "eeb39e86f1daac27cc2a77fef3af1824d50559bdc22329fb25fb921c80c79472",
+    sha256: "8e2f00a4b64a211b47ec97303c15cea6ded191d83baf3d548782194fbc4523fa",
   },
   "darwin-arm64": {
     name: `vale_${VALE_VERSION}_macOS_arm64.tar.gz`,
-    sha256: "87b513f26499f6657c15cf7175ba5b058a7c1ff2bb2d4e07265db2dd43451e44",
+    sha256: "c8680746aef073cbb35d84b4e56de5c0d62d03e6d8b7eb6335410c145731cfdc",
   },
   "win32-x64": {
     name: `vale_${VALE_VERSION}_Windows_64-bit.zip`,
-    sha256: "3a8884774973b6f2826877e1c6388a5feae4704ef88a9a9c912c77ce186990f3",
+    sha256: "83d386e01822990132e40cdaa7290f72dd06622b3198b49ebfcfc6ef915dcf6d",
   },
 };
 
