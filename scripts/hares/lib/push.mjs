@@ -5,7 +5,7 @@
 // only, never a task, transcript, command or call, so a leak from a push service
 // reveals nothing a stranger can use (plan section 11.5).
 import { createHash, randomBytes } from "node:crypto";
-import webpush from "web-push";
+import { sendNotification } from "web-push";
 import { audit } from "./audit.mjs";
 import { HttpError } from "./errors.mjs";
 import { readVapid } from "./vapid.mjs";
@@ -32,7 +32,7 @@ export function endpointAllowed(endpoint) {
  *   send?: Function }} deps
  *   `allowEndpoint`, `agent` and `send` are injected by tests (a local stand-in push service); config and requests never set them.
  */
-export function createPushService({ store, settings, stateDir, allowEndpoint = endpointAllowed, agent, send = webpush.sendNotification }) {
+export function createPushService({ store, settings, stateDir, allowEndpoint = endpointAllowed, agent, send = sendNotification }) {
   const inflight = new Set();
 
   async function deliver(subscription, body, options) {
