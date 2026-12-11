@@ -58,8 +58,9 @@ ledger in your reply: the reviewer's line for each finding, followed by
 the run reads it as run output. Never put a finding's text in an `ibni record`
 call or a repository file; `ibni` keeps the counts per grade.
 
-With no verified blocker or major, make any fixes on changed lines, run the
-verify command, and the gate is complete. Otherwise batch the fixes (delegating
+With no verified blocker or major, make any fixes on changed lines. Run verify
+only if the resulting committed tree lacks a recorded pass. Then the gate is
+complete. Otherwise batch the fixes (delegating
 only for specialist expertise, never to the reviewer), run the verify command,
 refresh rendered evidence when UI changed, and invoke the same reviewer once in
 `confirmation` mode with the requirements, the ledger, a remediation summary

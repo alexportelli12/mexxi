@@ -1,5 +1,5 @@
 ---
-status: Accepted
+status: Accepted; shell-read refusal superseded by 0030
 date: 2026-11-14
 ---
 

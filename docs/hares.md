@@ -409,7 +409,7 @@ A session's status maps onto the statuses clients already know. `queued` is a st
 - Each pass in `history`: its `findings`, and, where the agent recorded them, counts per grade in `severity` (`blocker`, `major`, `minor`, `nit`), how many of its own findings were left `open` and, for review, how many it `accepted`. A count the pass didn't record is left out rather than shown as zero.
 - `steps`: the latest `ibni` steps with their outcome and duration.
 
-The snapshot holds counts, outcomes, times and commit hashes only. It never carries a file path or the text of a finding. The agent records each pass with `ibni record`; `ibni help record` lists its options.
+The snapshot holds counts, outcomes, times and commit hashes only. It never carries a file path or the text of a finding. The agent records each review and browser pass with `ibni record`; `ibni help record` lists its options. The run track gets its publication receipt from `ibni publish`.
 
 Of ħares's tools, only `get_output` returns a finding's text. After each review pass, the session writes its findings in its reply, one line each. Each line carries a grade, a root-cause key, where the defect sits, the evidence and what the session did about it:
 

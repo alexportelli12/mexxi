@@ -4,7 +4,7 @@ sources:
   - skills/implement-review/SKILL.md
   - skills/test-design/SKILL.md
   - commands/wettaq.md
-reviewed: 2026-11-20
+reviewed: 2026-12-10
 ---
 
 # Reviewing a mexxi pull request
@@ -60,7 +60,7 @@ The line also names what did not run and why, such as no browser check for a cha
 ## A one-minute review
 
 1. Read the merge call and Your part. Make the decisions they ask for.
-2. Compare the before and after screenshots with what you asked for.
+2. Check any screenshots against what you asked for. Compare the old and new states where the pull request shows both.
 3. Check that the tests catch the bugs you care about, and read what did not run and what was left untested.
 4. Scan the decisions and assumptions for any you disagree with.
 5. Do the one check under Your part, if there is one.

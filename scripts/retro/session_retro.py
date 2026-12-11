@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Extract friction signals from Claude Code session transcripts.
 
-Reads ~/.claude/projects/*/*.jsonl (top-level sessions only; subagent
-transcripts in nested directories are counted but not analysed) and writes
-aggregate counts to a JSON file. Only interactive sessions are analysed:
-skill-creator's eval runs and sessions run under a temporary directory (segwi
-canaries, throwaway probes) are counted by category and otherwise skipped. Raw transcript content never leaves this
+Reads Claude Code's top-level transcripts and measures subagent friction
+separately. Skill evals and sessions run under a temporary directory
+are counted by category and otherwise skipped. Raw transcript content never leaves this
 script except as short, redacted snippets (<= SNIPPET_LEN chars), so the
 output can go to a private location after a final human check; it must never
 be committed to a public repository. retro.mjs is the entry point that picks
@@ -112,6 +110,11 @@ WAIT_LOOP_RE = re.compile(r"\b(?:until|while)\b[^\n]*\bsleep\b")
 BARE_SLEEP_RE = re.compile(r"^\s*(?:\w+=\S+\s+)*sleep\s+\d")
 POLL_RE = re.compile(r"^(sleep \d+[;&]+\s*)?(tail|cat|head|grep|ls)\b|until |while |gh (pr|run) (checks|view|watch)")
 ERRORISH_RE = re.compile(r"(?i)error|fail|not found|denied|cannot|can't|unable|invalid|refus|missing|exceeded|no such|not a |fatal")
+
+HELP_REFUSAL = "mexxi guard refused this command to help, not over a red line:"
+POLICY_REFUSAL = "mexxi guard blocked this command:"
+BACKGROUND_RESULT_RE = re.compile(r"\brunning in (?:the )?background with (?:task )?id\b", re.I)
+EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 
 
 # skill-creator's run_eval writes a throwaway command named <skill>-skill-<8 hex>
@@ -300,6 +303,70 @@ class Session:
                     self.events.append(("interrupt",))
                 elif is_human_prompt(entry, text):
                     self.events.append(("prompt", text))
+
+
+def friction_signals(session):
+    """Counts for the comparison, based on tool outcomes rather than attempts."""
+    counts = collections.Counter()
+    counts["compactions"] = sum(event[0] == "compact" for event in session.events)
+    results = {event[1]: event for event in session.events if event[0] == "result"}
+    for tid, (_, _, is_error, text, ended) in results.items():
+        name, inp, started = session.tool_uses.get(tid, ("", {}, None))
+        head = text[:3000]
+        failed = is_error or (name == "Bash" and EXIT_CODE_RE.match(head.strip()[:20]))
+        if failed:
+            if HELP_REFUSAL in head:
+                counts["hookHelpRefusals"] += 1
+                if "does not count as reading it" in head:
+                    counts["shellReadRefusals"] += 1
+                continue
+            if POLICY_REFUSAL in head:
+                counts["hookPolicyRefusals"] += 1
+                continue
+            if name in EDIT_TOOLS and ERROR_FAMILIES["edit_before_read"].search(head):
+                counts["editFailures"] += 1
+            if ERROR_FAMILIES["implementation_workspace"].search(head):
+                counts["ibniErrors"] += 1
+        if name != "Bash":
+            continue
+        if ZSH_PITFALL_RE.search(head):
+            counts["zshAborts"] += 1
+        cmd = command_skeleton(normalize_command(inp.get("command", "")))
+        if not (WAIT_LOOP_RE.search(cmd) or BARE_SLEEP_RE.search(cmd)):
+            continue
+        if (HARNESS_BLOCK_RE.search(head) or AUTO_MODE_DENIAL_RE.search(head)
+                or USER_DENIAL_RE.search(head) or CLASSIFIER_DOWN_RE.search(head)
+                or ZSH_PITFALL_RE.search(head)):
+            continue
+        if not failed and (inp.get("run_in_background") is True or BACKGROUND_RESULT_RE.search(head)):
+            counts["backgroundWaits"] += 1
+        elif inp.get("run_in_background") is not True and started and ended and (ended - started).total_seconds() >= 1:
+            counts["foregroundWaits"] += 1
+    return +counts
+
+
+def summarize_friction(sessions):
+    totals = collections.Counter()
+    affected = collections.Counter()
+    transcripts = 0
+    for session in sessions:
+        counts = friction_signals(session)
+        totals.update(counts)
+        affected.update(counts.keys())
+        transcripts += 1
+    return {"transcripts": transcripts, "signals": {
+        key: {"count": total, "transcripts": affected[key]} for key, total in totals.items()
+    }}
+
+
+def subagent_sessions(parents, in_window):
+    for parent in parents:
+        directory = os.path.splitext(parent.path)[0]
+        for path in sorted(glob.glob(os.path.join(directory, "subagents", "agent-*.jsonl"))):
+            session = Session(path)
+            session.load()
+            if session.start and in_window(session):
+                yield session
 
 
 def analyse(sessions):
@@ -578,7 +645,7 @@ def analyse(sessions):
         "masked_verify_failures": {"description": "verify/test/lint runs whose tool call succeeded but whose output reports failure",
                                    "total": len(masked_failures), "sessions": sessions_of(masked_failures),
                                    "examples": masked_failures[:15]},
-        "wait_loops": {"description": "Bash calls that poll with sleep or an until/while loop instead of run_in_background and Monitor",
+        "wait_loops": {"description": "Bash inputs matching sleep or wait-loop patterns, including refused calls and background waits",
                        "total": len(wait_loops), "sessions": sessions_of(wait_loops),
                        "by_kind": dict(collections.Counter(w["kind"] for w in wait_loops))},
         "interrupts": {"total": len(interrupts), "sessions": sessions_of(interrupts),
@@ -640,9 +707,11 @@ def main():
     since = parse_bound(args.since, False) if args.since else None
     until = parse_bound(args.until, True) if args.until else None
 
+    def in_window(session):
+        return (not since or session.start >= since) and (not until or session.start < until)
+
     paths = sorted(p for p in glob.glob(os.path.join(args.projects_dir, "*", "*.jsonl"))
                    if not any(os.path.basename(p).startswith(x) for x in args.exclude))
-    nested = glob.glob(os.path.join(args.projects_dir, "*", "**", "*.jsonl"), recursive=True)
     sessions = []
     undated = 0
     for path in paths:
@@ -652,7 +721,7 @@ def main():
         if (since or until) and not session.start:
             undated += 1
             continue
-        if (since and session.start < since) or (until and session.start >= until):
+        if not in_window(session):
             continue
         sessions.append(session)
 
@@ -682,8 +751,6 @@ def main():
             "window": {"since": since.isoformat() if since else None, "until": until.isoformat() if until else None},
             "undated_sessions_outside_window": undated,
             "sessions_with_tool_calls": sum(1 for s in sessions if s.tool_uses),
-            # Every nested transcript on disk, whatever the window.
-            "subagent_transcripts_not_analysed": len(nested) - len(paths),
             "projects": dict(projects.most_common()),
             "date_range": [min(starts).isoformat() if starts else None, max(ends).isoformat() if ends else None],
             "total_tool_calls": sum(sum(1 for e in s.events if e[0] == "use") for s in sessions),
@@ -691,6 +758,11 @@ def main():
         "thresholds": {"retry_min": RETRY_MIN, "near_dup_ratio": NEAR_DUP_RATIO, "reread_min": REREAD_MIN,
                        "sweep_min": SWEEP_MIN, "loop_min_cycles": LOOP_MIN_CYCLES,
                        "slow_tool_seconds": SLOW_TOOL_SECONDS, "gap_seconds": GAP_SECONDS},
+        "friction": {
+            "version": 1,
+            "interactive": summarize_friction(sessions),
+            "subagents": summarize_friction(subagent_sessions(sessions, in_window)),
+        },
     }
     report.update(analyse(sessions))
     text = json.dumps(report, indent=2, ensure_ascii=False) + "\n"

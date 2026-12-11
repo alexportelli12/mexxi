@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Session retrospective: runs the transcript extractor (session_retro.py) over
 // interactive sessions, adds what ibni recorded about its runs (live workspace
-// metadata and the run log that outlives cleanup), compares the goal-table
-// signals with a baseline retro and writes the report to retro.output.
+// metadata and the run log that outlives cleanup), compares friction rates
+// with an equal earlier window and writes the report to retro.output.
 //
 // Reports hold transcript-derived text, so they never go to a repository that
 // could be public: the output folder must be outside any Git repository, or be
@@ -27,34 +27,17 @@ export const RUN_LOG = path.join(".ibni", "runs.jsonl");
 
 export class RetroError extends Error {}
 
-// Signals from the first retro's goal table, with the upgrade's target for
-// each. `from` reads the figure and the number of sessions it occurred in out
-// of the extractor's output.
-export const GOAL_SIGNALS = [
-  { key: "zshGlobAborts", target: "near 0", label: "zsh glob aborts", from: (s) => [s.zsh_pitfalls.total, s.zsh_pitfalls.sessions] },
-  { key: "editBeforeRead", target: "under 10", label: "Edit/Write refused before Read", from: (s) => family(s, "edit_before_read") },
-  { key: "bashCapHits", target: "0", label: "Bash 10-minute cap hits", from: (s) => [s.slow_tool_calls.bash_hit_10_minute_cap, null] },
-  { key: "waitLoops", target: "under 10 (with sleep blocks)", label: "Hand-rolled wait loops and bare sleeps", from: (s) => [s.wait_loops.total, s.wait_loops.sessions] },
-  { key: "sleepBlocks", target: "under 10 (with wait loops)", label: "Sleep blocks refused by the harness", from: (s) => family(s, "harness_sleep_block") },
-  { key: "ibniErrors", target: "under 5", label: "ibni (implementation-workspace) usage errors", from: (s) => family(s, "implementation_workspace") },
-  { key: "playwrightPathErrors", target: "0", label: "Playwright evidence-path errors", from: (s) => family(s, "playwright_outside_allowed_roots") },
-  { key: "compactions", target: "half the baseline (14)", label: "Compactions mid-PR", from: (s) => [s.compactions.total, s.compactions.sessions] },
-  { key: "followUpPrompts", target: "half the baseline (8)", label: "Follow-up rework prompts", from: (s) => [s.follow_up_requests.total, s.follow_up_requests.sessions] },
-  { key: "hiddenExitStatus", target: "0", label: "Exit status hidden by pipes", from: (s) => [s.masked_verify_failures.total, s.masked_verify_failures.sessions] },
-];
-
-function family(signals, name) {
-  const { occurrences, sessions } = signals.error_families[name];
-  return [occurrences, sessions];
-}
-
-export function goalTable(signals) {
-  const sessions = signals.inventory.sessions;
-  return Object.fromEntries(GOAL_SIGNALS.map(({ key, label, target, from }) => {
-    const [count, inSessions] = from(signals);
-    return [key, { label, target, count, sessions: inSessions, per100Sessions: sessions ? Math.round((count / sessions) * 1000) / 10 : null }];
-  }));
-}
+const FRICTION_LABELS = {
+  hookHelpRefusals: "Hook refusals with a correction",
+  shellReadRefusals: "Of which: shell-read refusals",
+  hookPolicyRefusals: "Hook policy refusals",
+  editFailures: "Native edit read-state errors",
+  zshAborts: "zsh shell errors",
+  ibniErrors: "ibni command errors",
+  foregroundWaits: "Foreground shell waits of at least one second",
+  backgroundWaits: "Background shell waits",
+  compactions: "Context compactions",
+};
 
 // A report is private only if Git cannot publish it: outside every repository,
 // or ignored there with nothing tracked beneath it. Whether the repository is
@@ -340,11 +323,38 @@ async function readReport(file, what) {
   }
 }
 
+async function reportFiles(output) {
+  return (await readdir(output).catch(() => [])).filter((name) => REPORT_PATTERN.test(name)).sort();
+}
+
 async function latestReport(output) {
-  const names = (await readdir(output).catch(() => [])).filter((name) => REPORT_PATTERN.test(name)).sort();
+  const names = await reportFiles(output);
   if (!names.length) return null;
   const file = path.join(output, names.at(-1));
   return { file, report: await readReport(file, "the previous retro") };
+}
+
+const savedRuns = (report) => report?.ibniHistory ?? report?.ibniRuns ?? report?.ibniSessions ?? [];
+
+// Migrate windowed reports once. After that the latest report keeps the full
+// run history, even if its own window did not cover an older workspace.
+async function archivedRuns(output, latest) {
+  if (!latest || latest.report.ibniHistory) {
+    return { runs: savedRuns(latest?.report), unreadable: latest?.report.archivesUnreadable ?? 0 };
+  }
+  const runs = [];
+  let unreadable = 0;
+  for (const name of await reportFiles(output)) {
+    const file = path.join(output, name);
+    try {
+      const report = file === latest.file ? latest.report : await readReport(file, "an earlier retro");
+      for (const run of savedRuns(report)) runs.push(run);
+    } catch (error) {
+      if (!(error instanceof RetroError)) throw error;
+      unreadable += 1;
+    }
+  }
+  return { runs, unreadable };
 }
 
 // The report to compare with: the one --baseline names (a path, or a stem
@@ -366,29 +376,59 @@ const signed = (value) => (value > 0 ? `+${value}` : String(value));
 const percent = (value) => (value === null ? "n/a" : `${value}%`);
 const SOURCE_LABELS = { live: "live workspaces", log: "the run log", carried: "earlier retros" };
 
+function comparisonLimit(current, earlier) {
+  if (earlier.friction?.version !== current.friction.version) return "the baseline uses an older measure";
+  const [start, end, beforeStart, beforeEnd] = [current, earlier]
+    .flatMap(({ inventory }) => [inventory.window?.since, inventory.window?.until]).map(Date.parse);
+  if (![start, end, beforeStart, beforeEnd].every(Number.isFinite) || end <= start || beforeEnd <= beforeStart) {
+    return "both windows must have a start and end";
+  }
+  if (end - start !== beforeEnd - beforeStart) return "the windows have different lengths";
+  if (beforeEnd > start) return beforeStart >= end ? "the baseline is later than this window" : "the windows overlap";
+  return null;
+}
+
+const perHundred = (count, transcripts) => transcripts ? Math.round(1000 * count / transcripts) / 10 : null;
+
+function frictionTable(heading, group, baseline) {
+  const header = [
+    `### ${heading} (${group.transcripts} transcripts)`,
+    "",
+    "| Signal | Count | In transcripts | Per 100 | Earlier per 100 | Change per 100 |",
+    "| --- | --- | --- | --- | --- | --- |",
+  ];
+  return header.concat(Object.entries(FRICTION_LABELS).map(([key, label]) => {
+    const { count = 0, transcripts = 0 } = group.signals[key] ?? {};
+    const rate = perHundred(count, group.transcripts);
+    const earlier = perHundred(baseline?.signals[key]?.count ?? 0, baseline?.transcripts);
+    const delta = rate === null || earlier === null ? null : Math.round((rate - earlier) * 10) / 10;
+    return `| ${label} | ${count} | ${transcripts} | ${cell(rate)} | ${cell(earlier)} | ${delta === null ? "n/a" : signed(delta)} |`;
+  }));
+}
+
 export function renderMarkdown(report) {
-  const { goalTable: table, baseline, ibni, runLog, signals } = report;
+  const { baseline, ibni, runLog, signals, archivesUnreadable } = report;
   const excluded = signals.inventory.excluded_non_interactive ?? {};
+  const window = signals.inventory.window;
+  const baselineFriction = baseline?.comparisonLimit === null ? baseline.friction : null;
   const lines = [
     `# Session retrospective, ${report.generatedAt.slice(0, 10)}`,
     "",
     `Interactive sessions analysed: ${signals.inventory.sessions} (${signals.inventory.date_range[0]?.slice(0, 10) ?? "n/a"} to ${signals.inventory.date_range[1]?.slice(0, 10) ?? "n/a"}); ` +
       `tool calls: ${signals.inventory.total_tool_calls}. ` +
       `Not counted: ${excluded.skill_eval ?? 0} skill-eval runs and ${excluded.temp_directory ?? 0} sessions under a temporary directory (segwi canaries, probes).`,
+    `Session start window: ${window.since ?? "unbounded"} to ${window.until ?? "unbounded"} (end excluded).`,
     baseline
       ? `Baseline: ${baseline.report} of ${baseline.generatedAt.slice(0, 10)} (${baseline.sessions} sessions), ${baseline.named ? "named with --baseline" : "the latest earlier retro"}.` +
-        (baseline.interactiveOnly ? "" : " It counted every session, skill evals and temporary-directory runs included, so per-session figures are not like for like.")
+        (baseline.comparisonLimit ? ` Rates not compared: ${baseline.comparisonLimit}.` : "")
       : "No baseline retro to compare with.",
     "",
-    "## Goal signals",
+    "## Session friction",
     "",
-    "| Signal | Now | In sessions | Per 100 sessions | Baseline | Change | Target |",
-    "| --- | --- | --- | --- | --- | --- | --- |",
+    ...frictionTable("Interactive sessions", signals.friction.interactive, baselineFriction?.interactive),
+    "",
+    ...frictionTable("Subagents of those sessions", signals.friction.subagents, baselineFriction?.subagents),
   ];
-  for (const [key, row] of Object.entries(table)) {
-    const before = baseline?.goalTable[key];
-    lines.push(`| ${row.label} | ${row.count} | ${cell(row.sessions)} | ${cell(row.per100Sessions)} | ${cell(before?.count)} | ${before ? signed(row.count - before.count) : "n/a"} | ${row.target} |`);
-  }
   const sources = Object.entries(ibni.sources).map(([source, runs]) => `${SOURCE_LABELS[source] ?? source} ${runs}`).join(", ");
   const outcomes = Object.entries(ibni.outcomes).map(([outcome, runs]) => `${outcome} ${runs}`).join(", ");
   lines.push(
@@ -397,7 +437,7 @@ export function renderMarkdown(report) {
     "",
     `Runs: ${ibni.runs}${sources ? ` (${sources})` : ""}; with a pull request: ${ibni.withPullRequest}.`,
     `Outcomes: ${outcomes || "none"}.`,
-    `CI: of ${ibni.ci.waited} runs that waited on CI, ${ibni.ci.greenFirst} (${percent(ibni.ci.greenFirstPercent)}) were green at the first wait and ${ibni.ci.greenAfterFixes} (${percent(ibni.ci.greenAfterFixesPercent)}) after fix rounds.`,
+    `CI: of ${ibni.ci.waited} runs with a finished CI wait, ${ibni.ci.greenFirst} (${percent(ibni.ci.greenFirstPercent)}) were green at the first wait and ${ibni.ci.greenAfterFixes} (${percent(ibni.ci.greenAfterFixesPercent)}) after later waits.`,
     `Prepare to pull request, median minutes: ${cell(ibni.prepareToPrMinutes.median)} (longest ${cell(ibni.prepareToPrMinutes.max)}).`,
     `Verify attempts per run: ${cell(ibni.verify.attemptsPerRun)} (${ibni.verify.failed} failed in all).`,
     `Review: ${cell(ibni.review.passesPerRun)} passes and ${cell(ibni.review.findingsPerRun)} findings per run; ${ibni.review.accepted} of ${ibni.review.findings} findings accepted (${percent(ibni.review.acceptedPercent)}).`,
@@ -405,6 +445,7 @@ export function renderMarkdown(report) {
       ? `Run log: ${runLog.lines} lines${runLog.unreadable ? `, ${runLog.unreadable} unreadable and skipped` : ""}.`
       : "Run log: none yet.",
   );
+  if (archivesUnreadable) lines.push(`Earlier reports skipped as unreadable during history import: ${archivesUnreadable}.`);
   if (Object.keys(ibni.steps).length) {
     lines.push("", "| Step | Runs | Median minutes | p90 minutes |", "| --- | --- | --- | --- |");
     for (const [step, row] of Object.entries(ibni.steps)) lines.push(`| ${step} | ${row.runs} | ${cell(row.medianMinutes)} | ${cell(row.p90Minutes)} |`);
@@ -431,6 +472,10 @@ function parseArguments(args) {
 
 export async function retro(args, { now = new Date() } = {}) {
   const options = parseArguments(args);
+  if (!options.since && !options.until) {
+    options.until = `${now.toISOString().slice(0, 10)}T00:00:00Z`;
+    options.since = new Date(Date.parse(options.until) - 14 * 86_400_000).toISOString();
+  }
   const { config } = await loadConfig();
   const output = config.retro.output;
   await assertPrivateOutput(output);
@@ -440,29 +485,35 @@ export async function retro(args, { now = new Date() } = {}) {
 
   const signals = await extractSignals(options);
   const roots = [config.paths.worktreeRoot, ...legacyWorktreeRoots.map((root) => path.resolve(expandHome(root, os.homedir())))];
-  // The same window as the extractor's: a bare --until date includes that day.
-  const bound = (value, end) => new Date(end && /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(value) + 86_400_000 : value).toISOString();
-  const inWindow = ({ startedAt }) => (!options.since && !options.until) || (Boolean(startedAt) &&
-    (!options.since || startedAt >= bound(options.since, false)) && (!options.until || startedAt < bound(options.until, true)));
+  const { since, until } = signals.inventory.window;
+  const start = since ? Date.parse(since) : -Infinity;
+  const end = until ? Date.parse(until) : Infinity;
+  const inWindow = ({ startedAt }) => {
+    const time = Date.parse(startedAt);
+    return start <= time && time < end;
+  };
   const runLog = await readRunLog(path.join(config.paths.worktreeRoot, RUN_LOG));
-  const carried = (latest?.report.ibniRuns ?? latest?.report.ibniSessions ?? []).map(carriedRun);
+  const archived = await archivedRuns(output, latest);
+  const carried = archived.runs.map(carriedRun);
   const live = (await workspaceMetadata(roots)).map(({ metadata, worktreePath }) => liveRun(metadata, worktreePath));
-  const runs = mergeRuns(carried, runLog.runs, live).filter(inWindow);
+  const ibniHistory = mergeRuns(carried, runLog.runs, live);
+  const runs = ibniHistory.filter(inWindow);
 
   const report = {
     generatedAt: now.toISOString(),
     window: { since: options.since ?? null, until: options.until ?? null },
-    goalTable: goalTable(signals),
     baseline: baseline ? {
       report: path.basename(baseline.file, ".json"),
       named: baseline.named,
       generatedAt: baseline.report.generatedAt,
       sessions: baseline.report.signals.inventory.sessions,
-      interactiveOnly: "excluded_non_interactive" in baseline.report.signals.inventory,
-      goalTable: baseline.report.goalTable,
+      comparisonLimit: comparisonLimit(signals, baseline.report.signals),
+      friction: baseline.report.signals.friction,
     } : null,
     ibni: summarizeRuns(runs),
     runLog: { found: runLog.found, lines: runLog.lines, unreadable: runLog.unreadable },
+    archivesUnreadable: archived.unreadable,
+    ibniHistory,
     ibniRuns: runs,
     signals,
   };

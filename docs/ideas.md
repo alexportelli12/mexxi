@@ -11,7 +11,6 @@ sources:
   - scripts/hooks/loop-breaker.mjs
   - docs/decisions/*.md
   - config.schema.json
-  - scripts/ibni/commands/record-evidence.mjs
 reviewed: 2026-12-10
 ---
 
@@ -53,7 +52,7 @@ Tests pass and the page is still broken: a button sits off the screen on a phone
 
 For a change with a UI, the agent runs the app and drives it in a real browser at phone, tablet and desktop sizes. It tries the keyboard as well as the mouse. This is [rendered QA](glossary.md#rendered-qa).
 
-You get before and after screenshots near the top of the pull request, and what the check found.
+You see what the check found. When a comparison helps, before and after screenshots sit near the top of the pull request.
 
 ## A second reviewer judges the work
 

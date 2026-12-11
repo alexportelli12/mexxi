@@ -58,10 +58,7 @@
 //   - a full verify (npm run verify, verifika or vfk --all, the session's
 //     verifyCommand) run by hand inside an ibni worktree instead of ibni verify;
 //   - on Claude Code's Bash in the foreground only, a while or until loop that
-//     sleeps (Monitor, a background call and the other hosts are left alone);
-//   - on Claude Code's Bash and OpenCode only, cat, head, tail (not following)
-//     or sed -n printing a file inside the ibni worktree to the agent, which
-//     does not count as a read before an edit. Codex reads through the shell.
+//     sleeps (Monitor, a background call and the other hosts are left alone).
 // A host the guard cannot name (no --host) gets only the host-neutral ones.
 //
 // Known gaps, accepted rather than chased (the guard backs up AGENTS.md and the

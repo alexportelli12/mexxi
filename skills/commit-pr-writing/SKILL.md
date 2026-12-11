@@ -51,7 +51,7 @@ at its top. Otherwise:
 
 **Evidence:** <verify ✓ · rendered QA ✓ <viewports> · review ✓ · CI ✓ once it passes · not run: <what>>
 
-<UI changes: one before/after pair of the most important state.>
+<UI changes: one focused visual, or a before/after pair when comparison helps.>
 
 ## What changed
 - <Three to six bullets grouped by behaviour, not by file.>
@@ -102,16 +102,16 @@ review disagreement the run stopped fixing.>
 ## Choose What To Show
 
 Show only when it saves explanation, with one primary visual right after
-Evidence: before/after screenshots for changed UI, a focused screenshot for new
-UI, a small Mermaid diagram for relationships or flow, a decision table for
+Evidence: a before/after pair when comparison helps judge the UI change, a
+focused screenshot otherwise, a small Mermaid diagram for relationships or flow, a decision table for
 conditional behaviour, and nothing for a plain fix. A diagram explains design;
 it does not prove execution.
 
-Embed the URLs `ibni publish-media` returns in a `| Before | After |` table:
-the state and viewport that best show the outcome (mobile first for a
-phone-first task), other viewports folded. Pair real captures of comparable
-states; never fabricate a before-shot or present a mock-up as the running UI,
-and when a pair is missing say so in Evidence. Alt text names the state and
+Embed a pair of URLs `ibni publish-media` returns in a `| Before | After |`
+table. Show the state and viewport that best show the outcome (mobile first
+for a phone-first task), with other viewports folded. Pair real captures of
+comparable states, and say in Evidence when a needed comparison was unavailable.
+Alt text names the state and
 viewport; use a GIF only when motion is the outcome.
 
 The visual choices adapt [Matt Pocock's `pr`](https://github.com/mattpocock/skills/blob/main/skills/engineering/pr/SKILL.md),

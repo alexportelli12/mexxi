@@ -159,10 +159,10 @@ export const COMMANDS = {
   },
   "record-evidence": {
     usage: "ibni record-evidence --session <id>",
-    summary: "Record that the committed tree passed the gates.",
-    why: "A push should carry only code that passed the checks, so this records exactly which code that was.",
+    summary: "Record the verified tree explicitly for older clients.",
+    why: "Existing clients can still record a receipt before publishing.",
     details: [
-      "Required before publish; any later commit needs it again. Refuses (recorded: false,",
+      "Optional: publish records its own receipt. Refuses (recorded: false,",
       "requiresVerify: true, with a nextAction) unless ibni verify passed on exactly this tree.",
       SESSION_LOOKUP,
     ],
@@ -172,11 +172,11 @@ export const COMMANDS = {
   },
   publish: {
     usage: "ibni publish --session <id>",
-    summary: "Sync, then push the evidenced branch without force.",
-    why: "Pushing is where an agent can do the most damage, so it happens one safe way: never forced, and only the recorded code.",
+    summary: "Sync, then push the verified branch without force and record its receipt.",
+    why: "A push should carry only the exact code that passed the checks.",
     details: [
-      "Returns published: false with a nextAction when evidence is missing or stale, or when",
-      "ibni verify has not passed on the tree it would push (requiresVerify: true).",
+      "Returns published: false with a nextAction when ibni verify has not passed on the tree",
+      "it would push (requiresVerify: true). No separate record-evidence call is needed.",
       "A push failing with an HTTP 5xx from the Git host is retried once.",
       "When the sync leaves the tree ibni verify passed unchanged (the default branch brought nothing new,",
       "or only what the branch already held), it pushes on the existing evidence without a second verify.",

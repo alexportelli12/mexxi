@@ -38,7 +38,7 @@ const SKILL_GROUPS = {
 const CLI_GROUPS = [
   {
     title: "The agent's lifecycle",
-    text: "The agent runs these during a `/wettaq` run, in this order. `verify` runs once before the change and again whenever the committed code changes. `setup` runs only when `adopt` says the dependencies are out of date, or after a commit changes a lockfile. `record` runs whenever a browser check or review finishes, and `publish-media` only when the run has screenshots. `publish` brings in the latest default branch itself, and keeps the evidence when that changes nothing. The agent runs `sync` first when it picks up an existing pull request for a follow-up. `ci-wait` ends the run: it waits for the pull request's checks, and the run is done only when they pass.",
+    text: "The agent runs these during a `/wettaq` run. `verify` runs once before the change and again for the code it will deliver. A review that changes nothing uses the existing result. `setup` runs when the dependencies are out of date. `record` records each browser check or review, and `publish-media` uploads screenshots when the run needs them. `publish` brings in the latest default branch and records the receipt for the verified code it pushes. The agent runs `sync` first when it picks up an existing pull request. `ci-wait` waits for the pull request's checks to pass.",
     diagram: [
       "sequenceDiagram",
       "  participant A as Agent",
@@ -55,7 +55,6 @@ const CLI_GROUPS = [
       "  A->>I: verify (the committed change)",
       "  Note over I: runs the verify command, remembers the exact code that passed",
       "  A->>I: record (each browser check and review)",
-      "  A->>I: record-evidence",
       "  A->>I: publish",
       "  I->>G: bring in the default branch, push, never by force",
       "  opt the run has screenshots",
@@ -68,12 +67,17 @@ const CLI_GROUPS = [
       "  I->>G: wait for the pull request's checks",
       "  Note over A: fixes a failure and publishes again, up to three rounds",
     ].join("\n"),
-    names: ["prepare", "setup", "verify", "sync", "record", "record-evidence", "publish", "publish-media", "mark-pr", "ci-wait"],
+    names: ["prepare", "setup", "verify", "sync", "record", "publish", "publish-media", "mark-pr", "ci-wait"],
   },
   {
     title: "Commands you might run",
     text: "You might run these yourself now and then, to see what a run left behind or to continue a pull request from a new session.",
     names: ["list", "info", "cleanup", "stats", "adopt"],
+  },
+  {
+    title: "Compatibility",
+    text: "Older clients can still record a receipt explicitly. Publishing now records it as part of the push.",
+    names: ["record-evidence"],
   },
   {
     title: "Reviews",
