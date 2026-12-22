@@ -211,7 +211,8 @@ requires clean, or to a system temporary directory outside any workspace.
 Never write them into the control checkout or a worktree. Media a pull request
 should show is published by `ibni publish-media` to the
 repository's `pr-media` branch, never the feature branch, and cleanup removes
-it with the workspace.
+it with the workspace. The visual tour goes to the pull request itself, as an
+artifact, through `ibni publish-tour`.
 
 ## Session task contracts
 

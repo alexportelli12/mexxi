@@ -10,6 +10,7 @@ import { listWorkspaces } from "./commands/list.mjs";
 import { markPullRequest } from "./commands/mark-pr.mjs";
 import { prepareWorkspace } from "./commands/prepare.mjs";
 import { publishMedia } from "./commands/publish-media.mjs";
+import { publishTour } from "./commands/publish-tour.mjs";
 import { publishWorkspace } from "./commands/publish.mjs";
 import { recordGate } from "./commands/record.mjs";
 import { recordEvidence } from "./commands/record-evidence.mjs";
@@ -20,6 +21,7 @@ import { synchronizeWorkspace } from "./commands/sync.mjs";
 import { verifyWorkspace } from "./commands/verify.mjs";
 import { WorkspaceError } from "./lib/errors.mjs";
 import { MEDIA_EXTENSIONS } from "./lib/media.mjs";
+import { MAX_EXCERPT_LINES, MAX_TOUR_BYTES } from "./lib/tour.mjs";
 import { recordStep } from "./lib/timings.mjs";
 
 export {
@@ -30,6 +32,7 @@ export {
   markPullRequest,
   prepareWorkspace,
   publishMedia,
+  publishTour,
   publishWorkspace,
   recordEvidence,
   recordGate,
@@ -181,6 +184,7 @@ export const COMMANDS = {
       "When the sync leaves the tree ibni verify passed unchanged (the default branch brought nothing new,",
       "or only what the branch already held), it pushes on the existing evidence without a second verify.",
       "After the push, a stacked pull request whose lower one merged is retargeted, as sync describes (stack).",
+      "When the pull request has a visual tour of an older commit, nextAction asks for a fresh one.",
       SESSION_LOOKUP,
     ],
     options: { session: "The sessionId from prepare or adopt." },
@@ -210,10 +214,35 @@ export const COMMANDS = {
     usage: "ibni mark-pr --session <id> --url <pull-request-url>",
     summary: "Record the pull request for a published session.",
     why: "Cleanup must never remove a worktree whose pull request is still open, so this records which pull request a worktree belongs to.",
-    details: ["Cleanup only removes a workspace once its recorded pull request is merged.", SESSION_LOOKUP],
+    details: [
+      "Cleanup only removes a workspace once its recorded pull request is merged.",
+      "On github.com, nextAction asks for the visual tour until one is published.",
+      SESSION_LOOKUP,
+    ],
     options: { session: "The sessionId from prepare or adopt.", url: "The pull request's URL." },
     timed: true,
     run: (options) => markPullRequest({ sessionId: options.session, url: options.url }),
+  },
+  "publish-tour": {
+    usage: "ibni publish-tour --session <id> [--dry-run true]",
+    summary: "Publish the pull request's visual tour to its Artifacts tab.",
+    why: "A diff shows which lines changed, not what the change does, so the pull request carries a page that explains it in pictures.",
+    details: [
+      "Run after mark-pr, and again after each later publish. github.com pull requests only.",
+      "Reads tour.html from evidenceDir: the page's body, with no <html>, <head> or script. Wraps it in the shared",
+      "style, puts each <img> from evidenceDir inside the page, and ends it with a map of the changed files.",
+      '<pre data-lines="path#L10-L24"></pre> becomes those lines of the published commit, with the ones the pull',
+      'request added marked; data-at="before" reads them from the base instead and marks the ones it removed.',
+      `An excerpt has at most ${MAX_EXCERPT_LINES} lines and the page at most ${MAX_TOUR_BYTES / 1024 / 1024} MB.`,
+      "Refuses what GitHub's viewer blocks (scripts, links, anything loaded from another host), an image without",
+      "alt text, and what looks like a secret. Refuses when the pull request's head is not local HEAD.",
+      "Publishing again adds a version to the same artifact. Prints url and previewPath, the finished page on disk.",
+      "--dry-run true only writes previewPath, and works before the pull request exists.",
+      SESSION_LOOKUP,
+    ],
+    options: { session: "The sessionId from prepare or adopt.", "dry-run": "true to write the page to previewPath without publishing it." },
+    timed: true,
+    run: (options) => publishTour({ sessionId: options.session, dryRun: options["dry-run"] === "true" }),
   },
   "ci-wait": {
     usage: "ibni ci-wait --session <id> [--timeout-minutes <n>]",

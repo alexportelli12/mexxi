@@ -119,6 +119,10 @@ export async function publishWorkspace({ cwd = process.cwd(), sessionId }) {
       branch: metadata.branch,
       defaultBranch: metadata.defaultBranch,
       headSha,
+      // GitHub hides an artifact that describes an older commit from the list.
+      ...(metadata.prUrl && metadata.tour && metadata.tour.headSha !== headSha
+        ? { nextAction: `The pull request's visual tour describes ${metadata.tour.headSha.slice(0, 7)}. Update tour.html in evidenceDir where this push made it wrong, then run ibni publish-tour --session ${sessionId}.` }
+        : {}),
     };
   });
 }

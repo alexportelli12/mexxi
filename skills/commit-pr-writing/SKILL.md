@@ -51,6 +51,8 @@ at its top. Otherwise:
 
 **Evidence:** <verify ✓ · rendered QA ✓ <viewports> · review ✓ · CI ✓ once it passes · not run: <what>>
 
+**Visual tour:** [<what it shows>](<url>) (press **Preview**)
+
 <UI changes: one focused visual, or a before/after pair when comparison helps.>
 
 ## What changed
@@ -99,13 +101,24 @@ review disagreement the run stopped fixing.>
 - **After merge:** steps with exact commands, such as regenerating data;
   `/wettaq <pull request URL>` in a new session runs them.
 
+## Visual Tour
+
+A github.com pull request also carries a visual tour: one page on its Artifacts
+tab that explains the code in pictures. Read
+[`references/visual-tour.md`](references/visual-tour.md) for when to skip it and
+how to write it; `ibni publish-tour` publishes it. Its URL exists only once the
+pull request does, so add the link line with `gh pr edit` afterwards, as a
+Markdown link: GitHub shortens a bare URL to the pull request's own. Leave the
+line out when there is no tour.
+
 ## Choose What To Show
 
-Show only when it saves explanation, with one primary visual right after
-Evidence: a before/after pair when comparison helps judge the UI change, a
-focused screenshot otherwise, a small Mermaid diagram for relationships or flow, a decision table for
-conditional behaviour, and nothing for a plain fix. A diagram explains design;
-it does not prove execution.
+In the description itself, show only when it saves explanation, with one
+primary visual right after Evidence: a before/after pair when comparison helps
+judge the UI change, a focused screenshot otherwise, a small Mermaid diagram
+for relationships or flow, a decision table for conditional behaviour, and
+nothing for a plain fix. A diagram explains design; it does not prove
+execution.
 
 Embed a pair of URLs `ibni publish-media` returns in a `| Before | After |`
 table. Show the state and viewport that best show the outcome (mobile first

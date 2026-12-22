@@ -57,7 +57,7 @@ it; never create a worktree anywhere else, such as a sibling folder or a
 temporary directory. If `prepare` refuses, report its diagnostic instead of
 working around it. Deliver from that worktree with `ibni verify`,
 `ibni publish` and, once the pull request is open,
-`ibni mark-pr` (`--help` documents each), so cleanup removes the worktree after
+`ibni mark-pr` (`--help` documents each), following any `nextAction` they print, so cleanup removes the worktree after
 the merge. Never commit to the default branch directly. Delivery belongs to the
 top-level session: delegated agents never commit, push, or open pull requests.
 
@@ -100,6 +100,7 @@ its architecture, and follow them:
 - [0026 A run owns its pull request until CI is green](docs/decisions/0026-run-owns-its-pr-until-ci-is-green.md)
 - [0029 An agent's review is comment-only](docs/decisions/0029-agent-review-is-comment-only.md)
 - [0030 Delivery reuses the checks it already has](docs/decisions/0030-delivery-reuses-its-checks.md)
+- [0031 Each pull request carries a visual tour](docs/decisions/0031-visual-tour-on-each-pull-request.md)
 
 To change a decision, add a new record that supersedes it and change only the
 old record's status; never rewrite its reasoning.

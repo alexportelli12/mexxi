@@ -104,6 +104,9 @@ export async function detectForge({ root, remote, baseSha, config }) {
 const GITHUB_PULL = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/\d+\/?(?:[?#].*)?$/i;
 const GITLAB_MERGE_REQUEST = /^https?:\/\/([^/]+)\/(.+?)\/-\/merge_requests\/(\d+)\/?(?:[?#].*)?$/;
 
+// Pull request artifacts exist on github.com only, not on GitHub Enterprise Server.
+export const hasArtifacts = (url) => GITHUB_PULL.test(url);
+
 // The forge to read a recorded pull request from. When the remote names none
 // (an SSH alias ssh config does not resolve, say), the URL the forge's CLI
 // returned does: a github.com pull request or a GitLab merge request on its
@@ -208,6 +211,19 @@ function githubForge({ host, namespace: owner, repo }) {
         return { comments: null, reviews: null, commands };
       }
     },
+    // Creates the HTML artifact with this name on the pull request, or adds a
+    // version to it, and returns its number. The type is required on updates too.
+    ...(host === "github.com" ? {
+      async publishArtifact(root, url, { name, html, commit }) {
+        const number = url.match(/\/pull\/(\d+)/)?.[1];
+        const result = await run("gh", ["api", "--method", "PUT", `repos/${owner}/${repo}/pulls/${number}/artifacts/${encodeURIComponent(name)}`, "--input", "-"], {
+          cwd: root, timeout: 120_000, input: JSON.stringify({ type: "embedded_html", body: html, commit_oid: commit }),
+        });
+        const artifact = parseJson(result.stdout, "gh");
+        if (!Number.isInteger(artifact?.number)) throw new WorkspaceError("unexpected gh output: the published artifact has no number");
+        return artifact.number;
+      },
+    } : {}),
     async retarget(root, url, branch) {
       await gh(root, ["pr", "edit", url, "--base", branch], 60_000);
     },

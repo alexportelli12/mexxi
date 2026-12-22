@@ -12,7 +12,7 @@ sources:
   - docs/decisions/0020-segwi-local-extensions.md
   - docs/decisions/0021-hooks-refuse-with-the-fix.md
   - docs/decisions/0028-hares-herdr-sessions.md
-reviewed: 2026-12-10
+reviewed: 2026-12-22
 ---
 
 # Glossary
@@ -138,6 +138,10 @@ How mexxi tells a test that protects something from one that passes whatever the
 ## verify
 
 The repository's own pass/fail command for "does it work?": `npm run verify`, or the `verify` its `.mexxi.json` names. An agent's "done" is a claim; a passing verify is proof, so a run is finished only when it passes. `ibni verify` runs it, so the proof is `ibni`'s own record rather than the agent's word.
+
+## visual tour
+
+A page on a GitHub pull request's Artifacts tab that explains the change in pictures, with code excerpts taken from the commit. It lets you understand a change without reading the diff. See [Reviewing a mexxi pull request](reviewing-a-pull-request.md#the-visual-tour).
 
 ## workspace
 

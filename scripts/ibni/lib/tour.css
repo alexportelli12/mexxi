@@ -1,0 +1,71 @@
+/* The visual tour's one stylesheet. skills/commit-pr-writing/references/visual-tour.md lists its parts. */
+:root {
+  color-scheme: light dark;
+  --page: #ffffff; --panel: #f6f8fa; --line: #d1d9e0; --text: #1f2328; --muted: #59636e;
+  --add: #1a7f37; --add-bg: #dafbe1; --del: #cf222e; --del-bg: #ffebe9; --focus: #0969da; --focus-bg: #ddf4ff; --warn: #9a6700; --warn-bg: #fff8c5;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0d1117; --panel: #151b23; --line: #3d444d; --text: #f0f6fc; --muted: #9198a1;
+    --add: #3fb950; --add-bg: #12261e; --del: #f85149; --del-bg: #25171c; --focus: #4493f8; --focus-bg: #121d2f; --warn: #d29922; --warn-bg: #272115;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 24px 16px 40px; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; text-wrap: balance; }
+h2 { font-size: 20px; line-height: 1.3; margin: 40px 0 12px; }
+h3 { font-size: 16px; margin: 0 0 4px; }
+p, ul, ol { margin: 0 0 12px; max-width: 75ch; }
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+code { overflow-wrap: anywhere; }
+img, svg { max-width: 100%; height: auto; }
+.lead { font-size: 18px; }
+.muted, small, figcaption, footer { color: var(--muted); font-size: 14px; }
+footer { margin-top: 40px; }
+
+/* A flow: boxes joined by arrows, wrapping to a column on a narrow frame. */
+.flow { display: flex; align-items: stretch; margin: 0 0 12px; }
+.box { flex: 1 1 0; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow-wrap: anywhere; }
+.box > strong, .box > small { display: block; }
+.box + .box { margin-left: 32px; position: relative; }
+.box + .box::before { content: "→"; position: absolute; left: -26px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 20px; }
+.new { border: 2px solid var(--add); background: var(--add-bg); }
+.changed { border: 2px solid var(--focus); background: var(--focus-bg); }
+.gone { border: 2px dashed var(--del); background: var(--del-bg); }
+.tag { display: inline-block; font-size: 12px; font-weight: 600; color: var(--muted); }
+.new > .tag { color: var(--add); } .changed > .tag { color: var(--focus); } .gone > .tag { color: var(--del); }
+
+/* Two states side by side: panels, screenshots or excerpts. */
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 0 0 12px; }
+.pair figure { margin: 0; }
+.pair img { border: 1px solid var(--line); border-radius: 8px; }
+.note { padding: 12px; border-radius: 8px; background: var(--warn-bg); border: 1px solid var(--warn); max-width: 75ch; margin: 0 0 12px; }
+
+table { border-collapse: collapse; width: 100%; margin: 0 0 12px; }
+th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+thead th { color: var(--muted); font-size: 14px; }
+summary { cursor: pointer; }
+
+.code { margin: 0 0 16px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.code figcaption { padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.code pre { margin: 0; padding: 8px 0; overflow-x: auto; }
+.line { display: block; width: max-content; min-width: 100%; padding-right: 12px; white-space: pre; line-height: 20px; min-height: 20px; }
+.line i { display: inline-block; width: 44px; padding-right: 8px; text-align: right; color: var(--muted); font-style: normal; user-select: none; }
+.line b { display: inline-block; width: 16px; font-weight: 400; }
+.line.add { background: var(--add-bg); } .line.del { background: var(--del-bg); }
+.add b, .plus { color: var(--add); } .del b, .minus { color: var(--del); }
+
+.map summary { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 110px; gap: 12px; align-items: center; padding: 6px 0; }
+.map .folder { overflow-wrap: anywhere; font-weight: 600; }
+.bar { display: flex; height: 12px; } .bar i { display: block; height: 100%; }
+.bar .add { background: var(--add); } .bar .del { background: var(--del); }
+.count { text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; }
+.map ul { font-size: 14px; max-width: none; }
+
+@media (max-width: 640px) {
+  .flow { flex-direction: column; }
+  .box + .box { margin: 32px 0 0; }
+  .box + .box::before { content: "↓"; left: 16px; top: -30px; transform: none; }
+  .pair { grid-template-columns: minmax(0, 1fr); }
+}

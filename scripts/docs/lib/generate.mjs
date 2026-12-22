@@ -38,7 +38,7 @@ const SKILL_GROUPS = {
 const CLI_GROUPS = [
   {
     title: "The agent's lifecycle",
-    text: "The agent runs these during a `/wettaq` run. `verify` runs once before the change and again for the code it will deliver. A review that changes nothing uses the existing result. `setup` runs when the dependencies are out of date. `record` records each browser check or review, and `publish-media` uploads screenshots when the run needs them. `publish` brings in the latest default branch and records the receipt for the verified code it pushes. The agent runs `sync` first when it picks up an existing pull request. `ci-wait` waits for the pull request's checks to pass.",
+    text: "The agent runs these during a `/wettaq` run. `verify` runs once before the change and again for the code it will deliver. A review that changes nothing uses the existing result. `setup` runs when the dependencies are out of date. `record` records each browser check or review, and `publish-media` uploads screenshots when the run needs them. `publish` brings in the latest default branch and records the receipt for the verified code it pushes. The agent runs `sync` first when it picks up an existing pull request. `publish-tour` puts a page that explains the change in pictures on the pull request. `ci-wait` waits for the pull request's checks to pass.",
     diagram: [
       "sequenceDiagram",
       "  participant A as Agent",
@@ -63,11 +63,15 @@ const CLI_GROUPS = [
       "  end",
       "  A->>G: open the pull request",
       "  A->>I: mark-pr",
+      "  opt a github.com pull request",
+      "    A->>I: publish-tour",
+      "    I->>G: the visual tour, as an artifact",
+      "  end",
       "  A->>I: ci-wait",
       "  I->>G: wait for the pull request's checks",
       "  Note over A: fixes a failure and publishes again, up to three rounds",
     ].join("\n"),
-    names: ["prepare", "setup", "verify", "sync", "record", "publish", "publish-media", "mark-pr", "ci-wait"],
+    names: ["prepare", "setup", "verify", "sync", "record", "publish", "publish-media", "mark-pr", "publish-tour", "ci-wait"],
   },
   {
     title: "Commands you might run",

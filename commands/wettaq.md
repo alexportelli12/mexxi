@@ -141,6 +141,10 @@ review leave no unresolved blocker.
    (`gh pr create`, `glab mr create`), or update it on a follow-up. When
    `forge` is null, stop and report `forgeReason`.
 6. `ibni mark-pr --session "<sessionId>" --url "<pr-url>"`.
+7. When `mark-pr` or a later `publish` asks for the visual tour, write or
+   update it with `commit-pr-writing`, run `ibni publish-tour` and link it from
+   the description. If it cannot be published, deliver anyway and say why in
+   Evidence.
 
 ## CI
 
@@ -149,7 +153,7 @@ Run `ibni ci-wait --session "<sessionId>"` in the background and wait for it.
 - `green`: update the description's Evidence with CI's result; the run is
   done.
 - `failed`: fix the failed jobs from their log tails in a new commit, verify
-  and publish, then wait again; at most three rounds.
+  and publish (then the tour, when asked), and wait again; at most three rounds.
 - `none`: the repository has no CI configuration; done, and say so in
   Evidence.
 - `pending`: checks still running, or configured CI that registered none, at

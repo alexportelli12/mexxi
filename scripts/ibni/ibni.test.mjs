@@ -727,6 +727,11 @@ if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
   if [ -f "$merged" ]; then cat "$merged"; else echo "[]"; fi
   exit 0
 fi
+case "$*" in "api --method PUT "*/artifacts/*)
+  cat > "\${GH_STUB_DIR}/artifact.json"
+  echo '{"number":4,"name":"Visual tour"}'
+  exit 0;;
+esac
 if [ "$1" = "api" ]; then
   if [ -f "\${GH_STUB_DIR}/check-runs.json" ]; then cat "\${GH_STUB_DIR}/check-runs.json"; exit 0; fi
   echo "gh: check runs not configured" >&2
@@ -1205,6 +1210,113 @@ test("publish-media explains when the remote is not on a known forge", async (t)
   await writeFile(path.join(prepared.json.evidenceDir, "shot.png"), "png");
   const result = await lifecycle(fixture, fixture.control, "publish-media", { session: prepared.json.sessionId }, [2]);
   assert.match(result.stderr, /needs a GitHub or GitLab remote/);
+});
+
+// A published session with an open github.com pull request at its head.
+async function openPullRequest(t, slug) {
+  const fixture = await createFixture(t);
+  await commit(fixture.seed, "price.js", "const a = 1;\nconst total = price;\nconst z = 1;\n", "price");
+  await git(fixture.seed, "push", "--quiet", "origin", "trunk");
+  const prepared = await lifecycle(fixture, fixture.control, "prepare", { slug });
+  const session = prepared.json.sessionId;
+  const run = (operation, options = {}, codes = [0]) => lifecycle(fixture, fixture.control, operation, { session, ...options }, codes);
+  const push = async (filename, content) => {
+    const sha = await commit(prepared.json.worktreePath, filename, content, "change");
+    await verify(fixture, prepared);
+    const published = await run("publish");
+    assert.equal(published.json.published, true);
+    await setGhState(fixture.gh, 7, "OPEN");
+    await setGhHead(fixture.gh, 7, prepared.json.branch, sha);
+    return { sha, published };
+  };
+  const { sha } = await push("price.js", "const a = 1;\nconst total = price < 0 ? 0 : price;\nconst z = 1;\n");
+  const marked = await run("mark-pr", { url: "https://github.com/acme/widgets/pull/7" });
+  const writeTour = (body) => writeFile(path.join(prepared.json.evidenceDir, "tour.html"), body);
+  const sent = async () => JSON.parse(await readFile(path.join(fixture.gh, "artifact.json"), "utf8"));
+  return { fixture, prepared, run, push, sha, marked, writeTour, sent };
+}
+
+test("publish-tour puts the committed code and evidence images into one HTML artifact on the pull request", async (t) => {
+  const { fixture, prepared, run, sha, writeTour, sent } = await openPullRequest(t, "tour demo");
+  await writeFile(path.join(prepared.json.evidenceDir, "after.png"), "png");
+  // Uncommitted code must not reach the page: it is not what the pull request holds.
+  await writeFile(path.join(prepared.json.worktreePath, "price.js"), "uncommitted\n".repeat(3));
+  await writeTour('<h1>Prices</h1><img src="after.png" alt="Cart"><pre data-lines="price.js#L1-L2"></pre><pre data-lines="price.js#L2" data-at="before"></pre>');
+
+  const result = await run("publish-tour");
+  assert.equal(result.json.url, "https://github.com/acme/widgets/pull/7/artifacts/4");
+  assert.match(await readFile(path.join(fixture.gh, "calls"), "utf8"), /^api --method PUT repos\/acme\/widgets\/pulls\/7\/artifacts\/Visual%20tour --input -$/m);
+  const artifact = await sent();
+  assert.equal(artifact.type, "embedded_html");
+  assert.equal(artifact.commit_oid, sha);
+  assert.match(artifact.body, /<img src="data:image\/png;base64,cG5n" alt="Cart">/);
+  assert.match(artifact.body, /class="line "><i>1<\/i><b> <\/b>const a = 1;/, "an untouched line is not marked");
+  assert.match(artifact.body, /class="line add"><i>2<\/i><b>\+<\/b>const total = price &lt; 0 \? 0 : price;/);
+  assert.match(artifact.body, /class="line del"><i>2<\/i><b>-<\/b>const total = price;/);
+  assert.doesNotMatch(artifact.body, /uncommitted/);
+});
+
+test("publish-tour refuses a page GitHub's viewer would break, naming what to change", async (t) => {
+  const { fixture, prepared, run, writeTour } = await openPullRequest(t, "tour guard");
+  await writeFile(path.join(prepared.json.evidenceDir, "after.png"), "png");
+  await writeFile(path.join(fixture.root, "outside.png"), "png");
+  const refused = [
+    ["<script>x()</script>", /script or an event handler/],
+    ['<p onclick="x()">hi</p>', /script or an event handler/],
+    ['<a href="https://github.com/acme/widgets">code</a>', /has a link/],
+    ["<style>@import 'x.css';</style>", /from elsewhere/],
+    ["<html><body>hi</body></html>", /whole document/],
+    ['<img src="after.png">', /no alt text/],
+    ['<img src="../../outside.png" alt="x">', /outside evidenceDir/],
+    ['<pre data-lines="price.js#L2-L9"></pre>', /outside the file's 3 lines/],
+    ['<pre data-lines="missing.js#L1"></pre>', /not in the published commit/],
+    ['<pre data-lines="price.js#L1">const a = 2;</pre>', /not an empty <pre>/],
+    [`<p>ghp_${"a1".repeat(12)}</p>`, /secret \(GitHub token\)/],
+  ];
+  for (const [body, reason] of refused) {
+    await writeTour(body);
+    assert.match((await run("publish-tour", {}, [2])).stderr, reason, body);
+  }
+  assert.equal(await pathExists(path.join(fixture.gh, "artifact.json")), false, "nothing was sent");
+  // The same shapes in the forms the viewer supports.
+  await writeTour('<style>.a { fill: url(#g); }</style><a href="#b">down</a><p>token: the session id</p><img src="after.png" alt="Cart">');
+  assert.equal((await run("publish-tour")).json.published, true);
+});
+
+test("a later push asks for a fresh tour, and mark-pr asks for the first one", async (t) => {
+  const { run, push, marked, writeTour, sent } = await openPullRequest(t, "tour stale");
+  assert.match(marked.json.nextAction, /ibni publish-tour/);
+  await writeTour("<h1>Prices</h1>");
+  await run("publish-tour");
+  assert.equal((await run("mark-pr", { url: "https://github.com/acme/widgets/pull/7" })).json.nextAction, undefined);
+
+  const second = await push("more.js", "more\n");
+  assert.match(second.published.json.nextAction, /ibni publish-tour/);
+  await run("publish-tour");
+  assert.equal((await sent()).commit_oid, second.sha);
+  assert.equal((await run("publish")).json.nextAction, undefined);
+});
+
+test("publish-tour refuses when the pull request shows another commit", async (t) => {
+  const { fixture, prepared, run, writeTour } = await openPullRequest(t, "tour behind");
+  await writeTour("<h1>Prices</h1>");
+  await commit(prepared.json.worktreePath, "later.js", "later\n", "not pushed");
+  assert.match((await run("publish-tour", {}, [2])).stderr, /is not local HEAD/);
+  assert.equal(await pathExists(path.join(fixture.gh, "artifact.json")), false);
+});
+
+test("a stacked pull request's tour maps only its own files", async (t) => {
+  const { fixture, prepared, run, sha, push, writeTour, sent } = await openPullRequest(t, "tour stack");
+  await git(prepared.json.worktreePath, "push", "--quiet", "origin", `${sha}:refs/heads/lower`);
+  await push("upper.js", "upper\n");
+  await writeTour("<h1>Upper</h1>");
+  await run("publish-tour");
+  assert.match((await sent()).body, /<code>price\.js<\/code>/, "against the default branch both files are mapped");
+  await writeFile(path.join(fixture.gh, "7.base"), "lower");
+  await run("publish-tour");
+  const { body } = await sent();
+  assert.match(body, /<code>upper\.js<\/code>/);
+  assert.doesNotMatch(body, /price\.js/);
 });
 
 test("cleanup removes a removed workspace's media folder in one additive commit", async (t) => {
