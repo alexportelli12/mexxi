@@ -1,72 +1,108 @@
-/* The visual tour's one stylesheet. skills/commit-pr-writing/references/visual-tour.md lists its parts. */
+/* The visual tour's stylesheet. Colour says only what Git says about a part (new,
+   changed, removed); a selection is shown by contrast, so the two never compete. */
 :root {
   color-scheme: light dark;
-  --page: #ffffff; --panel: #f6f8fa; --line: #d1d9e0; --text: #1f2328; --muted: #59636e;
-  --add: #1a7f37; --add-bg: #dafbe1; --del: #cf222e; --del-bg: #ffebe9; --focus: #0969da; --focus-bg: #ddf4ff; --warn: #9a6700; --warn-bg: #fff8c5;
+  --page: #ffffff; --panel: #f6f8fa; --line: #d1d9e0; --wire: #818b98; --text: #1f2328; --muted: #59636e;
+  --add: #1a7f37; --add-bg: #dafbe1; --del: #cf222e; --del-bg: #ffebe9; --mod: #0969da; --mod-bg: #ddf4ff;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --page: #0d1117; --panel: #151b23; --line: #3d444d; --text: #f0f6fc; --muted: #9198a1;
-    --add: #3fb950; --add-bg: #12261e; --del: #f85149; --del-bg: #25171c; --focus: #4493f8; --focus-bg: #121d2f; --warn: #d29922; --warn-bg: #272115;
+    --page: #0d1117; --panel: #151b23; --line: #3d444d; --wire: #656c76; --text: #f0f6fc; --muted: #9198a1;
+    --add: #3fb950; --add-bg: #12261e; --del: #f85149; --del-bg: #25171c; --mod: #4493f8; --mod-bg: #121d2f;
   }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
 main { max-width: 1080px; margin: 0 auto; padding: 24px 16px 40px; }
+section, .files, footer { margin-top: 40px; }
 h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; text-wrap: balance; }
-h2 { font-size: 20px; line-height: 1.3; margin: 40px 0 12px; }
-h3 { font-size: 16px; margin: 0 0 4px; }
-p, ul, ol { margin: 0 0 12px; max-width: 75ch; }
+h2 { font-size: 20px; line-height: 1.3; margin: 0 0 8px; }
+h3 { font-size: 18px; line-height: 1.3; margin: 0 0 8px; }
+h4 { font-size: 14px; margin: 0 0 4px; color: var(--muted); }
+p { margin: 0 0 12px; max-width: 70ch; }
+ul, ol { margin: 0; padding: 0; list-style: none; }
 code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
 code { overflow-wrap: anywhere; }
-img, svg { max-width: 100%; height: auto; }
-.lead { font-size: 18px; }
-.muted, small, figcaption, footer { color: var(--muted); font-size: 14px; }
-footer { margin-top: 40px; }
+.lead { font-size: 18px; margin: 0; }
+.muted, small, figcaption { color: var(--muted); font-size: 14px; }
+.plus { color: var(--add); } .minus { color: var(--del); }
 
-/* A flow: boxes joined by arrows, wrapping to a column on a narrow frame. */
-.flow { display: flex; align-items: stretch; margin: 0 0 12px; }
-.box { flex: 1 1 0; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow-wrap: anywhere; }
-.box > strong, .box > small { display: block; }
-.flow > .box + .box { margin-left: 32px; position: relative; }
-.flow > .box + .box::before { content: "→"; position: absolute; left: -26px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 20px; }
-.new { border: 2px solid var(--add); background: var(--add-bg); }
-.changed { border: 2px solid var(--focus); background: var(--focus-bg); }
-.gone { border: 2px dashed var(--del); background: var(--del-bg); }
-.tag { display: inline-block; font-size: 12px; font-weight: 600; color: var(--muted); }
-.new > .tag { color: var(--add); } .changed > .tag { color: var(--focus); } .gone > .tag { color: var(--del); }
+table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+th, td { text-align: left; vertical-align: top; padding: 10px 16px 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
+thead th { padding-top: 0; color: var(--muted); font-size: 14px; }
+tbody th { font-weight: 600; } tbody td:nth-child(2) { color: var(--muted); }
 
-/* Two states side by side: panels, screenshots or excerpts. */
-.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 0 0 12px; }
-.pair figure { margin: 0; }
-.pair img { border: 1px solid var(--line); border-radius: 8px; }
-.note { padding: 12px; border-radius: 8px; background: var(--warn-bg); border: 1px solid var(--warn); max-width: 75ch; margin: 0 0 12px; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+figure { margin: 0; }
+img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
 
-table { border-collapse: collapse; width: 100%; margin: 0 0 12px; }
-th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
-thead th { color: var(--muted); font-size: 14px; }
-summary { cursor: pointer; }
+/* The map */
+.map { position: relative; margin: 16px 0 24px; }
+.map svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.map polyline { fill: none; stroke: var(--wire); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.map h3 { position: absolute; top: 0; margin: 0; font-size: 14px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.node { position: absolute; display: flex; flex-direction: column; justify-content: center; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer; overflow: hidden; line-height: 1.25; }
+.node strong { font-size: 15px; overflow-wrap: anywhere; } .node small { font-size: 13px; line-height: 1.3; }
+.status { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+.node.new { background: var(--add-bg); border-color: var(--add); } .new > .status, .status.new { color: var(--add); }
+.node.changed { background: var(--mod-bg); border-color: var(--mod); } .changed > .status, .status.changed { color: var(--mod); }
+.node.removed { background: var(--del-bg); border: 1px dashed var(--del); } .removed > .status, .status.removed { color: var(--del); }
+.node.outside { background: none; border-style: dashed; }
+.node:hover { border-color: var(--text); }
+.node:has(:checked) { outline: 3px solid var(--text); outline-offset: 1px; }
+/* The radio covers its label: in place for focus, never drawn. */
+.node input, .step input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.node:has(:focus-visible), .step:has(:focus-visible) { outline: 3px solid var(--mod); outline-offset: 3px; }
+.number { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--text); color: var(--page); font-size: 12px; line-height: 1; }
+.mark .number { position: absolute; transform: translate(-50%, -50%); box-shadow: 0 0 0 3px var(--page); }
+.arrow { position: absolute; border: 6px solid transparent; }
+.arrow.right { border-left: 9px solid var(--wire); border-right: 0; transform: translate(-100%, -50%); }
+.arrow.left { border-right: 9px solid var(--wire); border-left: 0; transform: translate(0, -50%); }
+.explorer:not(:has(#v-all:checked)) .map [data-on] { opacity: .22; }
+.explorer:not(:has(#v-all:checked)) .map polyline { stroke: var(--text); }
+.explorer:not(:has(#v-all:checked)) .arrow.right { border-left-color: var(--text); }
+.explorer:not(:has(#v-all:checked)) .arrow.left { border-right-color: var(--text); }
+@media (prefers-reduced-motion: no-preference) { .map [data-on] { transition: opacity .15s ease-out; } }
 
+/* The steps, and the one thing selected */
+.walk { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 24px; align-items: start; }
+.step, .jump { position: relative; display: flex; gap: 12px; align-items: center; min-height: 44px; padding: 6px 10px; border-radius: 8px; cursor: pointer; line-height: 1.3; }
+.step strong { font-weight: 500; } .step small { display: block; }
+.step:hover, .jump:hover { background: var(--panel); }
+.step:has(:checked) { background: var(--panel); box-shadow: inset 3px 0 0 var(--text); }
+.step:has(:checked) strong { font-weight: 700; }
+.detail { min-height: 260px; padding: 16px 20px; border: 1px solid var(--line); border-radius: 8px; }
+.panel { display: none; }
+.explorer:has(#v-all:checked) [data-panel="all"] { display: block; }
+.route label { cursor: pointer; font-weight: 600; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.traffic { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 8px; }
+.jump { margin-left: -10px; } .jump small { display: block; }
+.next { display: inline-flex; align-items: center; min-height: 44px; margin-top: 8px; padding: 8px 16px; border-radius: 8px; background: var(--text); color: var(--page); font-weight: 600; cursor: pointer; line-height: 1.3; }
+.next:hover { opacity: .85; }
+
+summary { cursor: pointer; min-height: 44px; padding: 10px 0; font-weight: 600; }
 .code { margin: 0 0 16px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .code figcaption { padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .code pre { margin: 0; padding: 8px 0; }
 /* Long lines wrap beside their number: a frame inside a page is a poor place to scroll sideways. */
-.line { display: grid; grid-template-columns: 44px 16px minmax(0, 1fr); padding-right: 12px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 20px; min-height: 20px; }
+.line { display: grid; grid-template-columns: 40px 16px minmax(0, 1fr); padding-right: 12px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 20px; min-height: 20px; }
 .line i { padding-right: 8px; text-align: right; color: var(--muted); font-style: normal; user-select: none; }
 .line b { font-weight: 400; }
 .line.add { background: var(--add-bg); } .line.del { background: var(--del-bg); }
-.add b, .plus { color: var(--add); } .del b, .minus { color: var(--del); }
+.add b { color: var(--add); } .del b { color: var(--del); }
 
-.map summary { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 110px; gap: 12px; align-items: center; padding: 6px 0; }
-.map .folder { overflow-wrap: anywhere; font-weight: 600; }
-.bar { display: flex; height: 12px; } .bar i { display: block; height: 100%; }
-.bar .add { background: var(--add); } .bar .del { background: var(--del); }
-.count { text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; }
-.map ul { font-size: 14px; max-width: none; }
+.files { border-top: 1px solid var(--line); padding-top: 8px; }
+.files h3 { font-size: 14px; margin: 12px 0 4px; } .files li { padding: 2px 0; }
+.count { font-size: 14px; font-weight: 400; font-variant-numeric: tabular-nums; margin-left: 8px; white-space: nowrap; }
 
-@media (max-width: 640px) {
-  .flow { flex-direction: column; }
-  .flow > .box + .box { margin: 32px 0 0; }
-  .flow > .box + .box::before { content: "↓"; left: 16px; top: -30px; transform: none; }
-  .pair { grid-template-columns: minmax(0, 1fr); }
+/* Too narrow for arrows: the parts stack under their stage, and the steps carry the order. */
+@media (max-width: 680px) {
+  .map { height: auto !important; }
+  .map svg, .mark { display: none; }
+  .stage { margin-bottom: 16px; } .map h3 { position: static; margin-bottom: 4px; }
+  .node { position: relative; width: auto !important; height: auto !important; min-height: 64px; inset: auto !important; margin-bottom: 8px; }
+  .walk, .pair { grid-template-columns: minmax(0, 1fr); }
+  thead { display: none; } table, tbody, tr, th, td { display: block; }
+  th, td { border: 0; padding: 0; } tr { padding: 12px 0; border-bottom: 1px solid var(--line); }
+  td::before { content: attr(data-label) ": "; font-weight: 600; }
 }

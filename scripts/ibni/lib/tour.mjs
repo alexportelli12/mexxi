@@ -1,51 +1,101 @@
-// Renders a pull request's visual tour (decision 0031): the agent writes the
-// page's body, and everything a reader would otherwise have to take on trust,
-// the code excerpts and the map of changed files, is read from Git here.
+// Renders a pull request's visual tour (decision 0031) from tour.json. The agent
+// supplies words and structure; the page's order, its size limits and everything
+// a reader would otherwise take on trust (the code, the line counts, whether a
+// part is new or changed) are decided here, from Git where they can be.
 //
 // GitHub shows an HTML artifact in a sandboxed frame that runs no <script>,
-// loads nothing from another host and follows no link. A page that breaks one of
-// those rules looks fine locally and broken on the pull request, so it is refused.
+// follows no link and loads nothing from another host, so the page uses none.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { SECRET_PATTERNS } from "../../lib/redact.mjs";
 import { WorkspaceError } from "./errors.mjs";
 import { cleanOutput, git } from "./git.mjs";
+import { renderMap } from "./tour-map.mjs";
 
 const STYLE = new URL("./tour.css", import.meta.url);
 // GitHub documents no limit; people have seen 503s, and artifacts that never
 // load, from about 4 MB.
 export const MAX_TOUR_BYTES = 3 * 1024 * 1024;
-export const MAX_EXCERPT_LINES = 40;
+// What one page may ask a reader to hold in mind. A change that needs more is
+// drawn at a coarser grain, not on a fuller map.
+export const LIMITS = { changes: 4, screens: 3, stages: 4, perStage: 4, components: 9, steps: 8, excerpts: 2, excerptLines: 24 };
 const IMAGE_TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
-
-const REFUSED = [
-  [/<!doctype|<\/?(?:html|head|body)\b/i, "is a whole document; write only what goes inside <body>, ibni adds the rest"],
-  [/<script\b|<[^>]+\son[a-z]+\s*=/i, "has a script or an event handler, which GitHub's viewer does not run reliably; use <details> or CSS"],
-  [/<(?:iframe|object|embed|video|audio|link|base|meta|form)\b/i, "has an element GitHub's viewer blocks (iframe, object, embed, video, audio, link, base, meta or form)"],
-  [/\bhref\s*=\s*["']?(?!["']?#)/i, "has a link, which GitHub's viewer blocks; show the code with <pre data-lines> or write the path as text"],
-  [/@import|url\(\s*["']?(?!["']?(?:#|data:))/i, "loads a style, font or image from elsewhere, which GitHub's viewer blocks"],
-];
 // These match ordinary words about code ("token: the session's id"), so they
 // suit redacting a log but not refusing prose.
 const LOOSE_SECRETS = new Set(["quoted secret-named field", "secret-named assignment", "long opaque token"]);
 
-const EXCERPT = /<pre\b[^>]*\bdata-lines\b[^>]*>\s*<\/pre>/gi;
-
 const escapeHtml = (text) => text.replace(/[&<>"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[character]);
-const attribute = (tag, name) => tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i"))?.slice(1).find((value) => value !== undefined);
+// Prose from tour.json: escaped, with `backticks` as code.
+const prose = (text) => escapeHtml(text).replace(/`([^`]+)`/g, "<code>$1</code>");
 
-function assertPublishable(body) {
-  if (!body.trim()) throw new WorkspaceError("the tour is empty");
-  for (const [pattern, reason] of REFUSED) {
-    const match = body.match(pattern);
-    if (match) throw new WorkspaceError(`the tour ${reason}`, `Found: ${match[0].slice(0, 80)}`);
+// Reads an object's fields against a shape of { field: reader }; a reader gets
+// the value and where it is, and throws what to fix.
+function shaped(value, where, shape) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new WorkspaceError(`${where} must be an object`);
+  const unknown = Object.keys(value).find((key) => !Object.hasOwn(shape, key));
+  if (unknown) throw new WorkspaceError(`${where} has an unknown field "${unknown}"; it takes ${Object.keys(shape).join(", ")}`);
+  return Object.fromEntries(Object.entries(shape).map(([key, read]) => [key, read(value[key], `${where}.${key}`)]));
+}
+const words = (limit) => (value, where) => {
+  if (typeof value !== "string" || !value.trim()) throw new WorkspaceError(`${where} must be text`);
+  if (value.length > limit) throw new WorkspaceError(`${where} has ${value.length} characters; keep it to ${limit}`);
+  return value.trim();
+};
+const list = (minimum, maximum, read) => (value, where) => {
+  if (!Array.isArray(value) || value.length < minimum || value.length > maximum) {
+    throw new WorkspaceError(`${where} must be a list of ${minimum} to ${maximum}`, "Draw a bigger change at a coarser grain rather than adding more.");
   }
-  // One ibni would not fill in shows the reader an empty block, or code the agent typed.
-  if ((body.match(/<[^>]+\bdata-lines\b/gi) ?? []).length !== (body.match(EXCERPT) ?? []).length) {
-    throw new WorkspaceError("an excerpt in the tour is not an empty <pre>", 'Write <pre data-lines="path/to/file.ts#L10-L24"></pre>; ibni fills it in.');
+  return value.map((item, index) => read(item, `${where}[${index}]`));
+};
+const optional = (read, fallback) => (value, where) => (value === undefined ? fallback : read(value, where));
+const object = (shape) => (value, where) => shaped(value, where, shape);
+
+const excerpts = optional(list(0, LIMITS.excerpts, words(300)), []);
+const picture = object({ image: words(200), alt: words(200) });
+const readTour = object({
+  title: words(90),
+  summary: words(240),
+  changes: optional(list(1, LIMITS.changes, object({ what: words(60), before: words(140), after: words(140) })), []),
+  screens: optional(list(1, LIMITS.screens, object({ caption: words(140), before: optional(picture, null), after: picture })), []),
+  stages: optional(list(2, LIMITS.stages, object({
+    name: words(28),
+    components: list(1, LIMITS.perStage, object({
+      id: (value, where) => {
+        if (typeof value !== "string" || !/^[a-z][a-z0-9-]*$/.test(value)) throw new WorkspaceError(`${where} must be lower-case letters, digits and hyphens`);
+        return value;
+      },
+      name: words(30), role: words(48), does: words(280), change: optional(words(280), null),
+      files: optional(list(1, 30, words(300)), []), lines: excerpts,
+    })),
+  })), []),
+  steps: optional(list(1, LIMITS.steps, object({ from: words(60), to: words(60), carries: words(48), says: words(280), lines: excerpts })), []),
+  watch: optional(words(280), null),
+});
+
+function parseTour(source) {
+  let value;
+  try {
+    value = JSON.parse(source);
+  } catch (error) {
+    throw new WorkspaceError("tour.json is not valid JSON", error.message);
   }
-  const secret = SECRET_PATTERNS.find(({ name, regex }) => !LOOSE_SECRETS.has(name) && body.search(regex) !== -1);
+  const secret = SECRET_PATTERNS.find(({ name, regex }) => !LOOSE_SECRETS.has(name) && source.search(regex) !== -1);
   if (secret) throw new WorkspaceError(`the tour holds what looks like a secret (${secret.name}); remove it`);
+  const tour = readTour(value, "tour");
+  const components = tour.stages.flatMap((stage) => stage.components);
+  if (!components.length && !tour.changes.length && !tour.screens.length) throw new WorkspaceError("the tour shows nothing: give it stages and steps, changes or screens");
+  if (Boolean(components.length) !== Boolean(tour.steps.length)) throw new WorkspaceError("a map needs both stages and steps");
+  if (components.length > LIMITS.components) throw new WorkspaceError(`the map has ${components.length} components; keep it to ${LIMITS.components}`, "Merge parts the reader need not tell apart.");
+  const ids = new Set(components.map(({ id }) => id));
+  if (ids.size !== components.length) throw new WorkspaceError("two components share an id");
+  for (const [index, { from, to }] of tour.steps.entries()) {
+    const missing = [from, to].find((id) => !ids.has(id));
+    if (missing) throw new WorkspaceError(`tour.steps[${index}] names "${missing}", which is no component's id`);
+    if (from === to) throw new WorkspaceError(`tour.steps[${index}] goes from "${from}" to itself; say what happens inside it in the component's "does"`);
+  }
+  const idle = components.find(({ id }) => !tour.steps.some(({ from, to }) => from === id || to === id));
+  if (idle) throw new WorkspaceError(`no step touches the component "${idle.id}"; remove it or add the step that reaches it`);
+  return tour;
 }
 
 // The files the pull request changes, with line counts; null counts are binary.
@@ -77,75 +127,81 @@ async function changedLines(root, { base, head, files }, file, before) {
   return lines;
 }
 
-async function excerpt(root, change, tag) {
-  const reference = attribute(tag, "data-lines");
-  const match = reference?.match(/^(.+)#L(\d+)(?:-L?(\d+))?$/);
-  if (!match) throw new WorkspaceError(`cannot read the excerpt ${reference ?? tag}`, 'Write <pre data-lines="path/to/file.ts#L10-L24"></pre>.');
-  const at = attribute(tag, "data-at") ?? "after";
-  if (!["before", "after"].includes(at)) throw new WorkspaceError(`data-at is "before" or "after", not "${at}"`);
-  const before = at === "before";
-  const [, file, first] = match;
+async function excerpt(root, change, reference) {
+  const match = reference.match(/^(before:)?(.+)#L(\d+)(?:-L?(\d+))?$/);
+  if (!match) throw new WorkspaceError(`cannot read the excerpt "${reference}"`, 'Write "path/to/file.ts#L10-L24", or "before:path/to/file.ts#L10-L24" for the old code.');
+  const [, before, file, first] = match;
   const start = Number(first);
-  const end = Number(match[3] ?? first);
+  const end = Number(match[4] ?? first);
   const shown = await git(root, ["show", `${before ? change.base : change.head}:${file}`], { allowedExitCodes: [0, 128] });
-  if (shown.code !== 0) throw new WorkspaceError(`the excerpt ${reference} names a file that is not in the ${before ? "base" : "published"} commit`);
+  if (shown.code !== 0) throw new WorkspaceError(`the excerpt "${reference}" names a file that is not in the ${before ? "base" : "published"} commit`);
   const lines = shown.stdout.replace(/\n$/, "").split("\n");
-  if (start < 1 || end < start || end > lines.length) throw new WorkspaceError(`the excerpt ${reference} is outside the file's ${lines.length} lines`);
-  if (end - start >= MAX_EXCERPT_LINES) throw new WorkspaceError(`the excerpt ${reference} is longer than ${MAX_EXCERPT_LINES} lines; show the part that matters`);
+  if (start < 1 || end < start || end > lines.length) throw new WorkspaceError(`the excerpt "${reference}" is outside the file's ${lines.length} lines`);
+  if (end - start >= LIMITS.excerptLines) throw new WorkspaceError(`the excerpt "${reference}" is longer than ${LIMITS.excerptLines} lines; show the part that matters`);
   const changed = await changedLines(root, change, file, before);
   const rows = lines.slice(start - 1, end).map((text, index) => {
     const number = start + index;
     const mark = changed.has(number) ? (before ? "del" : "add") : "";
-    return `<span class="line ${mark}"><i>${number}</i><b>${{ add: "+", del: "-" }[mark] ?? " "}</b>${escapeHtml(text)}</span>`;
+    return `<span class="line ${mark}"><i>${number}</i><b>${{ add: "+", del: "-" }[mark] ?? " "}</b><span>${escapeHtml(text)}</span></span>`;
   });
   return `<figure class="code"><figcaption>${escapeHtml(file)} · ${start === end ? `line ${start}` : `lines ${start}–${end}`}${before ? " · before" : ""}</figcaption><pre>${rows.join("")}</pre></figure>`;
 }
 
-async function image(tag, imageFile) {
-  const source = attribute(tag, "src");
-  if (!source) throw new WorkspaceError("an image in the tour has no src", tag.slice(0, 120));
-  if (!attribute(tag, "alt")?.trim()) throw new WorkspaceError(`the image ${source.slice(0, 80)} has no alt text; name the state and viewport it shows`);
-  if (source.startsWith("data:image/")) return tag;
+async function image({ image: source, alt }, imageFile) {
   const type = IMAGE_TYPES[path.extname(source).toLowerCase()];
   if (!type) throw new WorkspaceError(`the tour cannot show ${source}`, `Use a file in evidenceDir: ${Object.keys(IMAGE_TYPES).join(", ")}`);
-  const data = (await readFile(await imageFile(source))).toString("base64");
-  return tag.replace(/\ssrc\s*=\s*(?:"[^"]*"|'[^']*')/i, () => ` src="data:${type};base64,${data}"`);
+  return `<img src="data:${type};base64,${(await readFile(await imageFile(source))).toString("base64")}" alt="${escapeHtml(alt)}">`;
 }
 
-async function replaceEach(text, pattern, replacement) {
-  const results = [];
-  for (const [match] of text.matchAll(pattern)) results.push(await replacement(match));
-  return text.replace(pattern, () => results.shift());
+// Adds what Git says about a component's files: whether it is new, changed or
+// removed, and how many lines moved. A folder ends in "/". The agent cannot
+// set any of it, so the map's colours are facts.
+async function withStatus(root, { base, head, files }, component) {
+  if (!component.files.length) return { ...component, status: "outside", added: 0, removed: 0, changed: [] };
+  const matches = (file) => component.files.some((entry) => (entry.endsWith("/") ? file.startsWith(entry) : file === entry));
+  const [now, then] = await Promise.all([head, base].map(async (commit) => (await git(root, ["ls-tree", "-r", "-z", "--name-only", commit])).stdout.split("\0").filter(Boolean).filter(matches)));
+  const missing = component.files.find((entry) => ![...now, ...then].some((file) => (entry.endsWith("/") ? file.startsWith(entry) : file === entry)));
+  if (missing) throw new WorkspaceError(`the component "${component.id}" lists ${missing}, which is in neither commit`);
+  const changed = files.filter((file) => matches(file.path) || matches(file.from));
+  const status = !changed.length ? "same" : !now.length ? "removed" : !then.length && changed.every((file) => file.from === file.path) ? "new" : "changed";
+  return { ...component, status, added: sum(changed, "added"), removed: sum(changed, "removed"), changed };
 }
 
-function changeMap(files) {
-  const groups = new Map();
-  for (const file of files) {
-    const folder = file.path.split("/").slice(0, -1).slice(0, 2).join("/") || "(top level)";
-    if (!groups.has(folder)) groups.set(folder, []);
-    groups.get(folder).push(file);
-  }
-  const sum = (list, key) => list.reduce((total, file) => total + (file[key] ?? 0), 0);
-  const rows = [...groups].map(([folder, list]) => ({ folder, list, added: sum(list, "added"), removed: sum(list, "removed") }))
-    .sort((left, right) => right.added + right.removed - left.added - left.removed);
-  const largest = Math.max(1, ...rows.map((row) => row.added + row.removed));
-  const counts = ({ added, removed }) => (added === null ? "binary" : `<span class="plus">+${added}</span> <span class="minus">−${removed}</span>`);
-  const width = (value) => `style="width:${((100 * value) / largest).toFixed(1)}%"`;
-  return `<section class="map"><h2>Where the change is</h2>
-<p class="muted">${files.length} ${files.length === 1 ? "file" : "files"}, ${counts({ added: sum(files, "added"), removed: sum(files, "removed") })} lines. Open a folder for its files.</p>
-${rows.map((row) => `<details><summary><span class="folder">${escapeHtml(row.folder)}</span><span class="bar" aria-hidden="true"><i class="add" ${width(row.added)}></i><i class="del" ${width(row.removed)}></i></span><span class="count">${counts(row)}</span></summary><ul>${row.list.map((file) => `<li><code>${escapeHtml(file.path)}</code>${file.from === file.path ? "" : ` <span class="muted">was ${escapeHtml(file.from)}</span>`} ${counts(file)}</li>`).join("")}</ul></details>`).join("\n")}
-</section>`;
+const sum = (files, key) => files.reduce((total, file) => total + (file[key] ?? 0), 0);
+const counts = ({ added, removed }) => (added === null ? "binary" : `<span class="plus">+${added}</span> <span class="minus">−${removed}</span>`);
+
+// Every changed file, under the part of the map it belongs to, so the reader
+// can see what the map leaves out.
+function fileList(files, components) {
+  const mapped = new Set(components.flatMap((component) => component.changed));
+  const groups = [
+    ...components.filter((component) => component.changed.length).map((component) => [component.name, component.changed]),
+    [components.length ? "Not on the map" : "All files", files.filter((file) => !mapped.has(file))],
+  ].filter(([, group]) => group.length);
+  const item = (file) => `<li><code>${escapeHtml(file.path)}</code>${file.from === file.path ? "" : ` <span class="muted">was ${escapeHtml(file.from)}</span>`} <span class="count">${counts(file)}</span></li>`;
+  return `<details class="files"><summary>${files.length} ${files.length === 1 ? "file" : "files"} changed <span class="count">${counts({ added: sum(files, "added"), removed: sum(files, "removed") })}</span></summary>
+${groups.map(([name, group]) => `<h3>${prose(name)}</h3><ul>${group.map(item).join("")}</ul>`).join("\n")}</details>`;
 }
+
+const changeTable = (changes) => `<section><h2>What is different</h2><table><thead><tr><th scope="col"></th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody>
+${changes.map(({ what, before, after }) => `<tr><th scope="row">${prose(what)}</th><td data-label="Before">${prose(before)}</td><td data-label="After">${prose(after)}</td></tr>`).join("\n")}</tbody></table></section>`;
 
 // base and head are commits; imageFile resolves an image name to a path it
-// has checked. Returns one self-contained HTML page.
-export async function renderTour({ root, base, head, body, imageFile }) {
-  assertPublishable(body);
+// has checked. Returns one self-contained HTML page. Its order is fixed: the
+// outcome, what differs, how it works, what to watch, then the file list.
+export async function renderTour({ root, base, head, source, imageFile }) {
+  const tour = parseTour(source);
   const mergeBase = cleanOutput(await git(root, ["merge-base", base, head]));
   const files = await changedFiles(root, mergeBase, head);
   const change = { base: mergeBase, head, files };
-  let content = await replaceEach(body, /<img\b[^>]*>/gi, (tag) => image(tag, imageFile));
-  content = await replaceEach(content, EXCERPT, (tag) => excerpt(root, change, tag));
+
+  const stages = await Promise.all(tour.stages.map(async (stage) => ({ ...stage, components: await Promise.all(stage.components.map((component) => withStatus(root, change, component))) })));
+  const components = stages.flatMap((stage) => stage.components);
+  const references = [...components, ...tour.steps].flatMap(({ lines }) => lines);
+  const code = new Map(await Promise.all(references.map(async (reference) => [reference, await excerpt(root, change, reference)])));
+  const figure = async (shot, label) => `<figure>${await image(shot, imageFile)}<figcaption>${label}</figcaption></figure>`;
+  const screens = await Promise.all(tour.screens.map(async ({ caption, before, after }) => `<p>${prose(caption)}</p><div class="${before ? "pair" : "single"}">${before ? await figure(before, "Before") : ""}${await figure(after, before ? "After" : "Now")}</div>`));
+
   const page = `<!doctype html>
 <html lang="en">
 <head>
@@ -157,9 +213,13 @@ ${await readFile(STYLE, "utf8")}</style>
 </head>
 <body>
 <main>
-${content.trim()}
-${changeMap(files)}
-<footer class="muted">Describes commit ${head.slice(0, 7)}. Code excerpts and line counts are read from that commit; the explanations are the agent's.</footer>
+<header><h1>${prose(tour.title)}</h1><p class="lead">${prose(tour.summary)}</p></header>
+${tour.changes.length ? changeTable(tour.changes) : ""}
+${screens.length ? `<section><h2>What it looks like</h2>${screens.join("\n")}</section>` : ""}
+${components.length ? renderMap({ stages, steps: tour.steps, text: prose, code: (lines) => lines.map((reference) => code.get(reference)).join("") }) : ""}
+${tour.watch ? `<section class="watch"><h2>Worth a closer look</h2><p>${prose(tour.watch)}</p></section>` : ""}
+${fileList(files, components)}
+<footer class="muted">Commit ${head.slice(0, 7)}. The code, line counts and New or Changed labels come from Git; the explanations are the agent's.</footer>
 </main>
 </body>
 </html>

@@ -12,7 +12,7 @@ import { mediaFiles } from "./publish-media.mjs";
 // The artifact's name is its identity on the pull request: publishing under it
 // again adds a version instead of a second artifact.
 export const TOUR_NAME = "Visual tour";
-export const TOUR_FILE = "tour.html";
+export const TOUR_FILE = "tour.json";
 const PREVIEW_FILE = "tour-preview.html";
 
 export async function publishTour({ cwd = process.cwd(), sessionId, dryRun = false }) {
@@ -22,8 +22,8 @@ export async function publishTour({ cwd = process.cwd(), sessionId, dryRun = fal
     const { repository: { root }, metadata } = session;
     const evidenceDir = evidenceDirectoryFor(metadata.worktreePath);
     const source = path.join(evidenceDir, TOUR_FILE);
-    const body = await readFile(source, "utf8").catch(() => {
-      throw new WorkspaceError(`no tour to publish: ${source} is missing`, "Write the page's body there first; commit-pr-writing's references/visual-tour.md says how.");
+    const text = await readFile(source, "utf8").catch(() => {
+      throw new WorkspaceError(`no tour to publish: ${source} is missing`, "Write it first; commit-pr-writing's references/visual-tour.md says how.");
     });
     const headSha = cleanOutput(await git(root, ["rev-parse", "HEAD"]));
     let base = metadata.baseSha;
@@ -43,7 +43,7 @@ export async function publishTour({ cwd = process.cwd(), sessionId, dryRun = fal
       if (request.baseBranch && request.baseBranch !== metadata.defaultBranch) base = await fetchBranch(root, metadata.pushUrl, request.baseBranch);
     }
     const page = await renderTour({
-      root, base, head: headSha, body,
+      root, base, head: headSha, source: text,
       imageFile: async (name) => (await mediaFiles(evidenceDir, [name]))[0].absolute,
     });
     const previewPath = path.join(evidenceDir, PREVIEW_FILE);
