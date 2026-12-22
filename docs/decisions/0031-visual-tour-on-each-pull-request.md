@@ -18,7 +18,7 @@ The HTML viewer is strict, and most of its limits are known only from [the commu
 - **One HTML artifact per pull request, named "Visual tour".** The agent writes one for every github.com pull request, except where the title already explains the change. Publishing again adds a version to the same artifact.
 - **The agent writes the explanation; `ibni` supplies the facts.** `ibni publish-tour` reads each code excerpt and the map of changed files from the published commit. The agent names lines and never pastes code.
 - **`ibni` refuses what the viewer would break.** Scripts, links, outside resources and oversized pages fail with the fix, as do images without alt text and likely secrets.
-- **The lifecycle asks for it.** `ibni mark-pr` asks for the first tour, and `ibni publish` for a fresh one when a push outdates it. So a session outside `/wettaq` gets one too.
+- **The lifecycle asks for it.** `ibni mark-pr` asks for the first tour, and `ibni publish` for a fresh one when a push makes it out of date. So a session outside `/wettaq` gets one too.
 - **It never blocks delivery.** The preview can change or fail, and the description still stands on its own.
 - **It uses `gh api`, not the `gh-pr-artifact` extension.** `ibni` already needs `gh`, so there is nothing more to install.
 

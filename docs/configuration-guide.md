@@ -11,7 +11,7 @@ sources:
   - scripts/ibni/lib/lock.mjs
   - scripts/ibni/lib/scope.mjs
   - scripts/ibni/lib/caches.mjs
-reviewed: 2026-12-10
+reviewed: 2026-12-22
 ---
 
 # Configuration

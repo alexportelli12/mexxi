@@ -28,8 +28,8 @@ footer { margin-top: 40px; }
 .flow { display: flex; align-items: stretch; margin: 0 0 12px; }
 .box { flex: 1 1 0; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow-wrap: anywhere; }
 .box > strong, .box > small { display: block; }
-.box + .box { margin-left: 32px; position: relative; }
-.box + .box::before { content: "→"; position: absolute; left: -26px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 20px; }
+.flow > .box + .box { margin-left: 32px; position: relative; }
+.flow > .box + .box::before { content: "→"; position: absolute; left: -26px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 20px; }
 .new { border: 2px solid var(--add); background: var(--add-bg); }
 .changed { border: 2px solid var(--focus); background: var(--focus-bg); }
 .gone { border: 2px dashed var(--del); background: var(--del-bg); }
@@ -43,16 +43,17 @@ footer { margin-top: 40px; }
 .note { padding: 12px; border-radius: 8px; background: var(--warn-bg); border: 1px solid var(--warn); max-width: 75ch; margin: 0 0 12px; }
 
 table { border-collapse: collapse; width: 100%; margin: 0 0 12px; }
-th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
 thead th { color: var(--muted); font-size: 14px; }
 summary { cursor: pointer; }
 
 .code { margin: 0 0 16px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .code figcaption { padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-.code pre { margin: 0; padding: 8px 0; overflow-x: auto; }
-.line { display: block; width: max-content; min-width: 100%; padding-right: 12px; white-space: pre; line-height: 20px; min-height: 20px; }
-.line i { display: inline-block; width: 44px; padding-right: 8px; text-align: right; color: var(--muted); font-style: normal; user-select: none; }
-.line b { display: inline-block; width: 16px; font-weight: 400; }
+.code pre { margin: 0; padding: 8px 0; }
+/* Long lines wrap beside their number: a frame inside a page is a poor place to scroll sideways. */
+.line { display: grid; grid-template-columns: 44px 16px minmax(0, 1fr); padding-right: 12px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 20px; min-height: 20px; }
+.line i { padding-right: 8px; text-align: right; color: var(--muted); font-style: normal; user-select: none; }
+.line b { font-weight: 400; }
 .line.add { background: var(--add-bg); } .line.del { background: var(--del-bg); }
 .add b, .plus { color: var(--add); } .del b, .minus { color: var(--del); }
 
@@ -65,7 +66,7 @@ summary { cursor: pointer; }
 
 @media (max-width: 640px) {
   .flow { flex-direction: column; }
-  .box + .box { margin: 32px 0 0; }
-  .box + .box::before { content: "↓"; left: 16px; top: -30px; transform: none; }
+  .flow > .box + .box { margin: 32px 0 0; }
+  .flow > .box + .box::before { content: "↓"; left: 16px; top: -30px; transform: none; }
   .pair { grid-template-columns: minmax(0, 1fr); }
 }

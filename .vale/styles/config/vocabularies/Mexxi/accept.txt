@@ -88,3 +88,4 @@ rebases?
 retargets?
 formatters?
 compactions?
+[Aa]rtifacts?
