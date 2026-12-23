@@ -13,6 +13,8 @@ const NODE_HEIGHT = 104;
 const HEADING = 40;
 const TRACK = 16;
 const MIN_GAP = 16;
+// One line passing between two rows needs exactly this, so rows stay evenly spaced.
+const ROW_GAP = TRACK * 2;
 const GUTTERS = { 2: 240, 3: 130, 4: 90 };
 const STATUS_LABELS = { new: "New", changed: "Changed", removed: "Removed", same: "Unchanged", outside: "Outside" };
 
@@ -91,7 +93,7 @@ export function layoutMap(stages, steps) {
     height += NODE_HEIGHT;
     channels[row].forEach((edge, track) => { edge.channelY = height + TRACK * (track + 1); });
     const space = channels[row].length ? TRACK * (channels[row].length + 1) : 0;
-    height += row === rows - 1 ? space : Math.max(28, space);
+    height += row === rows - 1 ? space : Math.max(ROW_GAP, space);
   }
 
   for (const node of nodes.values()) {
