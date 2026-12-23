@@ -21,7 +21,7 @@ import { synchronizeWorkspace } from "./commands/sync.mjs";
 import { verifyWorkspace } from "./commands/verify.mjs";
 import { WorkspaceError } from "./lib/errors.mjs";
 import { MEDIA_EXTENSIONS } from "./lib/media.mjs";
-import { MAX_EXCERPT_LINES, MAX_TOUR_BYTES } from "./lib/tour.mjs";
+import { LIMITS, MAX_TOUR_BYTES } from "./lib/tour.mjs";
 import { recordStep } from "./lib/timings.mjs";
 
 export {
@@ -229,13 +229,16 @@ export const COMMANDS = {
     why: "A diff shows which lines changed, not what the change does, so the pull request carries a page that explains it in pictures.",
     details: [
       "Run after mark-pr, and again after each later publish. github.com pull requests only.",
-      "Reads tour.html from evidenceDir: the page's body, with no <html>, <head> or script. Wraps it in the shared",
-      "style, puts each <img> from evidenceDir inside the page, and ends it with a map of the changed files.",
-      '<pre data-lines="path#L10-L24"></pre> becomes those lines of the published commit, with the ones the pull',
-      'request added marked; data-at="before" reads them from the base instead and marks the ones it removed.',
-      `An excerpt has at most ${MAX_EXCERPT_LINES} lines and the page at most ${MAX_TOUR_BYTES / 1024 / 1024} MB.`,
-      "Refuses what GitHub's viewer blocks (scripts, links, anything loaded from another host), an image without",
-      "alt text, and what looks like a secret. Refuses when the pull request's head is not local HEAD.",
+      "Reads tour.json from evidenceDir: title, summary, changes, screens, stages, steps and watch, as",
+      "commit-pr-writing's references/visual-tour.md describes. Draws them as one page: what differs, a map whose",
+      "parts and numbered steps can be selected, and the changed files. Selecting needs no script, since GitHub's",
+      "viewer runs none.",
+      'A lines entry, "path#L10-L24", becomes those lines of the published commit with the ones the pull request',
+      'added marked; "before:path#L10-L24" reads the base instead and marks the ones it removed. Each component is',
+      "labelled New, Changed, Removed or Unchanged from what the pull request did to its files.",
+      `Limits: ${LIMITS.components} components in ${LIMITS.stages} stages, ${LIMITS.steps} steps, ${LIMITS.excerptLines} lines an excerpt, ${MAX_TOUR_BYTES / 1024 / 1024} MB.`,
+      "Refuses a tour over a limit or that contradicts itself, an image without alt text, and what looks like",
+      "a secret. Refuses when the pull request's head is not local HEAD.",
       "Publishing again adds a version to the same artifact. Prints url and previewPath, the finished page on disk.",
       "--dry-run true only writes previewPath, and works before the pull request exists.",
       SESSION_LOOKUP,

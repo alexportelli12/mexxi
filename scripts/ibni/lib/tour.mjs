@@ -64,7 +64,7 @@ const readTour = object({
         if (typeof value !== "string" || !/^[a-z][a-z0-9-]*$/.test(value)) throw new WorkspaceError(`${where} must be lower-case letters, digits and hyphens`);
         return value;
       },
-      name: words(30), role: words(48), does: words(280), change: optional(words(280), null),
+      name: words(30), role: words(40), does: words(280), change: optional(words(280), null),
       files: optional(list(1, 30, words(300)), []), lines: excerpts,
     })),
   })), []),
@@ -183,7 +183,7 @@ function fileList(files, components) {
 ${groups.map(([name, group]) => `<h3>${prose(name)}</h3><ul>${group.map(item).join("")}</ul>`).join("\n")}</details>`;
 }
 
-const changeTable = (changes) => `<section><h2>What is different</h2><table><thead><tr><th scope="col"></th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody>
+const changeTable = (changes) => `<section><h2>What is different</h2><table><thead><tr><td></td><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody>
 ${changes.map(({ what, before, after }) => `<tr><th scope="row">${prose(what)}</th><td data-label="Before">${prose(before)}</td><td data-label="After">${prose(after)}</td></tr>`).join("\n")}</tbody></table></section>`;
 
 // base and head are commits; imageFile resolves an image name to a path it

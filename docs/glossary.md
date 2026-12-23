@@ -141,7 +141,7 @@ The repository's own pass/fail command for "does it work?": `npm run verify`, or
 
 ## visual tour
 
-A page on a GitHub pull request's Artifacts tab that explains the change in pictures, with code excerpts taken from the commit. It lets you understand a change without reading the diff. See [Reviewing a mexxi pull request](reviewing-a-pull-request.md#the-visual-tour).
+A page on a GitHub pull request's Artifacts tab with a map of the parts a change involves and how data moves between them. Code excerpts come from the commit. It lets you understand a change without reading the diff. See [Reviewing a mexxi pull request](reviewing-a-pull-request.md#the-visual-tour).
 
 ## workspace
 

@@ -1,84 +1,103 @@
 # Visual Tour
 
-One HTML page on the pull request's **Artifacts** tab that shows a reader who
-will not open the diff what the change does and how it works. The description
-answers "should I merge?"; the tour answers "what is this code?". Never repeat
-the merge call, evidence or decisions there.
+One page on the pull request's **Artifacts** tab that shows a reader who will not
+open the diff what the change does and how it works. The description answers
+"should I merge?"; the tour answers "what is this code?". Never repeat the merge
+call, evidence or decisions there.
 
 Write one for every github.com pull request, unless its title already explains
 the change: a typo, a version bump, a one-place fix with no new behaviour.
 Then skip it and say nothing.
 
-## Choose The Picture First
+You write `tour.json`; `ibni publish-tour` draws the page. The reader meets it
+from the outside in: the outcome, what differs, a map they can select parts of,
+one part or step at a time, and code only when they ask for it.
 
-Ask what the reader would get wrong from the description alone, and draw that.
-The form follows the change:
+## Find The Flow First
 
-| Change | Lead with |
-| --- | --- |
-| Behaviour or a rule | Before and after: the same input, both outcomes |
-| Bug fix | The path from cause to symptom, and where the fix cuts it |
-| New feature or flow | The steps from the trigger to the result, new parts marked |
-| Architecture or refactor | The parts and who calls whom, before and after |
-| API, schema or config | A table of what a caller sends and gets, with one real example |
-| UI | Before and after screenshots of the same state, then what drives them |
-| Performance | The measured numbers, before and after, with how they were measured |
+Before writing, answer: what sets this code off, what does it pass along, and
+where does it end up? That is the map: **components** are who does the work,
+**steps** are what one hands to the next. Then cut until it is easy to hold in
+mind:
 
-## Shape
+- **Five to seven components, four to six steps.** The tool refuses more than
+  nine and eight. Merge parts the reader need not tell apart; a component is a
+  responsibility, never automatically a file or a class.
+- **One path.** Draw the main flow, or the failing one for a bug fix. Mention
+  other branches in a component's `does`.
+- **Two to four stages**, left to right in the direction the data moves, named for
+  who owns them: `Browser`, `API`, `Database`. Put a component where most of its
+  arrows run forwards.
+- **Include unchanged neighbours** that the change makes no sense without, such
+  as its caller or its store. Leave out everything else.
 
-1. `<h1>` naming the outcome, and one `.lead` sentence for someone new to this
-   code.
-2. The main picture, readable without the text around it.
-3. Two to five stops in the order the code runs. Each is a heading that states
-   what this part does, a sentence or two on why, and usually one excerpt.
-4. When it applies, one `.note` on the part most likely to be wrong or
-   surprising.
+Skip `stages` and `steps` when nothing flows, such as a change to copy or styles,
+and use `changes` or `screens` alone.
 
-`ibni` adds the map of changed files; do not write one. Aim for a three-minute
-read: leave out tests, renames and plumbing unless they are the point. Use plain
-words, and explain a project term the first time. Draw only what the final diff
-does; an arrow for a call that does not exist is worse than no diagram.
+## The File
 
-## Write The Body
+Write `tour.json` in `evidenceDir`. Text is plain, with `backticks` for code.
 
-Write `tour.html` in `evidenceDir`: only what goes inside `<body>`. GitHub's
-viewer runs no scripts, follows no links and loads nothing from other hosts;
-`ibni` refuses all three. `<details>`, inline `<svg>` and CSS work.
-
-- **Code:** `<pre data-lines="src/price.ts#L10-L24"></pre>`, left empty. `ibni`
-  fills in those lines from the commit and marks the ones the pull request
-  added. `data-at="before"` shows the old code. Never paste code by hand.
-- **Images:** `<img src="after-cart-mobile.png" alt="Cart at 390px, discount applied">`,
-  a file in `evidenceDir`, checked for private data like any published media.
-- **Flow:** `.flow` holds two to five `.box` elements and draws the arrows. Mark
-  each with `.new`, `.changed` or `.gone` and a `.tag` that says so in words.
-- **Side by side:** `.pair` holds two elements, for screenshots, excerpts or
-  panels.
-- **Else:** a plain table, or inline SVG when the shape is not a line. SVG uses
-  the page's colours, such as `var(--text)`, `var(--line)` and `var(--focus)`,
-  so it reads in light and dark.
-
-```html
-<h1>Discounts can no longer make a price negative</h1>
-<p class="lead">A discount larger than the price now gives a free item instead of a refund.</p>
-<div class="flow">
-  <div class="box"><strong>Cart</strong><small>€10 item, €15 off</small></div>
-  <div class="box changed"><span class="tag">Changed</span><strong>applyDiscount</strong><small>stops at zero</small></div>
-  <div class="box"><strong>Total</strong><small>€0, was −€5</small></div>
-</div>
-<h2>The price stops at zero</h2>
-<p>Every total passes through this one function, so checkout and invoices agree.</p>
-<pre data-lines="src/price.ts#L10-L24"></pre>
+```json
+{
+  "title": "Discounts can no longer make a price negative",
+  "summary": "A discount larger than the price now gives a free item, not a refund.",
+  "changes": [
+    { "what": "€15 off a €10 item", "before": "The shop owes €5", "after": "The item is free" }
+  ],
+  "stages": [
+    { "name": "Browser", "components": [
+      { "id": "cart", "name": "Cart", "role": "Shows the total",
+        "does": "Lists the items and asks the server for one total.", "files": ["src/cart/"] }
+    ] },
+    { "name": "Server", "components": [
+      { "id": "price", "name": "Price rule", "role": "Applies the discount",
+        "does": "Turns a price and a discount into what the customer pays. Checkout and invoices both use it.",
+        "change": "It stops at zero.",
+        "files": ["src/price.ts"], "lines": ["before:src/price.ts#L10-L12", "src/price.ts#L10-L14"] }
+    ] }
+  ],
+  "steps": [
+    { "from": "cart", "to": "price", "carries": "€10 item, €15 off", "says": "The cart sends prices and discounts, never a total of its own." },
+    { "from": "price", "to": "cart", "carries": "€0 to pay", "says": "The answer used to be −€5." }
+  ],
+  "watch": "Refunds already issued are not corrected."
+}
 ```
+
+- **`title`, `summary`:** the outcome, for someone new to this code.
+- **`changes`:** up to four rows a user or caller would notice. Real values beat
+  descriptions.
+- **`screens`:** for UI, up to three of `{ "caption", "before", "after" }`, each
+  picture `{ "image": "after-cart-mobile.png", "alt": "Cart at 390px, free item" }`
+  from `evidenceDir`, checked for private data like any published media. Leave
+  out `before` for something new.
+- **`files`:** what a component is made of; a folder ends in `/`. `ibni` uses it to
+  label the component New, Changed, Removed or Unchanged and to count its
+  lines. Leave it out only for something outside the repository.
+- **`carries`:** the thing handed over, as a noun, with a real example value
+  where one fits: "Order #42, unpaid", not "calls the service".
+- **`says`:** why the step happens or what could surprise, never the arrow in words.
+- **`lines`:** up to two excerpts on a component or step, of at most 24 lines,
+  where the code is the explanation. `before:` shows the old code. Most
+  components need none.
+- **`watch`:** the one thing most likely to be wrong or surprising, if any.
+
+Use plain words and explain a project term the first time. Leave out tests,
+renames and plumbing; the page lists every changed file, and which are not on
+the map. Draw only what the final diff does: a step that does not happen is worse
+than no map.
 
 ## Publish
 
 1. `ibni publish-tour --session "<sessionId>" --dry-run true` writes the finished
-   page to `previewPath`. With a browser to hand, look at it once at about
-   1000px wide; fix anything cut off or overlapping.
-2. After `ibni mark-pr`, run it without `--dry-run`. Then put the printed `url`
+   page to `previewPath`. It refuses what is over a limit and says so: merge or cut,
+   rather than squeezing words in.
+2. Read the page as its reader, in a browser when one is to hand. Follow the
+   steps without opening any code: do they alone explain the change?
+3. After `ibni mark-pr`, run it without `--dry-run`. Then put the printed `url`
    in the description, as the skill's template shows.
-3. After every later push, `ibni publish` asks for a fresh tour. Correct what the
+4. After every later push, `ibni publish` asks for a fresh tour. Correct what the
    push made wrong, including line numbers, and publish again.
 
 A tour that cannot be published never blocks delivery: retry once, then deliver

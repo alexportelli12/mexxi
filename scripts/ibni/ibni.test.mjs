@@ -12,6 +12,7 @@ import { loadConfig } from "../lib/config.mjs";
 import { COMMANDS } from "./ibni.mjs";
 import { MEDIA_EXTENSIONS } from "./lib/media.mjs";
 import { parseLsofListeners, parseSsListeners } from "./lib/ports.mjs";
+import { layoutMap } from "./lib/tour-map.mjs";
 import { scopedSpawn } from "./lib/scope.mjs";
 
 const cli = fileURLToPath(new URL("./ibni.mjs", import.meta.url));
@@ -1231,17 +1232,31 @@ async function openPullRequest(t, slug) {
   };
   const { sha } = await push("price.js", "const a = 1;\nconst total = price < 0 ? 0 : price;\nconst z = 1;\n");
   const marked = await run("mark-pr", { url: "https://github.com/acme/widgets/pull/7" });
-  const writeTour = (body) => writeFile(path.join(prepared.json.evidenceDir, "tour.html"), body);
+  const writeTour = (body) => writeFile(path.join(prepared.json.evidenceDir, "tour.json"), body);
   const sent = async () => JSON.parse(await readFile(path.join(fixture.gh, "artifact.json"), "utf8"));
   return { fixture, prepared, run, push, sha, marked, writeTour, sent };
 }
 
-test("publish-tour puts the committed code and evidence images into one HTML artifact on the pull request", async (t) => {
+// The smallest tour with a map: one component in the repository, one outside it.
+const tourWith = (changes = {}, component = {}) => JSON.stringify({
+  title: "Prices", summary: "Prices stop at zero.",
+  stages: [
+    { name: "Shop", components: [{ id: "price", name: "Price", role: "Sets the total", does: "Works out the total.", files: ["price.js"], ...component }] },
+    { name: "Elsewhere", components: [{ id: "bank", name: "Bank", role: "Takes the money", does: "Charges the total." }] },
+  ],
+  steps: [{ from: "price", to: "bank", carries: "The total", says: "The price passes on." }],
+  ...changes,
+});
+
+test("publish-tour puts the committed code, evidence images and Git's own labels on the pull request", async (t) => {
   const { fixture, prepared, run, sha, writeTour, sent } = await openPullRequest(t, "tour demo");
   await writeFile(path.join(prepared.json.evidenceDir, "after.png"), "png");
   // Uncommitted code must not reach the page: it is not what the pull request holds.
   await writeFile(path.join(prepared.json.worktreePath, "price.js"), "uncommitted\n".repeat(3));
-  await writeTour('<h1>Prices</h1><img src="after.png" alt="Cart"><pre data-lines="price.js#L1-L2"></pre><pre data-lines="price.js#L2" data-at="before"></pre>');
+  await writeTour(tourWith(
+    { summary: "Never `<0`.", screens: [{ caption: "The cart", after: { image: "after.png", alt: "Cart" } }] },
+    { lines: ["price.js#L1-L2", "before:price.js#L2"] },
+  ));
 
   const result = await run("publish-tour");
   assert.equal(result.json.url, "https://github.com/acme/widgets/pull/7/artifacts/4");
@@ -1249,44 +1264,94 @@ test("publish-tour puts the committed code and evidence images into one HTML art
   const artifact = await sent();
   assert.equal(artifact.type, "embedded_html");
   assert.equal(artifact.commit_oid, sha);
+  assert.match(artifact.body, /<code>&lt;0<\/code>/, "the agent's words are escaped");
   assert.match(artifact.body, /<img src="data:image\/png;base64,cG5n" alt="Cart">/);
-  assert.match(artifact.body, /class="line "><i>1<\/i><b> <\/b>const a = 1;/, "an untouched line is not marked");
-  assert.match(artifact.body, /class="line add"><i>2<\/i><b>\+<\/b>const total = price &lt; 0 \? 0 : price;/);
-  assert.match(artifact.body, /class="line del"><i>2<\/i><b>-<\/b>const total = price;/);
+  assert.match(artifact.body, /class="line "><i>1<\/i><b> <\/b><span>const a = 1;/, "an untouched line is not marked");
+  assert.match(artifact.body, /class="line add"><i>2<\/i><b>\+<\/b><span>const total = price &lt; 0 \? 0 : price;/);
+  assert.match(artifact.body, /class="line del"><i>2<\/i><b>-<\/b><span>const total = price;/);
   assert.doesNotMatch(artifact.body, /uncommitted/);
 });
 
-test("publish-tour refuses a page GitHub's viewer would break, naming what to change", async (t) => {
+test("a tour's parts are labelled from what the pull request did to their files", async (t) => {
+  const { run, push, writeTour, sent } = await openPullRequest(t, "tour labels");
+  await push("added.js", "added\n");
+  const label = async (files) => {
+    await writeTour(tourWith({}, { files }));
+    await run("publish-tour");
+    return (await sent()).body.match(/<label class="node (\w+)" data-on="c-price/)[1];
+  };
+  assert.equal(await label(["price.js"]), "changed");
+  assert.equal(await label(["added.js"]), "new");
+  assert.equal(await label(["price.js", "added.js"]), "changed", "a new file in an existing part is a change to it");
+  assert.equal(await label(["README.md"]), "same");
+  assert.equal(await label(undefined), "outside");
+});
+
+test("publish-tour refuses a tour that is wrong or too much to take in, naming what to change", async (t) => {
   const { fixture, prepared, run, writeTour } = await openPullRequest(t, "tour guard");
-  await writeFile(path.join(prepared.json.evidenceDir, "after.png"), "png");
   await writeFile(path.join(fixture.root, "outside.png"), "png");
+  const step = { from: "price", to: "bank", carries: "x", says: "x" };
   const refused = [
-    ["<script>x()</script>", /script or an event handler/],
-    ['<p onclick="x()">hi</p>', /script or an event handler/],
-    ['<a href="https://github.com/acme/widgets">code</a>', /has a link/],
-    ["<style>@import 'x.css';</style>", /from elsewhere/],
-    ["<html><body>hi</body></html>", /whole document/],
-    ['<img src="after.png">', /no alt text/],
-    ['<img src="../../outside.png" alt="x">', /outside evidenceDir/],
-    ['<pre data-lines="price.js#L2-L9"></pre>', /outside the file's 3 lines/],
-    ['<pre data-lines="missing.js#L1"></pre>', /not in the published commit/],
-    ['<pre data-lines="price.js#L1">const a = 2;</pre>', /not an empty <pre>/],
-    [`<p>ghp_${"a1".repeat(12)}</p>`, /secret \(GitHub token\)/],
+    ["{", /not valid JSON/],
+    [tourWith({ titel: "x" }), /unknown field "titel"/],
+    [tourWith({ summary: "x".repeat(241) }), /keep it to 240/],
+    [tourWith({ steps: Array(9).fill(step) }), /tour\.steps must be a list of 1 to 8/],
+    [tourWith({ steps: [{ ...step, to: "shop" }] }), /"shop", which is no component's id/],
+    [tourWith({ steps: [{ ...step, to: "price" }] }), /to itself/],
+    [tourWith({ stages: undefined, changes: [{ what: "x", before: "x", after: "x" }] }), /both stages and steps/],
+    [JSON.stringify({ title: "x", summary: "x" }), /shows nothing/],
+    [tourWith({ screens: [{ caption: "x", after: { image: "../../outside.png", alt: "x" } }] }), /outside evidenceDir/],
+    [tourWith({ screens: [{ caption: "x", after: { image: "after.png" } }] }), /alt must be text/],
+    [tourWith({}, { files: ["prices.js"] }), /in neither commit/],
+    [tourWith({}, { lines: ["price.js#L2-L9"] }), /outside the file's 3 lines/],
+    [tourWith({}, { lines: ["added.js#L1"] }), /not in the published commit/],
+    [tourWith({ summary: `ghp_${"a1".repeat(12)}` }), /secret \(GitHub token\)/],
   ];
-  for (const [body, reason] of refused) {
-    await writeTour(body);
-    assert.match((await run("publish-tour", {}, [2])).stderr, reason, body);
+  for (const [source, reason] of refused) {
+    await writeTour(source);
+    assert.match((await run("publish-tour", {}, [2])).stderr, reason);
   }
+  const lonely = JSON.parse(tourWith());
+  lonely.stages[1].components.push({ id: "idle", name: "Idle", role: "x", does: "x" });
+  await writeTour(JSON.stringify(lonely));
+  assert.match((await run("publish-tour", {}, [2])).stderr, /no step touches the component "idle"/);
   assert.equal(await pathExists(path.join(fixture.gh, "artifact.json")), false, "nothing was sent");
-  // The same shapes in the forms the viewer supports.
-  await writeTour('<style>.a { fill: url(#g); }</style><a href="#b">down</a><p>token: the session id</p><img src="after.png" alt="Cart">');
+  // Words about secrets are not secrets.
+  await writeTour(tourWith({ summary: "token: the session id" }));
   assert.equal((await run("publish-tour")).json.published, true);
+});
+
+test("the tour's map never draws a step through a part it does not touch", () => {
+  // Every pair of parts at once, in both directions, on maps of each width.
+  for (const sizes of [[2, 2], [3, 1, 2], [1, 3, 2], [2, 1, 3, 2], [4, 1, 1, 3]]) {
+    const stages = sizes.map((size, column) => ({ components: Array.from({ length: size }, (_, row) => ({ id: `${column}-${row}` })) }));
+    const ids = stages.flatMap((stage) => stage.components.map(({ id }) => id));
+    const steps = ids.flatMap((from) => ids.filter((to) => to !== from).map((to) => ({ from, to })));
+    const { nodes, routes, height } = layoutMap(stages, steps);
+    routes.forEach(({ points }, index) => {
+      const { from, to } = steps[index];
+      const onSide = ([x, y], id) => {
+        const box = nodes.get(id);
+        return [box.x, box.x + box.width].some((side) => Math.abs(side - x) < 0.01) && y > box.y && y < box.y + box.height;
+      };
+      assert.ok(onSide(points[0], from) && onSide(points.at(-1), to), `${from} to ${to} joins its two parts`);
+      points.slice(1).forEach(([x2, y2], segment) => {
+        const [x1, y1] = points[segment];
+        assert.ok(Math.max(y1, y2) <= height, `${from} to ${to} stays on the map`);
+        for (const [id, box] of nodes) {
+          const through = Math.max(x1, x2) > box.x + 0.01 && Math.min(x1, x2) < box.x + box.width - 0.01
+            && Math.max(y1, y2) > box.y && Math.min(y1, y2) < box.y + box.height;
+          assert.ok(!through, `${from} to ${to} passes through ${id}`);
+        }
+      });
+    });
+  }
 });
 
 test("a later push asks for a fresh tour, and mark-pr asks for the first one", async (t) => {
   const { run, push, marked, writeTour, sent } = await openPullRequest(t, "tour stale");
   assert.match(marked.json.nextAction, /ibni publish-tour/);
-  await writeTour("<h1>Prices</h1>");
+  await writeTour(tourWith());
   await run("publish-tour");
   assert.equal((await run("mark-pr", { url: "https://github.com/acme/widgets/pull/7" })).json.nextAction, undefined);
 
@@ -1299,7 +1364,7 @@ test("a later push asks for a fresh tour, and mark-pr asks for the first one", a
 
 test("publish-tour refuses when the pull request shows another commit", async (t) => {
   const { fixture, prepared, run, writeTour } = await openPullRequest(t, "tour behind");
-  await writeTour("<h1>Prices</h1>");
+  await writeTour(tourWith());
   await commit(prepared.json.worktreePath, "later.js", "later\n", "not pushed");
   assert.match((await run("publish-tour", {}, [2])).stderr, /is not local HEAD/);
   assert.equal(await pathExists(path.join(fixture.gh, "artifact.json")), false);
@@ -1309,7 +1374,7 @@ test("a stacked pull request's tour maps only its own files", async (t) => {
   const { fixture, prepared, run, sha, push, writeTour, sent } = await openPullRequest(t, "tour stack");
   await git(prepared.json.worktreePath, "push", "--quiet", "origin", `${sha}:refs/heads/lower`);
   await push("upper.js", "upper\n");
-  await writeTour("<h1>Upper</h1>");
+  await writeTour(JSON.stringify({ title: "Upper", summary: "Upper.", changes: [{ what: "x", before: "x", after: "x" }] }));
   await run("publish-tour");
   assert.match((await sent()).body, /<code>price\.js<\/code>/, "against the default branch both files are mapped");
   await writeFile(path.join(fixture.gh, "7.base"), "lower");

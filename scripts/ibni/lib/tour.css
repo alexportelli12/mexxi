@@ -22,7 +22,7 @@ h4 { font-size: 14px; margin: 0 0 4px; color: var(--muted); }
 p { margin: 0 0 12px; max-width: 70ch; }
 ul, ol { margin: 0; padding: 0; list-style: none; }
 code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
-code { overflow-wrap: anywhere; }
+code { font-size: .92em; overflow-wrap: anywhere; }
 .lead { font-size: 18px; margin: 0; }
 .muted, small, figcaption { color: var(--muted); font-size: 14px; }
 .plus { color: var(--add); } .minus { color: var(--del); }
@@ -30,7 +30,7 @@ code { overflow-wrap: anywhere; }
 table { border-collapse: collapse; width: 100%; table-layout: fixed; }
 th, td { text-align: left; vertical-align: top; padding: 10px 16px 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
 thead th { padding-top: 0; color: var(--muted); font-size: 14px; }
-tbody th { font-weight: 600; } tbody td:nth-child(2) { color: var(--muted); }
+thead td { width: 28%; } tbody th { font-weight: 600; } tbody td:nth-child(2) { color: var(--muted); }
 
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 figure { margin: 0; }
@@ -58,7 +58,7 @@ img { display: block; max-width: 100%; height: auto; border: 1px solid var(--lin
 .arrow { position: absolute; border: 6px solid transparent; }
 .arrow.right { border-left: 9px solid var(--wire); border-right: 0; transform: translate(-100%, -50%); }
 .arrow.left { border-right: 9px solid var(--wire); border-left: 0; transform: translate(0, -50%); }
-.explorer:not(:has(#v-all:checked)) .map [data-on] { opacity: .22; }
+.explorer:not(:has(#v-all:checked)) .map [data-on] { opacity: .38; }
 .explorer:not(:has(#v-all:checked)) .map polyline { stroke: var(--text); }
 .explorer:not(:has(#v-all:checked)) .arrow.right { border-left-color: var(--text); }
 .explorer:not(:has(#v-all:checked)) .arrow.left { border-right-color: var(--text); }
@@ -72,12 +72,13 @@ img { display: block; max-width: 100%; height: auto; border: 1px solid var(--lin
 .step:has(:checked) { background: var(--panel); box-shadow: inset 3px 0 0 var(--text); }
 .step:has(:checked) strong { font-weight: 700; }
 .detail { min-height: 260px; padding: 16px 20px; border: 1px solid var(--line); border-radius: 8px; }
-.panel { display: none; }
-.explorer:has(#v-all:checked) [data-panel="all"] { display: block; }
+/* The next button keeps its place from step to step, so the walk is one repeated click. */
+.panel { display: none; flex-direction: column; min-height: 226px; }
+.explorer:has(#v-all:checked) [data-panel="all"] { display: flex; }
 .route label { cursor: pointer; font-weight: 600; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
 .traffic { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 8px; }
 .jump { margin-left: -10px; } .jump small { display: block; }
-.next { display: inline-flex; align-items: center; min-height: 44px; margin-top: 8px; padding: 8px 16px; border-radius: 8px; background: var(--text); color: var(--page); font-weight: 600; cursor: pointer; line-height: 1.3; }
+.next { display: inline-flex; align-items: center; align-self: flex-start; min-height: 44px; margin-top: auto; padding: 8px 16px; border-radius: 8px; background: var(--text); color: var(--page); font-weight: 600; cursor: pointer; line-height: 1.3; }
 .next:hover { opacity: .85; }
 
 summary { cursor: pointer; min-height: 44px; padding: 10px 0; font-weight: 600; }
@@ -94,6 +95,9 @@ summary { cursor: pointer; min-height: 44px; padding: 10px 0; font-weight: 600; 
 .files { border-top: 1px solid var(--line); padding-top: 8px; }
 .files h3 { font-size: 14px; margin: 12px 0 4px; } .files li { padding: 2px 0; }
 .count { font-size: 14px; font-weight: 400; font-variant-numeric: tabular-nums; margin-left: 8px; white-space: nowrap; }
+
+/* Narrow boxes keep the name; what a part is for is one selection away. */
+@media (min-width: 681px) and (max-width: 860px) { .node small { display: none; } }
 
 /* Too narrow for arrows: the parts stack under their stage, and the steps carry the order. */
 @media (max-width: 680px) {

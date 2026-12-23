@@ -5,7 +5,8 @@ sources:
   - skills/test-design/SKILL.md
   - commands/wettaq.md
   - scripts/ibni/lib/tour.mjs
-reviewed: 2026-12-22
+  - scripts/ibni/lib/tour-map.mjs
+reviewed: 2026-12-23
 ---
 
 # Reviewing a mexxi pull request
@@ -53,11 +54,11 @@ The line also names what did not run and why, such as no browser check for a cha
 
 ## The visual tour
 
-The first screen helps you decide; the tour helps you understand. It is one page on the pull request's **Artifacts** tab, with a picture of what changed and a few stops through the code in the order it runs. A map at the end shows where the changed lines are. A change its title already explains, such as a typo, has no tour.
+The first screen helps you decide; the tour helps you understand. It is one page on the pull request's **Artifacts** tab, with a map of the parts involved and the numbered steps between them. Follow the numbers to see how data moves. Select a part or a step, and the map lights up only what it touches and explains it. Code stays folded until you ask for it. A change its title already explains, such as a typo, has no tour.
 
 Pull request artifacts are a GitHub preview, so turn them on once: open your profile menu, choose **Feature preview**, then enable **Pull Request Artifacts**. GitHub opens a tour as source code, so press **Preview** to see the page.
 
-`ibni` copies the code excerpts and line counts from the commit the page names, so those are exact. The explanations around them are the agent's own words. Links don't work inside the page, because GitHub blocks them. After a new push, the agent publishes a fresh version.
+`ibni` reads the code, the line counts and the New or Changed labels from the commit the page names, so those are exact. The explanations around them are the agent's own words. Links don't work inside the page, because GitHub blocks them. After a new push, the agent publishes a fresh version.
 
 ## Below the first screen
 

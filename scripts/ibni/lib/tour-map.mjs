@@ -9,7 +9,7 @@
 // with its frame. Every line is horizontal or vertical, which survives that
 // uneven scaling; arrowheads and numbers are HTML placed on top for the same reason.
 const WIDTH = 1000;
-const NODE_HEIGHT = 92;
+const NODE_HEIGHT = 104;
 const HEADING = 36;
 const TRACK = 16;
 const GUTTERS = { 2: 240, 3: 130, 4: 90 };
@@ -33,6 +33,19 @@ function untangle(segments) {
     }
   }
   return order;
+}
+
+// Where a step's number goes: on its own line, as far as it can be from where
+// another line crosses, since a number on a crossing could belong to either.
+function numberPosition(points, others) {
+  const [[startX, startY], [endX, endY]] = points.length === 6 ? [points[2], points[3]] : [points[1], points[2]];
+  const lines = others.flatMap((route) => route.points.slice(1).map((point, index) => [route.points[index], point]));
+  const clearance = ([x, y]) => Math.min(...lines.map(([from, to]) => {
+    if (startX === endX) return within(x, [from[0], to[0]]) && from[1] === to[1] ? Math.abs(y - from[1]) : Infinity;
+    return within(y, [from[1], to[1]]) && from[0] === to[0] ? Math.abs(x - from[0]) : Infinity;
+  }), 16);
+  const spots = [0.5, 0.3, 0.7, 0.15, 0.85].map((share) => [startX + (endX - startX) * share, startY + (endY - startY) * share]);
+  return spots.reduce((best, spot) => (clearance(spot) > clearance(best) ? spot : best));
 }
 
 // Places every component and routes every step. Returns nodes by id with their
@@ -112,9 +125,9 @@ export function layoutMap(stages, steps) {
     const middle = edge.far
       ? [[edge.exitX, edge.exitY], [edge.exitX, edge.channelY], [edge.enterX, edge.channelY], [edge.enterX, edge.enterY]]
       : [[edge.exitX, edge.exitY], [edge.exitX, edge.enterY]];
-    const badge = edge.far ? [(edge.exitX + edge.enterX) / 2, edge.channelY] : [edge.exitX, (edge.exitY + edge.enterY) / 2];
-    return { points: [start, ...middle, end], badge, arrow: edge.enter === "right" ? "left" : "right" };
+    return { points: [start, ...middle, end], arrow: edge.enter === "right" ? "left" : "right" };
   });
+  routes.forEach((route, index) => { route.badge = numberPosition(route.points, routes.filter((_, other) => other !== index)); });
   return { nodes, routes, height };
 }
 
@@ -157,7 +170,7 @@ ${lines(step.lines)}
 ${index + 1 < steps.length ? `<label class="next" for="v-${viewOf.step(index + 1)}">Next: ${text(steps[index + 1].carries)}</label>` : `<label class="next" for="v-all">Back to the whole picture</label>`}</div>`;
 
   return `<style>
-${views.map((view) => `.explorer:has(#v-${view}:checked) .map [data-on~="${view}"]{opacity:1}.explorer:has(#v-${view}:checked) [data-panel="${view}"]{display:block}`).join("\n")}
+${views.map((view) => `.explorer:has(#v-${view}:checked) .map [data-on~="${view}"]{opacity:1}.explorer:has(#v-${view}:checked) [data-panel="${view}"]{display:flex}`).join("\n")}
 </style>
 <section class="explorer" aria-labelledby="map-title">
 <h2 id="map-title">How the parts work together</h2>

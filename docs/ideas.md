@@ -68,7 +68,7 @@ Checking is now the slow part, not writing. A pull request you have to reverse-e
 
 The description opens with about 120 words. They say what changed for the user and give a [merge call](glossary.md#merge-call): is it safe to merge, and how easy is it to undo? Then come the decisions only you can make, and the evidence.
 
-On GitHub, a [visual tour](glossary.md#visual-tour) shows how the change works: a picture, a few stops through the code and a map of what changed. [Decision 0031](decisions/0031-visual-tour-on-each-pull-request.md)
+On GitHub, a [visual tour](glossary.md#visual-tour) shows how the change works: a map of its parts that you can explore, with the data flow numbered step by step. [Decision 0031](decisions/0031-visual-tour-on-each-pull-request.md)
 
 Most people can review the pull request in about a minute. [Reviewing a mexxi pull request](reviewing-a-pull-request.md) walks through it.
 

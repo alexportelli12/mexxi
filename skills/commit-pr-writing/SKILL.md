@@ -104,7 +104,7 @@ review disagreement the run stopped fixing.>
 ## Visual Tour
 
 A github.com pull request also carries a visual tour: one page on its Artifacts
-tab that explains the code in pictures. Read
+tab with a map of the parts and the data flow. Read
 [`references/visual-tour.md`](references/visual-tour.md) for when to skip it and
 how to write it; `ibni publish-tour` publishes it. Its URL exists only once the
 pull request does, so add the link line with `gh pr edit` afterwards, as a
