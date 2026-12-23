@@ -1287,6 +1287,21 @@ test("a tour's parts are labelled from what the pull request did to their files"
   assert.equal(await label(undefined), "outside");
 });
 
+test("a tour's line counts keep tests apart and own up to what the map leaves out", async (t) => {
+  const { prepared, run, push, writeTour, sent } = await openPullRequest(t, "tour counts");
+  await mkdir(path.join(prepared.json.worktreePath, "shop"));
+  await push("shop/till.js", "one\ntwo\n");
+  await push("shop/till.test.js", "one\ntwo\nthree\n");
+  await push("elsewhere.js", "one\ntwo\nthree\nfour\n");
+  await writeTour(tourWith({}, { files: ["price.js", "shop/"] }));
+  await run("publish-tour");
+  const { body } = await sent();
+  const count = (pattern) => body.match(new RegExp(`${pattern}.*?<span class="plus">\\+(\\d+)</span>`))?.[1];
+  assert.equal(count('class="node changed" data-on="c-price'), "3", "one line in price.js and two in till.js, without till.test.js");
+  assert.equal(count("<span>Not on the map</span>"), "4");
+  assert.equal(count("<span>Tests</span>"), "3");
+});
+
 test("publish-tour refuses a tour that is wrong or too much to take in, naming what to change", async (t) => {
   const { fixture, prepared, run, writeTour } = await openPullRequest(t, "tour guard");
   await writeFile(path.join(fixture.root, "outside.png"), "png");

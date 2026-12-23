@@ -169,10 +169,17 @@ export function renderMap({ stages, steps, elsewhere, text, code }) {
   const views = [...steps.map((_, index) => viewOf.step(index)), ...[...components.keys()].map(viewOf.component)];
   const lines = (list) => (list.length ? `<details class="peek"><summary>Show the code</summary>${code(list)}</details>` : "");
 
+  // How much work each part took, drawn on the part: the longest bar is the part
+  // with the most changed lines, and each bar splits into added and removed.
+  const heaviest = Math.max(...[...components.values()].map(({ added, removed }) => added + removed));
+  const weight = ({ added, removed }) => (added + removed
+    ? `<i class="weight" style="width:${Math.max(3, ((added + removed) / heaviest) * 100).toFixed(1)}%;--added:${((added / (added + removed)) * 100).toFixed(1)}%"></i>` : "");
+  const status = (component) => `${STATUS_LABELS[component.status]}${component.added + component.removed ? ` <span class="count">${lineCounts(component)}</span>` : ""}`;
+
   const node = (component) => {
     const { x, y, width, height: nodeHeight } = nodes.get(component.id);
     const view = viewOf.component(component.id);
-    return `<label class="node ${component.status}" data-on="${componentViews(component.id).join(" ")}" style="left:${percent(x)};top:${y}px;width:${percent(width)};height:${nodeHeight}px">${radio(view)}<strong>${text(component.name)}</strong><small>${text(component.role)}</small><span class="status">${STATUS_LABELS[component.status]}</span></label>`;
+    return `<label class="node ${component.status}" data-on="${componentViews(component.id).join(" ")}" style="left:${percent(x)};top:${y}px;width:${percent(width)};height:${nodeHeight}px">${radio(view)}<strong>${text(component.name)}</strong><small>${text(component.role)}</small><span class="status">${status(component)}</span>${weight(component)}</label>`;
   };
   const stepLink = (step, index, other) => `<li><label class="jump" for="v-${viewOf.step(index)}"><b class="number">${index + 1}</b><span>${text(step.carries)} <small>${other}</small></span></label></li>`;
   const traffic = (title, key, other, word, id) => {
@@ -180,41 +187,58 @@ export function renderMap({ stages, steps, elsewhere, text, code }) {
     return items.length ? `<div><h4>${title}</h4><ul class="jumps">${items.join("")}</ul></div>` : "";
   };
   const componentPanel = (component) => `<div class="panel" data-panel="${viewOf.component(component.id)}">
-<h3>${text(component.name)}</h3><p class="status">${STATUS_LABELS[component.status]}${component.added + component.removed ? `, ${lineCounts(component)} lines` : ""}</p><p>${text(component.does)}</p>
+<h3>${text(component.name)}</h3><p class="status">${status(component)}</p><p>${text(component.does)}</p>
 ${component.change ? `<p class="change"><strong>What changed:</strong> ${text(component.change)}</p>` : ""}
 <div class="traffic">${traffic("Gets", "to", "from", "from", component.id)}${traffic("Sends", "from", "to", "to", component.id)}</div>
 ${lines(component.lines)}</div>`;
-  // Where the work went, and how much of it the map leaves out: without that a
-  // map of a small part of the change reads as the whole of it.
-  const touched = [...components.values()].filter(({ added, removed }) => added + removed);
-  const overview = `<h3>Where the change is</h3><ul class="parts">${touched.map((component) => `<li><label class="jump" for="v-${viewOf.component(component.id)}"><span>${text(component.name)}</span><span class="count">${lineCounts(component)}</span></label></li>`).join("")}${elsewhere.map((group) => `<li class="muted"><span>${group.name}</span><span class="count">${lineCounts(group)}</span></li>`).join("")}</ul>`;
+  // How much of the change the map draws: without that, a map of a small part
+  // of the change reads as the whole of it. Each group has its own fill, so the
+  // bar does not lean on colour.
+  const mapped = [...new Set([...components.values()].flatMap((component) => component.changed))];
+  const total = (files, key) => files.reduce((count, file) => count + (file[key] ?? 0), 0);
+  const groups = [
+    { name: "On the map", fill: "on", files: mapped, added: total(mapped, "added"), removed: total(mapped, "removed") },
+    ...elsewhere.map((group) => ({ ...group, fill: group.name === "Tests" ? "tests" : "off" })),
+  ].filter((group) => group.files.length);
+  const moved = (group) => group.added + group.removed;
+  const all = groups.reduce((count, group) => count + moved(group), 0);
+  const overview = `<p>${groups[0]?.fill === "on" ? `The map draws ${thousands(moved(groups[0]))} of the ${thousands(all)} lines this pull request adds or removes.` : "None of the parts on the map changed."}</p>
+${groups.length > 1 ? `<div class="share" aria-hidden="true">${groups.map((group) => `<i class="${group.fill}" style="flex-grow:${moved(group)}"></i>`).join("")}</div>` : ""}
+<ul class="cover">${groups.map((group) => `<li><i class="${group.fill}"></i><span>${group.name}</span><small>${thousands(group.files.length)} ${group.files.length === 1 ? "file" : "files"}</small><span class="count">${lineCounts(group)}</span></li>`).join("")}</ul>`;
+  // The steps are a row of numbers with the button that walks them at its end.
+  // A label focuses its radio, and the browser scrolls to a focused control it
+  // cannot see: kept in one row, the button's target is always beside it, so the
+  // page holds still and the walk is one repeated click in one place.
+  const next = (view, target, label) => `<label class="next" data-panel="${view}" for="v-${target}">${label}</label>`;
   const stepPanel = (step, index) => `<div class="panel" data-panel="${viewOf.step(index)}">
-<h3><b class="number">${index + 1}</b><span>${text(step.carries)}</span></h3><p class="route"><label for="v-${viewOf.component(step.from)}">${name(step.from)}</label> <span aria-label="to">→</span> <label for="v-${viewOf.component(step.to)}">${name(step.to)}</label></p>
+<h3><b class="number">${index + 1}</b><span>${text(step.carries)}</span></h3>
+<p class="route"><label for="v-${viewOf.component(step.from)}">${name(step.from)}</label> <span aria-label="to">→</span> <label for="v-${viewOf.component(step.to)}">${name(step.to)}</label></p>
 <p>${text(step.says)}</p>
-${lines(step.lines)}
-${index + 1 < steps.length ? `<label class="next" for="v-${viewOf.step(index + 1)}"><span>Next: ${text(steps[index + 1].carries)}</span></label>` : `<label class="next" for="v-all">Back to the overview</label>`}</div>`;
+${lines(step.lines)}</div>`;
 
   return `<style>
 ${views.map((view) => `.explorer:has(#v-${view}:checked) .map [data-on~="${view}"]{--dim:1;--wire:var(--route);--weight:3;--tag:var(--amber);--numeral:var(--on-amber)}.explorer:has(#v-${view}:checked) [data-panel="${view}"]{display:flex}`).join("\n")}
 </style>
 <section class="explorer" aria-labelledby="map-title">
 <h2 id="map-title">How it works</h2>
-<p class="muted">Follow the numbers, or select a part to see what reaches it and what it sends on.</p>
+<p class="muted">Follow the numbers, or select a part to see what reaches it and what it sends on. The longer the bar on a part, the more lines changed there.</p>
 <div class="map" style="height:${height}px">
+${stages.map((stage) => `<div class="stage"><i class="lane" style="left:${percent(nodes.get(stage.components[0].id).x)};width:${percent(nodes.get(stage.components[0].id).width)}"></i><h3 style="left:${percent(nodes.get(stage.components[0].id).x)};width:${percent(nodes.get(stage.components[0].id).width)}">${text(stage.name)}</h3>${stage.components.map(node).join("\n")}</div>`).join("\n")}
 <svg viewBox="0 0 ${WIDTH} ${height}" preserveAspectRatio="none" aria-hidden="true">${routes.map(({ points }, index) => `<polyline data-on="${stepViews(steps[index], index).join(" ")}" points="${points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")}"/>`).join("")}</svg>
-${stages.map((stage) => `<div class="stage"><h3 style="left:${percent(nodes.get(stage.components[0].id).x)};width:${percent(nodes.get(stage.components[0].id).width)}">${text(stage.name)}</h3>${stage.components.map(node).join("\n")}</div>`).join("\n")}
 ${routes.map(({ points, badge, arrow }, index) => `<span class="mark" data-on="${stepViews(steps[index], index).join(" ")}" aria-hidden="true"><i class="arrow ${arrow}" style="left:${percent(points.at(-1)[0])};top:${points.at(-1)[1].toFixed(1)}px"></i><b class="number" style="left:${percent(badge[0])};top:${badge[1].toFixed(1)}px">${index + 1}</b></span>`).join("\n")}
 </div>
 <div class="walk">
 <ol class="steps">
-<li><label class="step">${radio("all", true)}<span><strong>Overview</strong></span></label></li>
-${steps.map((step, index) => `<li><label class="step">${radio(viewOf.step(index))}<b class="number">${index + 1}</b><span><strong>${text(step.carries)}</strong><small>${name(step.from)} → ${name(step.to)}</small></span></label></li>`).join("\n")}
+<li><label class="step whole">${radio("all", true)}<b class="number">The whole map</b></label></li>
+${steps.map((step, index) => `<li><label class="step" title="${text(step.carries).replace(/<[^>]+>/g, "")}">${radio(viewOf.step(index))}<b class="number">${index + 1}</b><span class="unseen">${text(step.carries)}</span></label></li>`).join("\n")}
 </ol>
+${next("all", viewOf.step(0), "Walk the steps")}
+${steps.map((_, index) => (index + 1 < steps.length ? next(viewOf.step(index), viewOf.step(index + 1), "Next step") : next(viewOf.step(index), "all", "Back to the whole map"))).join("\n")}
+</div>
 <div class="detail" aria-live="polite">
-<div class="panel" data-panel="all">${overview}<label class="next" for="v-${viewOf.step(0)}"><span>Start: ${text(steps[0].carries)}</span></label></div>
+<div class="panel" data-panel="all"><div><h3>The steps</h3><ol class="story">${steps.map((step, index) => stepLink(step, index, `${name(step.from)} → ${name(step.to)}`)).join("")}</ol></div><div><h3>What the map covers</h3>${overview}</div></div>
 ${steps.map(stepPanel).join("\n")}
 ${[...components.values()].map(componentPanel).join("\n")}
-</div>
 </div>
 </section>`;
 }
