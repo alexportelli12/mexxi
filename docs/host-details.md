@@ -7,7 +7,7 @@ sources:
   - scripts/lib/host-hooks.mjs
   - scripts/hooks/guard-rules.mjs
   - config.schema.json
-reviewed: 2026-12-10
+reviewed: 2026-12-23
 ---
 
 # Host details

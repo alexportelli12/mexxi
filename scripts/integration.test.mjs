@@ -1361,11 +1361,17 @@ async function haresHome(t, hares) {
   await configure(home, { hares });
   await registerPlaywright(home);
   const stub = systemctlStub();
-  const options = { home, checkout, hookDirectory: path.join(home, "git-hooks"), systemctl: stub.systemctl, platform: "linux", nodePath: "/opt/node/bin/node", searchPath: "/home/someone/.local/bin:/usr/bin" };
+  const options = { home, checkout, hookDirectory: path.join(home, "git-hooks"), systemctl: stub.systemctl, platform: "linux", nodePath: "/opt/node/bin/node", searchPath: `${path.join(home, ".local/bin")}:/usr/bin` };
   return { home, options, stub, reconfigure: (next) => configure(home, { hares: next }) };
 }
 
 const withService = { enabled: true, service: { systemdUserUnit: true } };
+/** A stand-in command in `directory`: executable, never run. */
+async function placeCommand(directory, name) {
+  await mkdir(directory, { recursive: true });
+  await writeFile(path.join(directory, name), "#!/bin/sh\n", { mode: 0o755 });
+}
+
 const unitFile = (home, name) => path.join(home, ".config/systemd/user", name);
 const stateFile = (home) => path.join(home, ".local/share/mexxi/state/hares-units.json");
 
@@ -1394,7 +1400,7 @@ test("enabling the service writes the recorded server unit and starts it through
   const service = await readFile(unitFile(home, "hares.service"), "utf8");
   assert.ok(service.startsWith("# Managed by mexxi's installer. Edits are overwritten.\n"));
   assert.match(service, new RegExp(`^ExecStart=${"/opt/node/bin/node".replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} ${haresLinkTarget.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} serve$`, "m"));
-  for (const line of ["Restart=on-failure", "RestartSec=5", "NoNewPrivileges=yes", "LockPersonality=yes", "UMask=0077", "Environment=NODE_ENV=production", 'Environment="PATH=/opt/node/bin:/home/someone/.local/bin:/usr/bin"']) {
+  for (const line of ["Restart=on-failure", "RestartSec=5", "NoNewPrivileges=yes", "LockPersonality=yes", "UMask=0077", "Environment=NODE_ENV=production", `Environment="PATH=/opt/node/bin:${path.join(home, ".local/bin")}:/usr/bin:/usr/local/bin:/bin"`]) {
     assert.match(service, new RegExp(`^${line}$`, "m"), line);
   }
   // hares reads your sessions with your own access, as you do.
@@ -1483,12 +1489,38 @@ test("--check reports a unit that was edited or deleted by hand, and the next in
   assert.deepEqual(stub.calls, [["daemon-reload"], ["enable", "--now", "hares.service"]]);
 });
 
+// Break caught: the unit copying the whole PATH of whichever shell installed it, so a `git pull` in an agent
+// session (the post-merge hook) wrote that session's own directories into the unit and restarted hares.
+test("installing from an agent session leaves the unit a terminal installed alone", async (t) => {
+  const { home, options, stub } = await haresHome(t, withService);
+  const bin = path.join(home, ".local/bin");
+  const opencodeBin = path.join(home, ".opencode/bin");
+  const sessionShims = path.join(home, ".claude/rm-guard/29c2834b");
+  await placeCommand(bin, "claude");
+  await placeCommand(opencodeBin, "opencode");
+  await placeCommand(sessionShims, "rm");
+  const terminal = { ...options, searchPath: [bin, opencodeBin, "/usr/local/bin", "/usr/bin", "/bin", "/usr/games"].join(":") };
+  const agentSession = { ...options, searchPath: [sessionShims, path.join(home, "google-cloud-sdk/bin"), bin, opencodeBin, "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin"].join(":") };
+
+  await install(terminal);
+  const installed = await readFile(unitFile(home, "hares.service"), "utf8");
+  stub.calls.length = 0;
+  await install(agentSession);
+  assert.deepEqual(stub.calls, [], "the unit is the same, so hares keeps running");
+  assert.equal(await readFile(unitFile(home, "hares.service"), "utf8"), installed);
+  await install({ ...terminal, check: true });
+  // Every directory holding a command hares runs is there, so staying the same did not cost it one.
+  assert.ok(installed.includes(`Environment="PATH=/opt/node/bin:${bin}:${opencodeBin}:/usr/local/bin:/usr/bin:/bin"\n`), installed);
+});
+
 test("a unit that changed is restarted after the reload, and --dry-run shows it", async (t) => {
-  const { options, stub } = await haresHome(t, withService);
+  const { home, options, stub } = await haresHome(t, withService);
   await install(options);
   stub.calls.length = 0;
-  // A new PATH changes the service, so it is restarted.
-  const moved = { ...options, searchPath: "/home/someone/.local/bin:/usr/local/bin:/usr/bin" };
+  // A command hares runs that is now found elsewhere changes the service's PATH, so it is restarted.
+  const newDirectory = path.join(home, "tools/bin");
+  await placeCommand(newDirectory, "gh");
+  const moved = { ...options, searchPath: `${newDirectory}:${options.searchPath}` };
   const dryRun = await install({ ...moved, dryRun: true });
   assert.deepEqual(dryRun.hares.commands, ["systemctl --user daemon-reload", "systemctl --user enable --now hares.service", "systemctl --user restart hares.service"]);
   assert.deepEqual(stub.calls, []);
@@ -1499,16 +1531,25 @@ test("a unit that changed is restarted after the reload, and --dry-run shows it"
   assert.deepEqual(stub.calls, [], "nothing changed, so nothing restarts");
 });
 
-test("the units' PATH starts with node's directory and leaves out relative and per-session entries", () => {
+test("the units' PATH starts with node's directory and leaves out relative and per-session entries", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "mexxi-path-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const [bin, runtime, gitCore, tools] = ["home/.local/bin", "run/user/1000", "git-core", "tools"].map((name) => path.join(root, name));
+  const shellNode = path.join(runtime, "fnm_multishells/42_1/bin");
+  // fnm's per-shell link and git's exec path both hold commands hares runs, and still stay out.
+  await placeCommand(shellNode, "codex");
+  await placeCommand(gitCore, "git");
+  await placeCommand(tools, "gh");
   assert.equal(
     serviceSearchPath({
-      searchPath: "/usr/lib/git-core:/run/user/1000/fnm_multishells/42_1/bin:/home/a/.local/bin:.::bin:/usr/bin:/home/a/.local/bin",
-      nodePath: "/home/a/.local/share/fnm/node-versions/v24.15.0/installation/bin/node",
-      transient: ["/run/user/1000", "/usr/lib/git-core", undefined],
+      searchPath: `${gitCore}:${shellNode}:${bin}:.::bin:${tools}/:/usr/bin:${bin}`,
+      nodePath: "/opt/node/bin/node",
+      bin,
+      transient: [runtime, gitCore, undefined],
     }),
-    "/home/a/.local/share/fnm/node-versions/v24.15.0/installation/bin:/home/a/.local/bin:/usr/bin",
+    `/opt/node/bin:${bin}:${tools}:/usr/bin:/usr/local/bin:/bin`,
   );
-  assert.equal(serviceSearchPath({ searchPath: undefined, nodePath: "/usr/bin/node" }), "/usr/bin");
+  assert.equal(serviceSearchPath({ searchPath: undefined, nodePath: "/usr/bin/node", bin }), "/usr/bin:/usr/local/bin:/bin");
 });
 
 test("the PATH line is quoted and escaped for systemd's Environment=", () => {
