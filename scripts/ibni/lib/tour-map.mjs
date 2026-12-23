@@ -10,7 +10,7 @@
 // uneven scaling; arrowheads and numbers are HTML placed on top for the same reason.
 const WIDTH = 1000;
 const NODE_HEIGHT = 104;
-const HEADING = 36;
+const HEADING = 40;
 const TRACK = 16;
 const GUTTERS = { 2: 240, 3: 130, 4: 90 };
 const STATUS_LABELS = { new: "New", changed: "Changed", removed: "Removed", same: "Unchanged", outside: "Outside" };
@@ -175,9 +175,9 @@ ${views.map((view) => `.explorer:has(#v-${view}:checked) .map [data-on~="${view}
 <section class="explorer" aria-labelledby="map-title">
 <h2 id="map-title">How the parts work together</h2>
 <p class="muted">Follow the numbers. Select any part or step to see only what it touches.</p>
-<div class="map" style="height:${height}px;--columns:${stages.length}">
+<div class="map" style="height:${height}px">
 <svg viewBox="0 0 ${WIDTH} ${height}" preserveAspectRatio="none" aria-hidden="true">${routes.map(({ points }, index) => `<polyline data-on="${stepViews(steps[index], index).join(" ")}" points="${points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")}"/>`).join("")}</svg>
-${stages.map((stage, column) => `<div class="stage"><h3 style="left:${percent(nodes.get(stage.components[0].id).x)}" data-column="${column}">${text(stage.name)}</h3>${stage.components.map(node).join("\n")}</div>`).join("\n")}
+${stages.map((stage) => `<div class="stage"><h3 style="left:${percent(nodes.get(stage.components[0].id).x)};width:${percent(nodes.get(stage.components[0].id).width)}">${text(stage.name)}</h3>${stage.components.map(node).join("\n")}</div>`).join("\n")}
 ${routes.map(({ points, badge, arrow }, index) => `<span class="mark" data-on="${stepViews(steps[index], index).join(" ")}" aria-hidden="true"><i class="arrow ${arrow}" style="left:${percent(points.at(-1)[0])};top:${points.at(-1)[1].toFixed(1)}px"></i><b class="number" style="left:${percent(badge[0])};top:${badge[1].toFixed(1)}px">${index + 1}</b></span>`).join("\n")}
 </div>
 <div class="walk">
