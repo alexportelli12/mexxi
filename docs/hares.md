@@ -13,7 +13,7 @@ sources:
   - docs/decisions/0020-segwi-local-extensions.md
   - docs/decisions/0027-segwi-reads-github-for-readiness.md
   - docs/decisions/0028-hares-herdr-sessions.md
-reviewed: 2026-12-10
+reviewed: 2026-12-23
 ---
 
 # ħares
@@ -64,7 +64,9 @@ With `enabled` on, the installer links `hares` into `~/.local/bin`, as it does f
 
 The installer records the unit in `~/.local/share/mexxi/state/hares-units.json`. It never overwrites a unit it did not write: a file with the same name is a conflict, and the install stops. It retires the units and link a `segwi` install recorded, and nothing else. `--dry-run` lists the files and the `systemctl --user` commands it would run, and `install --check` reports a unit you edited or deleted. Without `systemctl`, it writes the files and prints the commands to run instead.
 
-The unit runs with the `PATH` the installer ran with, so ħares finds the same `node`, `claude`, `gh` and `ibni` as your shell. Install again after you move one of them. A user service runs only while you are logged in, unless lingering is on. Turn it on once so ħares keeps running after you log out:
+The unit gets its own `PATH`, so ħares finds the same `node`, `claude`, `gh` and `ibni` as your shell. The installer takes from your shell's `PATH` only the folders that hold a command ħares runs, then adds the system ones. Your other folders stay out, so installing from an agent session doesn't change the unit or restart ħares. Install again after you move one of those commands. If an [extension](#add-your-own-page) runs a command from another folder, give it the full path.
+
+A user service runs only while you are logged in, unless lingering is on. Turn it on once so ħares keeps running after you log out:
 
 ```bash
 loginctl enable-linger "$USER"

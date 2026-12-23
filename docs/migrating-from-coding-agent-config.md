@@ -1,7 +1,7 @@
 ---
 sources:
   - scripts/install.mjs
-reviewed: 2026-11-28
+reviewed: 2026-12-23
 ---
 
 # Migrating from coding-agent-config

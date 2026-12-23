@@ -365,7 +365,7 @@ export async function install(options = {}) {
     wanted: config.hares.enabled && config.hares.service.systemdUserUnit && (options.platform ?? process.platform) === "linux",
     checkout, nodePath,
     searchPath: serviceSearchPath({
-      searchPath: options.searchPath ?? process.env.PATH, nodePath,
+      searchPath: options.searchPath ?? process.env.PATH, nodePath, bin: options.bin ?? path.join(home, ".local/bin"),
       transient: [process.env.XDG_RUNTIME_DIR, process.env.GIT_EXEC_PATH],
     }),
   });

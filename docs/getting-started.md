@@ -10,7 +10,7 @@ sources:
   - skills/rendered-qa/SKILL.md
   - scripts/lib/browser.mjs
   - scripts/ibni/lib/scope.mjs
-reviewed: 2026-12-22
+reviewed: 2026-12-23
 ---
 
 # Getting started

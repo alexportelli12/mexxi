@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdir, readFile, readlink, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { REVIEW_AGENTS, findExecutable } from "../hares/lib/agent-review.mjs";
 import { readJson } from "./host-hooks.mjs";
 
 export const UNIT_HEADER = "# Managed by mexxi's installer. Edits are overwritten.";
@@ -19,6 +20,10 @@ const ENABLED_UNITS = ["hares.service"];
 const RETIRED_UNITS = ["hares-canary.timer", "hares-canary.service"];
 // hares was called segwi. The installer recorded those units and that link, so it retires them (decision 0003).
 const LEGACY_ENABLED_UNITS = ["segwi.service", "segwi-canary.timer"];
+
+// What hares runs by name, itself or through ibni: git, the forges' CLIs and the agents it offers for a review.
+const SERVICE_COMMANDS = ["git", "gh", "glab", ...REVIEW_AGENTS.map((agent) => agent.bin)];
+const SYSTEM_DIRECTORIES = ["/usr/local/bin", "/usr/bin", "/bin"];
 
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 
@@ -61,20 +66,33 @@ function unitArgument(value) {
 }
 
 /**
- * The PATH the units run with, from the one the installer ran with. node's own
- * directory comes first, so the service finds the node it was installed with and
- * the CLIs npm put beside it. Relative entries are dropped, and so are those under
- * `transient` roots: the session's runtime directory (where fnm keeps a per-shell
- * link that dies with the shell) and git's exec path, which git puts in front
- * when the post-merge hook reinstalls. Either would make the unit differ from
- * one install to the next and restart hares for nothing.
+ * The PATH the units run with: from the one the installer ran with, only the
+ * directories hares needs. Those are node's own first, so the service finds the
+ * node it was installed with and the CLIs npm put beside it, then `bin`, where
+ * the installer links ibni, wherever a command hares runs is found, and the
+ * system's. A shell's PATH holds more than that, and it differs between a
+ * terminal and an agent session, which adds directories of its own. The
+ * post-merge hook installs from either, so copying the PATH whole would rewrite
+ * the unit and restart hares for nothing.
+ *
+ * Directories under `transient` roots never count, even with a command in them:
+ * the session's runtime directory (where fnm keeps a per-shell link that dies
+ * with the shell) and git's exec path, which git puts in front for a hook.
  */
-export function serviceSearchPath({ searchPath, nodePath, transient = [] }) {
+export function serviceSearchPath({ searchPath, nodePath, bin, transient = [] }) {
   const roots = transient.filter(Boolean).map((root) => path.resolve(root));
   const isTransient = (directory) => roots.some((root) => directory === root || directory.startsWith(`${root}/`));
-  const directories = [path.dirname(nodePath), ...(searchPath ?? "").split(":")]
-    .filter((directory) => path.isAbsolute(directory) && !isTransient(path.resolve(directory)));
-  return [...new Set(directories)].join(":");
+  const nodeDirectory = path.dirname(nodePath);
+  const candidates = [nodeDirectory, ...(searchPath ?? "").split(":").filter((directory) => path.isAbsolute(directory)).map((directory) => path.resolve(directory))]
+    .filter((directory) => !isTransient(directory));
+  const env = { PATH: candidates.join(":") };
+  const needed = new Set([nodeDirectory, path.resolve(bin), ...SYSTEM_DIRECTORIES]);
+  for (const command of SERVICE_COMMANDS) {
+    const found = findExecutable(command, { env });
+    if (found) needed.add(path.dirname(found));
+  }
+  // The installer's order is kept, so each command resolves as it does in the shell.
+  return [...new Set([...candidates.filter((directory) => needed.has(directory)), ...SYSTEM_DIRECTORIES])].join(":");
 }
 
 /**
@@ -91,8 +109,8 @@ export function pathEnvironment(searchPath) {
 }
 
 /**
- * The unit files as [name, content]: the server. `searchPath` is the PATH the
- * installer ran with: a user service otherwise gets systemd's bare default,
+ * The unit files as [name, content]: the server. `searchPath` is its PATH, from
+ * `serviceSearchPath`: a user service otherwise gets systemd's bare default,
  * which misses a node, claude, gh or ibni installed under the home directory.
  */
 export function renderUnits({ checkout, nodePath, searchPath }) {
