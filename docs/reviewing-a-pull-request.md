@@ -4,7 +4,9 @@ sources:
   - skills/implement-review/SKILL.md
   - skills/test-design/SKILL.md
   - commands/wettaq.md
-reviewed: 2026-12-10
+  - scripts/ibni/lib/tour.mjs
+  - scripts/ibni/lib/tour-map.mjs
+reviewed: 2026-12-23
 ---
 
 # Reviewing a mexxi pull request
@@ -23,6 +25,7 @@ The top of the description runs to about 120 words. For most pull requests it is
 | **Merge call** | Safe to merge, safe once you take one action, or needs your decision. Whether it is easy or hard to undo, and how. Whether merging deploys it. |
 | **Your part** | The decisions only you can make, and the one check worth doing yourself: where to go, what to do, what you should see. |
 | **Evidence** | One line listing the [gates](glossary.md#gate) that ran, such as `verify ✓ · rendered QA ✓ · review ✓`, and what did not run. The run waits for CI to pass before it hands the pull request over. |
+| **Visual tour** | On GitHub, a link to a page that shows [how the change works](#the-visual-tour). |
 | **Before and after** | For a UI change, one pair of screenshots, just below the evidence. |
 
 ### Merge call
@@ -48,6 +51,14 @@ Each mark is a gate:
 - **review**: a separate reviewer agent, which cannot edit code, judged the change.
 
 The line also names what did not run and why, such as no browser check for a change with no UI.
+
+## The visual tour
+
+The first screen helps you decide; the tour helps you understand. It is one page on the pull request's **Artifacts** tab, with a map of the parts involved and the numbered steps between them. Follow the numbers to see how data moves. Select a part or a step, and the map lights up only what it touches and explains it. Code stays folded until you ask for it. A change its title already explains, such as a typo, has no tour.
+
+Pull request artifacts are a GitHub preview, so turn them on once: open your profile menu, choose **Feature preview**, then enable **Pull Request Artifacts**. GitHub opens a tour as source code, so press **Preview** to see the page.
+
+`ibni` reads the code, the line counts and the New or Changed labels from the commit the page names, so those are exact. The explanations around them are the agent's own words. Links don't work inside the page, because GitHub blocks them. After a new push, the agent publishes a fresh version.
 
 ## Below the first screen
 

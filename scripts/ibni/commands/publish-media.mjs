@@ -10,7 +10,8 @@ import { MEDIA_BRANCH, MEDIA_EXTENSIONS, updateMediaBranch } from "../lib/media.
 import { evidenceDirectoryFor } from "../lib/metadata.mjs";
 import { ownedSession } from "../lib/session.mjs";
 
-async function mediaFiles(evidenceDir, requested) {
+// The requested files, each proven to be media inside evidenceDir.
+export async function mediaFiles(evidenceDir, requested) {
   const base = await canonicalPath(evidenceDir);
   let candidates = requested;
   if (!candidates.length) {

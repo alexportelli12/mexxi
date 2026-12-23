@@ -1,3 +1,4 @@
+import { hasArtifacts } from "../lib/forge.mjs";
 import { WorkspaceError } from "../lib/errors.mjs";
 import { withRepositoryLock } from "../lib/lock.mjs";
 import { updateMetadata } from "../lib/metadata.mjs";
@@ -20,6 +21,10 @@ export async function markPullRequest({ cwd = process.cwd(), sessionId, url }) {
       branch: session.metadata.branch,
       worktreePath: session.metadata.worktreePath,
       prUrl: url,
+      // Said here because every delivery passes through mark-pr, /wettaq or not.
+      ...(hasArtifacts(url) && !session.metadata.tour
+        ? { nextAction: `Publish the pull request's visual tour with ibni publish-tour --session ${sessionId}, unless the change is one commit-pr-writing's references/visual-tour.md says to skip.` }
+        : {}),
     };
   });
 }

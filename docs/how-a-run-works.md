@@ -7,7 +7,7 @@ sources:
   - scripts/ibni/commands/**
   - scripts/ibni/lib/lock.mjs
   - scripts/ibni/lib/scope.mjs
-reviewed: 2026-12-10
+reviewed: 2026-12-22
 ---
 
 # How a run works
@@ -42,7 +42,7 @@ Not every change needs every step. A one-line fix skips the independent review; 
 6. **Your checks again.** The agent commits the change, and `ibni verify` runs the verify command again on that commit. It is the one authoritative gate, and a failure means the work is unfinished.
 7. **Look at it in a real browser.** For user-facing work, the agent drives the running app at phone, tablet and desktop sizes and checks motion, keyboard use, touch targets and console errors. This is [rendered QA](glossary.md#rendered-qa); see [rendered-qa](../skills/rendered-qa/SKILL.md). A helper agent does the browser work and reports back in words, with the paths of its screenshots, so the images never crowd the main agent's memory. [`/ittestja`](../commands/ittestja.md) runs the same check on its own, without changing code.
 8. **A second agent reviews it.** For substantial changes, the [code-reviewer](../agent/code-reviewer.md) judges the change. It cannot edit code, so it only reports, and the builder fixes what it finds. Each finding opens with one line that gives its severity, its root-cause key, where it is and the evidence for it. See [implement-review](../skills/implement-review/SKILL.md).
-9. **Push and open the pull request.** `ibni publish` pushes only the code that passed `ibni verify`, then records a receipt for the push. The agent opens the pull request with a [merge call](glossary.md#merge-call) and adds screenshots where they help.
+9. **Push and open the pull request.** `ibni publish` pushes only the code that passed `ibni verify`, then records a receipt for the push. The agent opens the pull request with a [merge call](glossary.md#merge-call) and adds screenshots where they help. On GitHub it also publishes a [visual tour](glossary.md#visual-tour), so you can see how the change works without reading the diff.
 10. **Wait for CI.** A pull request whose [CI](glossary.md#ci) is still running is not finished, so the run waits for it with `ibni ci-wait`. When a check fails, the agent fixes it from the failure's log and publishes again, up to three times. The run ends when CI passes, or at once when the repository has no CI configured. Otherwise it ends with a report that CI is still pending, or of what blocks it.
 
 You review the pull request and decide whether to merge; [Reviewing a mexxi pull request](reviewing-a-pull-request.md) says what to check. mexxi never merges for you.
