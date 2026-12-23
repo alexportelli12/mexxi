@@ -1,89 +1,101 @@
-/* The visual tour's stylesheet. Colour says only what Git says about a part (new,
-   changed, removed); a selection is shown by contrast, so the two never compete. */
+/* The visual tour's stylesheet. The map is drawn as an architect draws work on a
+   standing building: new parts are solid, altered ones have a heavy outline,
+   existing ones a thin line, removed ones a dashed line. That leaves colour one job
+   on the map, mexxi's amber on the route being followed. Colours are ħares's, from
+   site/tokens.css, which a page in GitHub's frame cannot load. */
 :root {
   color-scheme: light dark;
-  --page: #ffffff; --panel: #f6f8fa; --line: #d1d9e0; --wire: #818b98; --text: #1f2328; --muted: #59636e;
-  --add: #1a7f37; --add-bg: #dafbe1; --del: #cf222e; --del-bg: #ffebe9; --mod: #0969da; --mod-bg: #ddf4ff;
+  --page: #f3f6f7; --surface: #ffffff; --line: #ccd7dc; --text: #0f2230; --muted: #506571;
+  --solid: #0f2230; --on-solid: #ffffff; --on-solid-muted: #b9c8cf;
+  --amber: #f4b860; --on-amber: #0f2230; --route: #b86e00;
+  --add: #147a6c; --add-bg: #e0efed; --del: #be3b2a; --del-bg: #f8e8e5;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --page: #0d1117; --panel: #151b23; --line: #3d444d; --wire: #656c76; --text: #f0f6fc; --muted: #9198a1;
-    --add: #3fb950; --add-bg: #12261e; --del: #f85149; --del-bg: #25171c; --mod: #4493f8; --mod-bg: #121d2f;
+    --page: #0d1a22; --surface: #13232d; --line: #2e4759; --text: #eceae4; --muted: #9db0ba;
+    --solid: #d8e1e5; --on-solid: #0d1a22; --on-solid-muted: #3f5461;
+    --on-amber: #0d1a22; --route: #f4b860;
+    --add: #62c8b6; --add-bg: #16333a; --del: #f07a68; --del-bg: #33262d;
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
-main { max-width: 1080px; margin: 0 auto; padding: 24px 16px 40px; }
-section, .files, footer { margin-top: 40px; }
-h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; text-wrap: balance; }
-h2 { font-size: 20px; line-height: 1.3; margin: 0 0 8px; }
-h3 { font-size: 18px; line-height: 1.3; margin: 0 0 8px; }
-h4 { font-size: 14px; margin: 0 0 4px; color: var(--muted); }
-p { margin: 0 0 12px; max-width: 70ch; }
+body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 1112px; margin: 0 auto; padding: 40px 24px 48px; }
+section, .files, footer { margin-top: 56px; }
+h1, h2, h3 { font-weight: 700; text-wrap: balance; }
+h1 { font-size: 38px; line-height: 1.1; letter-spacing: -.03em; margin: 0 0 14px; max-width: 34ch; }
+h2 { font-size: 24px; line-height: 1.2; letter-spacing: -.02em; margin: 0 0 6px; }
+h3 { font-size: 19px; line-height: 1.3; letter-spacing: -.01em; margin: 0 0 8px; }
+h4 { font-size: 14px; margin: 0; color: var(--muted); font-weight: 400; }
+p { margin: 0 0 12px; max-width: 66ch; text-wrap: pretty; }
 ul, ol { margin: 0; padding: 0; list-style: none; }
-code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
-code { font-size: .92em; overflow-wrap: anywhere; }
-.lead { font-size: 18px; margin: 0; }
+code, pre { font-family: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace; font-size: 13px; }
+code { font-size: .9em; letter-spacing: 0; overflow-wrap: anywhere; }
+.lead { font-size: 18px; margin: 0; color: var(--muted); }
 .muted, small, figcaption { color: var(--muted); font-size: 14px; }
 .plus { color: var(--add); } .minus { color: var(--del); }
 
 table { border-collapse: collapse; width: 100%; table-layout: fixed; }
-th, td { text-align: left; vertical-align: top; padding: 10px 16px 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
-thead th { padding-top: 0; color: var(--muted); font-size: 14px; }
-thead td { width: 28%; } tbody th { font-weight: 600; } tbody td:nth-child(2) { color: var(--muted); }
+th, td { text-align: left; vertical-align: top; padding: 12px 24px 12px 0; border-top: 1px solid var(--line); overflow-wrap: break-word; }
+thead th, thead td { padding: 0 0 6px; border: 0; } thead th { color: var(--muted); font-size: 14px; font-weight: 400; }
+thead td { width: 26%; } tbody th { font-weight: 600; } tbody td:nth-child(2) { color: var(--muted); }
 
-.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
 figure { margin: 0; }
-img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+img { display: block; max-width: 100%; height: auto; margin-bottom: 6px; border: 1px solid var(--line); }
 
-/* The map */
-.map { position: relative; margin: 16px 0 24px; }
+/* The map. The page dims or lights an element by setting these on it:
+   --dim, --wire, --weight, --tag and --numeral. */
+.map { position: relative; margin: 20px 0 32px; }
 .map svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.map polyline { fill: none; stroke: var(--wire); stroke-width: 2; vector-effect: non-scaling-stroke; }
-.map h3 { position: absolute; top: 0; margin: 0; display: flex; align-items: end; height: 34px; font-size: 14px; line-height: 17px; font-weight: 600; color: var(--muted); }
-.node { position: absolute; display: flex; flex-direction: column; justify-content: center; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer; overflow: hidden; line-height: 1.25; }
-.node strong { font-size: 15px; overflow-wrap: anywhere; } .node small { font-size: 13px; line-height: 1.3; }
-.status { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
-.node.new { background: var(--add-bg); border-color: var(--add); } .new > .status, .status.new { color: var(--add); }
-.node.changed { background: var(--mod-bg); border-color: var(--mod); } .changed > .status, .status.changed { color: var(--mod); }
-.node.removed { background: var(--del-bg); border: 1px dashed var(--del); } .removed > .status, .status.removed { color: var(--del); }
-.node.outside { background: none; border-style: dashed; }
-.node:hover { border-color: var(--text); }
-.node:has(:checked) { outline: 3px solid var(--text); outline-offset: 1px; }
+.map polyline { fill: none; stroke: var(--wire, var(--muted)); stroke-width: var(--weight, 1.5); vector-effect: non-scaling-stroke; }
+.map h3 { position: absolute; top: 0; margin: 0; display: flex; align-items: end; height: 32px; font-size: 14px; line-height: 16px; letter-spacing: 0; font-weight: 400; color: var(--muted); }
+.node { position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 3px; background: var(--page); cursor: pointer; overflow: hidden; line-height: 1.25; opacity: var(--dim, 1); }
+.node strong { font-size: 16px; letter-spacing: -.01em; line-height: 1.2; overflow-wrap: anywhere; } .node small { font-size: 13px; }
+.node .status { margin-top: 3px; font-size: 12px; }
+.node.new { background: var(--solid); border-color: var(--solid); color: var(--on-solid); } .node.new :is(small, .status) { color: var(--on-solid-muted); }
+.node.changed { background: var(--surface); border: 2px solid var(--text); padding: 5px 13px; }
+.node.removed { border: 2px dashed var(--muted); padding: 5px 13px; } .removed strong { text-decoration: line-through; }
+/* Open above and below: not ours to change, but with sides for a line to meet. */
+.node.outside { border-width: 0 1px; border-color: var(--muted); border-radius: 0; }
+.node:hover strong { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.node:has(:checked) { outline: 3px solid var(--route); outline-offset: 2px; }
 /* The radio covers its label: in place for focus, never drawn. */
 .node input, .step input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-.node:has(:focus-visible), .step:has(:focus-visible) { outline: 3px solid var(--mod); outline-offset: 3px; }
-.number { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--text); color: var(--page); font-size: 12px; line-height: 1; }
-.mark .number { position: absolute; transform: translate(-50%, -50%); box-shadow: 0 0 0 3px var(--page); }
-.arrow { position: absolute; border: 6px solid transparent; }
-.arrow.right { border-left: 9px solid var(--wire); border-right: 0; transform: translate(-100%, -50%); }
-.arrow.left { border-right: 9px solid var(--wire); border-left: 0; transform: translate(0, -50%); }
-.explorer:not(:has(#v-all:checked)) .map [data-on] { opacity: .38; }
-.explorer:not(:has(#v-all:checked)) .map polyline { stroke: var(--text); }
-.explorer:not(:has(#v-all:checked)) .arrow.right { border-left-color: var(--text); }
-.explorer:not(:has(#v-all:checked)) .arrow.left { border-right-color: var(--text); }
-@media (prefers-reduced-motion: no-preference) { .map [data-on] { transition: opacity .15s ease-out; } }
+.node:has(:focus-visible), .step:has(:focus-visible) { outline: 3px solid var(--route); outline-offset: 2px; }
+.status { color: var(--muted); font-size: 14px; }
+.number { flex: none; min-width: 22px; padding: 0 4px; border-radius: 3px; font-size: 14px; font-weight: 700; line-height: 22px; letter-spacing: 0; text-align: center; font-variant-numeric: tabular-nums; }
+/* A number interrupts its line, as a dimension does on a drawing. */
+.mark .number { position: absolute; transform: translate(-50%, -50%); background: var(--tag, var(--page)); color: var(--numeral, var(--text)); }
+.arrow { position: absolute; border: 5px solid transparent; }
+.arrow.right { border-left: 10px solid var(--wire, var(--muted)); border-right: 0; transform: translate(-100%, -50%); }
+.arrow.left { border-right: 10px solid var(--wire, var(--muted)); border-left: 0; transform: translate(0, -50%); }
+.explorer:not(:has(#v-all:checked)) .map [data-on] { --dim: .4; --wire: var(--line); --numeral: var(--muted); }
+@media (prefers-reduced-motion: no-preference) { .node { transition: opacity .15s ease-out; } }
 
 /* The steps, and the one thing selected */
-.walk { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 24px; align-items: start; }
-.step, .jump { position: relative; display: flex; gap: 12px; align-items: center; min-height: 44px; padding: 6px 10px; border-radius: 8px; cursor: pointer; line-height: 1.3; }
-.step strong { font-weight: 500; } .step small { display: block; }
-.step:hover, .jump:hover { background: var(--panel); }
-.step:has(:checked) { background: var(--panel); box-shadow: inset 3px 0 0 var(--text); }
+.walk { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 40px; align-items: start; }
+.step, .jump { position: relative; display: flex; gap: 10px; align-items: baseline; min-height: 44px; padding: 7px 8px 7px 0; cursor: pointer; line-height: 1.35; }
+.steps li + li { border-top: 1px solid var(--line); }
+.step strong { font-weight: 400; } .step small, .jump small { display: block; }
+.step:hover strong, .jump:hover > span:first-of-type { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 .step:has(:checked) strong { font-weight: 700; }
-.detail { min-height: 260px; padding: 16px 20px; border: 1px solid var(--line); border-radius: 8px; }
+.step:has(:checked) .number, .panel h3 .number { background: var(--amber); color: var(--on-amber); }
 /* The next button keeps its place from step to step, so the walk is one repeated click. */
-.panel { display: none; flex-direction: column; min-height: 226px; }
+.panel { display: none; flex-direction: column; min-height: 264px; padding-top: 7px; }
+.panel h3 { display: flex; gap: 10px; align-items: baseline; }
 .explorer:has(#v-all:checked) [data-panel="all"] { display: flex; }
-.route label { cursor: pointer; font-weight: 600; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
-.traffic { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 8px; }
-.jump { margin-left: -10px; } .jump small { display: block; }
-.next { display: inline-flex; align-items: center; align-self: flex-start; min-height: 44px; margin-top: auto; padding: 8px 16px; border-radius: 8px; background: var(--text); color: var(--page); font-weight: 600; cursor: pointer; line-height: 1.3; }
-.next:hover { opacity: .85; }
+.route label { cursor: pointer; text-decoration: underline; text-decoration-color: var(--muted); text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.traffic { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px 24px; margin: 4px 0 8px; }
+.parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); column-gap: 32px; margin-bottom: 20px; }
+.parts li { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; min-height: 44px; padding: 7px 0; border-top: 1px solid var(--line); line-height: 1.35; }
+.parts .jump { flex: 1; justify-content: space-between; margin: -7px 0; padding-right: 0; }
+.next { display: inline-flex; align-items: center; align-self: flex-start; min-height: 44px; margin-top: auto; padding: 8px 16px; border-radius: 3px; background: var(--amber); color: var(--on-amber); font-weight: 600; cursor: pointer; line-height: 1.3; }
+.next:hover { background: color-mix(in srgb, var(--amber), var(--on-amber) 10%); }
 
 summary { cursor: pointer; min-height: 44px; padding: 10px 0; font-weight: 600; }
-.code { margin: 0 0 16px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.code figcaption { padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.code { margin: 0 0 16px; border: 1px solid var(--line); background: var(--surface); }
+.code figcaption { padding: 8px 12px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .code pre { margin: 0; padding: 8px 0; }
 /* Long lines wrap beside their number: a frame inside a page is a poor place to scroll sideways. */
 .line { display: grid; grid-template-columns: 40px 16px minmax(0, 1fr); padding-right: 12px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 20px; min-height: 20px; }
@@ -93,8 +105,10 @@ summary { cursor: pointer; min-height: 44px; padding: 10px 0; font-weight: 600; 
 .add b { color: var(--add); } .del b { color: var(--del); }
 
 .files { border-top: 1px solid var(--line); padding-top: 8px; }
-.files h3 { font-size: 14px; margin: 12px 0 4px; } .files li { padding: 2px 0; }
-.count { font-size: 14px; font-weight: 400; font-variant-numeric: tabular-nums; margin-left: 8px; white-space: nowrap; }
+.files h3 { font-size: 14px; letter-spacing: 0; margin: 16px 0 4px; } .files li { padding: 2px 0; }
+.count { font-size: 14px; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.files .count { margin-left: 8px; }
+footer { margin-top: 24px; }
 
 /* Narrow boxes keep the name; what a part is for is one selection away. */
 @media (min-width: 681px) and (max-width: 860px) { .node small { display: none; } }
@@ -105,8 +119,9 @@ summary { cursor: pointer; min-height: 44px; padding: 10px 0; font-weight: 600; 
   .map svg, .mark { display: none; }
   .stage { margin-bottom: 16px; } .map h3 { position: static; width: auto !important; margin-bottom: 4px; }
   .node { position: relative; width: auto !important; height: auto !important; min-height: 64px; inset: auto !important; margin-bottom: 8px; }
+  main { padding: 28px 16px 40px; } h1 { font-size: 30px; }
   .walk, .pair { grid-template-columns: minmax(0, 1fr); }
   thead { display: none; } table, tbody, tr, th, td { display: block; }
-  th, td { border: 0; padding: 0; } tr { padding: 12px 0; border-bottom: 1px solid var(--line); }
+  th, td { border: 0; padding: 0; } tbody tr { padding: 12px 0; border-top: 1px solid var(--line); }
   td::before { content: attr(data-label) ": "; font-weight: 600; }
 }

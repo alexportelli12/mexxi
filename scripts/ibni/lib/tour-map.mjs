@@ -12,11 +12,18 @@ const WIDTH = 1000;
 const NODE_HEIGHT = 104;
 const HEADING = 40;
 const TRACK = 16;
+const MIN_GAP = 16;
 const GUTTERS = { 2: 240, 3: 130, 4: 90 };
 const STATUS_LABELS = { new: "New", changed: "Changed", removed: "Removed", same: "Unchanged", outside: "Outside" };
 
 const percent = (x) => `${(x / WIDTH * 100).toFixed(2)}%`;
 const within = (value, [from, to]) => value >= Math.min(from, to) && value <= Math.max(from, to);
+
+const thousands = (number) => number.toLocaleString("en-GB");
+// A file's or a part's line counts, without the side that did not move.
+export const lineCounts = ({ added, removed }) => [
+  added || !removed ? `<span class="plus">+${thousands(added)}</span>` : "", removed ? `<span class="minus">−${thousands(removed)}</span>` : "",
+].filter(Boolean).join(" ");
 
 // How badly two vertical lines in one gutter cross when left stands left of
 // right: each horizontal end that has to pass the other's vertical counts.
@@ -98,6 +105,22 @@ export function layoutMap(stages, steps) {
     }
   }
 
+  // Two ends almost level make a jog no longer than the number that covers it, so
+  // the line looks broken. Level them where one end has room to move.
+  const endsAt = (node, side) => edges.flatMap((edge) => [
+    ...(edge.from === node && edge.exit === side ? [[edge, "exitY"]] : []),
+    ...(edge.to === node && edge.enter === side ? [[edge, "enterY"]] : []),
+  ]);
+  for (const edge of edges.filter(({ far, from, to }) => !far && from.row === to.row)) {
+    const move = (key, target, ends) => {
+      const others = ends.filter(([other, otherKey]) => other !== edge || otherKey !== key).map(([other, otherKey]) => other[otherKey]);
+      const fits = others.every((y) => Math.abs(y - target) >= MIN_GAP && (y < target) === (y < edge[key]));
+      if (fits) edge[key] = target;
+      return fits;
+    };
+    move("enterY", edge.exitY, endsAt(edge.to, edge.enter)) || move("exitY", edge.enterY, endsAt(edge.from, edge.exit));
+  }
+
   for (let index = 0; index < columns - 1; index += 1) {
     const segments = [];
     for (const edge of edges) {
@@ -135,7 +158,8 @@ const viewOf = { component: (id) => `c-${id}`, step: (index) => `s-${index + 1}`
 const radio = (view, checked = false) => `<input type="radio" name="view" id="v-${view}"${checked ? " checked" : ""}>`;
 
 // text escapes prose and code renders a list of excerpts; the caller owns both.
-export function renderMap({ stages, steps, text, code }) {
+// elsewhere names the changed files no part covers: { name, added, removed }.
+export function renderMap({ stages, steps, elsewhere, text, code }) {
   const { nodes, routes, height } = layoutMap(stages, steps);
   const components = new Map(stages.flatMap((stage) => stage.components.map((component) => [component.id, component])));
   const name = (id) => text(components.get(id).name);
@@ -143,13 +167,12 @@ export function renderMap({ stages, steps, text, code }) {
   const stepViews = (step, index) => [viewOf.step(index), viewOf.component(step.from), viewOf.component(step.to)];
   const componentViews = (id) => [...new Set([viewOf.component(id), ...steps.flatMap((step, index) => (step.from === id || step.to === id ? stepViews(step, index) : []))])];
   const views = [...steps.map((_, index) => viewOf.step(index)), ...[...components.keys()].map(viewOf.component)];
-  const counts = ({ added, removed }) => `<span class="plus">+${added}</span> <span class="minus">−${removed}</span>`;
   const lines = (list) => (list.length ? `<details class="peek"><summary>Show the code</summary>${code(list)}</details>` : "");
 
   const node = (component) => {
     const { x, y, width, height: nodeHeight } = nodes.get(component.id);
     const view = viewOf.component(component.id);
-    return `<label class="node ${component.status}" data-on="${componentViews(component.id).join(" ")}" style="left:${percent(x)};top:${y}px;width:${percent(width)};height:${nodeHeight}px">${radio(view)}<span class="status">${STATUS_LABELS[component.status]}</span><strong>${text(component.name)}</strong><small>${text(component.role)}</small></label>`;
+    return `<label class="node ${component.status}" data-on="${componentViews(component.id).join(" ")}" style="left:${percent(x)};top:${y}px;width:${percent(width)};height:${nodeHeight}px">${radio(view)}<strong>${text(component.name)}</strong><small>${text(component.role)}</small><span class="status">${STATUS_LABELS[component.status]}</span></label>`;
   };
   const stepLink = (step, index, other) => `<li><label class="jump" for="v-${viewOf.step(index)}"><b class="number">${index + 1}</b><span>${text(step.carries)} <small>${other}</small></span></label></li>`;
   const traffic = (title, key, other, word, id) => {
@@ -157,24 +180,26 @@ export function renderMap({ stages, steps, text, code }) {
     return items.length ? `<div><h4>${title}</h4><ul class="jumps">${items.join("")}</ul></div>` : "";
   };
   const componentPanel = (component) => `<div class="panel" data-panel="${viewOf.component(component.id)}">
-<p class="status ${component.status}">${STATUS_LABELS[component.status]}${component.added + component.removed ? ` · ${counts(component)} lines` : ""}</p>
-<h3>${text(component.name)}</h3><p>${text(component.does)}</p>
+<h3>${text(component.name)}</h3><p class="status">${STATUS_LABELS[component.status]}${component.added + component.removed ? `, ${lineCounts(component)} lines` : ""}</p><p>${text(component.does)}</p>
 ${component.change ? `<p class="change"><strong>What changed:</strong> ${text(component.change)}</p>` : ""}
 <div class="traffic">${traffic("Gets", "to", "from", "from", component.id)}${traffic("Sends", "from", "to", "to", component.id)}</div>
 ${lines(component.lines)}</div>`;
+  // Where the work went, and how much of it the map leaves out: without that a
+  // map of a small part of the change reads as the whole of it.
+  const touched = [...components.values()].filter(({ added, removed }) => added + removed);
+  const overview = `<h3>Where the change is</h3><ul class="parts">${touched.map((component) => `<li><label class="jump" for="v-${viewOf.component(component.id)}"><span>${text(component.name)}</span><span class="count">${lineCounts(component)}</span></label></li>`).join("")}${elsewhere.map((group) => `<li class="muted"><span>${group.name}</span><span class="count">${lineCounts(group)}</span></li>`).join("")}</ul>`;
   const stepPanel = (step, index) => `<div class="panel" data-panel="${viewOf.step(index)}">
-<p class="status">Step ${index + 1} of ${steps.length}</p>
-<h3>${text(step.carries)}</h3><p class="route"><label for="v-${viewOf.component(step.from)}">${name(step.from)}</label> <span aria-label="to">→</span> <label for="v-${viewOf.component(step.to)}">${name(step.to)}</label></p>
+<h3><b class="number">${index + 1}</b><span>${text(step.carries)}</span></h3><p class="route"><label for="v-${viewOf.component(step.from)}">${name(step.from)}</label> <span aria-label="to">→</span> <label for="v-${viewOf.component(step.to)}">${name(step.to)}</label></p>
 <p>${text(step.says)}</p>
 ${lines(step.lines)}
-${index + 1 < steps.length ? `<label class="next" for="v-${viewOf.step(index + 1)}">Next: ${text(steps[index + 1].carries)}</label>` : `<label class="next" for="v-all">Back to the whole picture</label>`}</div>`;
+${index + 1 < steps.length ? `<label class="next" for="v-${viewOf.step(index + 1)}"><span>Next: ${text(steps[index + 1].carries)}</span></label>` : `<label class="next" for="v-all">Back to the overview</label>`}</div>`;
 
   return `<style>
-${views.map((view) => `.explorer:has(#v-${view}:checked) .map [data-on~="${view}"]{opacity:1}.explorer:has(#v-${view}:checked) [data-panel="${view}"]{display:flex}`).join("\n")}
+${views.map((view) => `.explorer:has(#v-${view}:checked) .map [data-on~="${view}"]{--dim:1;--wire:var(--route);--weight:3;--tag:var(--amber);--numeral:var(--on-amber)}.explorer:has(#v-${view}:checked) [data-panel="${view}"]{display:flex}`).join("\n")}
 </style>
 <section class="explorer" aria-labelledby="map-title">
-<h2 id="map-title">How the parts work together</h2>
-<p class="muted">Follow the numbers. Select any part or step to see only what it touches.</p>
+<h2 id="map-title">How it works</h2>
+<p class="muted">Follow the numbers, or select a part to see what reaches it and what it sends on.</p>
 <div class="map" style="height:${height}px">
 <svg viewBox="0 0 ${WIDTH} ${height}" preserveAspectRatio="none" aria-hidden="true">${routes.map(({ points }, index) => `<polyline data-on="${stepViews(steps[index], index).join(" ")}" points="${points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")}"/>`).join("")}</svg>
 ${stages.map((stage) => `<div class="stage"><h3 style="left:${percent(nodes.get(stage.components[0].id).x)};width:${percent(nodes.get(stage.components[0].id).width)}">${text(stage.name)}</h3>${stage.components.map(node).join("\n")}</div>`).join("\n")}
@@ -182,11 +207,11 @@ ${routes.map(({ points, badge, arrow }, index) => `<span class="mark" data-on="$
 </div>
 <div class="walk">
 <ol class="steps">
-<li><label class="step">${radio("all", true)}<b class="number">∗</b><span><strong>The whole picture</strong></span></label></li>
+<li><label class="step">${radio("all", true)}<span><strong>Overview</strong></span></label></li>
 ${steps.map((step, index) => `<li><label class="step">${radio(viewOf.step(index))}<b class="number">${index + 1}</b><span><strong>${text(step.carries)}</strong><small>${name(step.from)} → ${name(step.to)}</small></span></label></li>`).join("\n")}
 </ol>
 <div class="detail" aria-live="polite">
-<div class="panel" data-panel="all"><p class="status">The whole picture</p><h3>${steps.length === 1 ? "One step" : `${steps.length} steps`}, ${components.size} parts</h3><p>Each number is one hand-over: what one part passes to the next, in the order it happens.</p><label class="next" for="v-${viewOf.step(0)}">Start: ${text(steps[0].carries)}</label></div>
+<div class="panel" data-panel="all">${overview}<label class="next" for="v-${viewOf.step(0)}"><span>Start: ${text(steps[0].carries)}</span></label></div>
 ${steps.map(stepPanel).join("\n")}
 ${[...components.values()].map(componentPanel).join("\n")}
 </div>

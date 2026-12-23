@@ -10,7 +10,7 @@ import path from "node:path";
 import { SECRET_PATTERNS } from "../../lib/redact.mjs";
 import { WorkspaceError } from "./errors.mjs";
 import { cleanOutput, git } from "./git.mjs";
-import { renderMap } from "./tour-map.mjs";
+import { lineCounts, renderMap } from "./tour-map.mjs";
 
 const STYLE = new URL("./tour.css", import.meta.url);
 // GitHub documents no limit; people have seen 503s, and artifacts that never
@@ -18,15 +18,21 @@ const STYLE = new URL("./tour.css", import.meta.url);
 export const MAX_TOUR_BYTES = 3 * 1024 * 1024;
 // What one page may ask a reader to hold in mind. A change that needs more is
 // drawn at a coarser grain, not on a fuller map.
-export const LIMITS = { changes: 4, screens: 3, stages: 4, perStage: 4, components: 9, steps: 8, excerpts: 2, excerptLines: 24 };
+export const LIMITS = { changes: 6, screens: 3, stages: 4, perStage: 4, components: 9, steps: 8, excerpts: 2, excerptLines: 24 };
 const IMAGE_TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
 // These match ordinary words about code ("token: the session's id"), so they
 // suit redacting a log but not refusing prose.
 const LOOSE_SECRETS = new Set(["quoted secret-named field", "secret-named assignment", "long opaque token"]);
 
 const escapeHtml = (text) => text.replace(/[&<>"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[character]);
+// Straight quotes become curly ones, except inside `backticks`.
+const curl = (text) => text.replace(/`[^`]+`|["']/g, (match, offset) => {
+  if (match.length > 1) return match;
+  const opens = offset === 0 || /[\s([]/.test(text[offset - 1]);
+  return match === '"' ? (opens ? "“" : "”") : (opens ? "‘" : "’");
+});
 // Prose from tour.json: escaped, with `backticks` as code.
-const prose = (text) => escapeHtml(text).replace(/`([^`]+)`/g, "<code>$1</code>");
+const prose = (text) => escapeHtml(curl(text)).replace(/`([^`]+)`/g, "<code>$1</code>");
 
 // Reads an object's fields against a shape of { field: reader }; a reader gets
 // the value and where it is, and throws what to fix.
@@ -144,7 +150,7 @@ async function excerpt(root, change, reference) {
     const mark = changed.has(number) ? (before ? "del" : "add") : "";
     return `<span class="line ${mark}"><i>${number}</i><b>${{ add: "+", del: "-" }[mark] ?? " "}</b><span>${escapeHtml(text)}</span></span>`;
   });
-  return `<figure class="code"><figcaption>${escapeHtml(file)} · ${start === end ? `line ${start}` : `lines ${start}–${end}`}${before ? " · before" : ""}</figcaption><pre>${rows.join("")}</pre></figure>`;
+  return `<figure class="code"><figcaption>${escapeHtml(file)}, ${start === end ? `line ${start}` : `lines ${start}–${end}`}${before ? ", before" : ""}</figcaption><pre>${rows.join("")}</pre></figure>`;
 }
 
 async function image({ image: source, alt }, imageFile) {
@@ -153,37 +159,53 @@ async function image({ image: source, alt }, imageFile) {
   return `<img src="data:${type};base64,${(await readFile(await imageFile(source))).toString("base64")}" alt="${escapeHtml(alt)}">`;
 }
 
+const TEST_FILE = /(^|\/)(tests?|__tests__|e2e)\/|[._-](test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$/;
+const within = (entry, file) => (entry.endsWith("/") ? file.startsWith(entry) : file === entry);
+// A folder stands for the code in it: its tests would swell the part's line count,
+// and are listed on their own. Tests a tour names directly are still the part's.
+const covers = (entry, file) => within(entry, file) && (!TEST_FILE.test(file) || TEST_FILE.test(entry));
+
 // Adds what Git says about a component's files: whether it is new, changed or
 // removed, and how many lines moved. A folder ends in "/". The agent cannot
-// set any of it, so the map's colours are facts.
+// set any of it, so the map's drawing is fact.
 async function withStatus(root, { base, head, files }, component) {
   if (!component.files.length) return { ...component, status: "outside", added: 0, removed: 0, changed: [] };
-  const matches = (file) => component.files.some((entry) => (entry.endsWith("/") ? file.startsWith(entry) : file === entry));
-  const [now, then] = await Promise.all([head, base].map(async (commit) => (await git(root, ["ls-tree", "-r", "-z", "--name-only", commit])).stdout.split("\0").filter(Boolean).filter(matches)));
-  const missing = component.files.find((entry) => ![...now, ...then].some((file) => (entry.endsWith("/") ? file.startsWith(entry) : file === entry)));
+  const matches = (file) => component.files.some((entry) => covers(entry, file));
+  const [present, past] = await Promise.all([head, base].map(async (commit) => (await git(root, ["ls-tree", "-r", "-z", "--name-only", commit])).stdout.split("\0").filter(Boolean)));
+  const missing = component.files.find((entry) => ![...present, ...past].some((file) => within(entry, file)));
   if (missing) throw new WorkspaceError(`the component "${component.id}" lists ${missing}, which is in neither commit`);
+  const [now, then] = [present.filter(matches), past.filter(matches)];
   const changed = files.filter((file) => matches(file.path) || matches(file.from));
   const status = !changed.length ? "same" : !now.length ? "removed" : !then.length && changed.every((file) => file.from === file.path) ? "new" : "changed";
   return { ...component, status, added: sum(changed, "added"), removed: sum(changed, "removed"), changed };
 }
 
 const sum = (files, key) => files.reduce((total, file) => total + (file[key] ?? 0), 0);
-const counts = ({ added, removed }) => (added === null ? "binary" : `<span class="plus">+${added}</span> <span class="minus">−${removed}</span>`);
+const counts = (file) => (file.added === null ? "binary" : lineCounts(file));
 
-// Every changed file, under the part of the map it belongs to, so the reader
-// can see what the map leaves out.
-function fileList(files, components) {
+// The changed files no part covers, tests apart from the rest: more tests
+// and more unmapped code mean different things to a reader.
+function unmapped(files, components) {
   const mapped = new Set(components.flatMap((component) => component.changed));
+  const rest = files.filter((file) => !mapped.has(file));
+  return [
+    { name: components.length ? "Not on the map" : "Files", files: rest.filter((file) => !TEST_FILE.test(file.path)) },
+    { name: "Tests", files: rest.filter((file) => TEST_FILE.test(file.path)) },
+  ].filter((group) => group.files.length).map((group) => ({ ...group, added: sum(group.files, "added"), removed: sum(group.files, "removed") }));
+}
+
+// Every changed file, under the part of the map it belongs to.
+function fileList(files, components) {
   const groups = [
     ...components.filter((component) => component.changed.length).map((component) => [component.name, component.changed]),
-    [components.length ? "Not on the map" : "All files", files.filter((file) => !mapped.has(file))],
-  ].filter(([, group]) => group.length);
+    ...unmapped(files, components).map((group) => [group.name, group.files]),
+  ];
   const item = (file) => `<li><code>${escapeHtml(file.path)}</code>${file.from === file.path ? "" : ` <span class="muted">was ${escapeHtml(file.from)}</span>`} <span class="count">${counts(file)}</span></li>`;
   return `<details class="files"><summary>${files.length} ${files.length === 1 ? "file" : "files"} changed <span class="count">${counts({ added: sum(files, "added"), removed: sum(files, "removed") })}</span></summary>
 ${groups.map(([name, group]) => `<h3>${prose(name)}</h3><ul>${group.map(item).join("")}</ul>`).join("\n")}</details>`;
 }
 
-const changeTable = (changes) => `<section><h2>What is different</h2><table><thead><tr><td></td><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody>
+const changeTable = (changes) => `<section><table><thead><tr><td></td><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody>
 ${changes.map(({ what, before, after }) => `<tr><th scope="row">${prose(what)}</th><td data-label="Before">${prose(before)}</td><td data-label="After">${prose(after)}</td></tr>`).join("\n")}</tbody></table></section>`;
 
 // base and head are commits; imageFile resolves an image name to a path it
@@ -215,11 +237,11 @@ ${await readFile(STYLE, "utf8")}</style>
 <main>
 <header><h1>${prose(tour.title)}</h1><p class="lead">${prose(tour.summary)}</p></header>
 ${tour.changes.length ? changeTable(tour.changes) : ""}
-${screens.length ? `<section><h2>What it looks like</h2>${screens.join("\n")}</section>` : ""}
-${components.length ? renderMap({ stages, steps: tour.steps, text: prose, code: (lines) => lines.map((reference) => code.get(reference)).join("") }) : ""}
-${tour.watch ? `<section class="watch"><h2>Worth a closer look</h2><p>${prose(tour.watch)}</p></section>` : ""}
+${screens.length ? `<section><h2>On screen</h2>${screens.join("\n")}</section>` : ""}
+${components.length ? renderMap({ stages, steps: tour.steps, elsewhere: unmapped(files, components), text: prose, code: (lines) => lines.map((reference) => code.get(reference)).join("") }) : ""}
+${tour.watch ? `<section class="watch"><h2>Watch out for</h2><p>${prose(tour.watch)}</p></section>` : ""}
 ${fileList(files, components)}
-<footer class="muted">Commit ${head.slice(0, 7)}. The code, line counts and New or Changed labels come from Git; the explanations are the agent's.</footer>
+<footer class="muted">Commit ${head.slice(0, 7)}. The code, line counts and New or Changed labels come from Git; the explanations are the agent’s.</footer>
 </main>
 </body>
 </html>
