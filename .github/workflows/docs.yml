@@ -35,7 +35,7 @@ jobs:
       # Writes the generated pages to docs-site/ and builds them into site/docs/, beside
       # the hand-written landing page, so one deployment serves both.
       - run: npm run docs:build
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site
       - id: deployment
