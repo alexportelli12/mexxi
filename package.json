@@ -7,7 +7,7 @@
   },
   "devDependencies": {
     "dictionary-en-gb": "3.0.0",
-    "mermaid": "12.4.1",
+    "mermaid": "13.0.0",
     "verifika": "0.0.3",
     "vitepress": "1.6.4"
   },
