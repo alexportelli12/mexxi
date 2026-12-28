@@ -1562,9 +1562,7 @@ test("setup and verify see the block as PORT, MEXXI_PORT_<n> and the repository'
 // server fails half-way with EADDRINUSE, or a failure is recorded for the tree.
 test("verify refuses to run while a port of the workspace's block is bound, recording nothing", async (t) => {
   const fixture = await createFixture(t);
-  const probe = await listen(0);
-  const first = probe.address().port + 1;
-  probe.close();
+  const first = await findFreePortRange(10, 24000);
   await portsConfig(fixture, { first, last: first + 9, blockSize: 5 });
   const prepared = await lifecycle(fixture, fixture.control, "prepare", { slug: "port taken" });
   const squatter = await listen(prepared.json.ports.first + 2);
@@ -3238,9 +3236,7 @@ test("port holders are read from ss and lsof output, and verify names what holds
   assert.deepEqual(parseLsofListeners("", 4551), []);
 
   const fixture = await createFixture(t);
-  const probe = await listen(0);
-  const first = probe.address().port + 1;
-  probe.close();
+  const first = await findFreePortRange(10, 25000);
   await portsConfig(fixture, { first, last: first + 9, blockSize: 5 });
   const prepared = await lifecycle(fixture, fixture.control, "prepare", { slug: "held port" });
   const squatter = await listen(prepared.json.ports.first + 1);
