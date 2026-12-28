@@ -1469,15 +1469,23 @@ async function listen(port, host = "127.0.0.1") {
   return server;
 }
 
+// Picks a contiguous range of free ports below Linux's ephemeral range
+// (32768-60999) so concurrent tests never collide with ephemeral sockets.
+async function findFreePortRange(size, startFrom = 21000) {
+  const { allocatePortBlock } = await import("./lib/ports.mjs");
+  const block = await allocatePortBlock({ first: startFrom, last: startFrom + 4000, blockSize: size }, []);
+  return block.first;
+}
+
 const portsConfig = (fixture, ports, extra = {}) => writeFile(fixture.config, JSON.stringify({ paths: { worktreeRoot: fixture.worktrees }, workflow: { ports, ...extra } }));
 
 // Break: a block overlapping a bound port or another workspace's block is
 // handed out, so two workspaces' test servers collide.
 test("prepare gives each workspace a free block of ports, skipping recorded and bound ones", async (t) => {
   const fixture = await createFixture(t);
-  const bound = await listen(0);
+  const busy = await findFreePortRange(30, 21000);
+  const bound = await listen(busy);
   t.after(() => bound.close());
-  const busy = bound.address().port;
   await portsConfig(fixture, { first: busy, last: busy + 29, blockSize: 10 });
 
   const first = await lifecycle(fixture, fixture.control, "prepare", { slug: "port one" });
@@ -1504,9 +1512,7 @@ test("prepare gives each workspace a free block of ports, skipping recorded and 
 // repositories at once both take the first free block.
 test("prepares in different repositories at once never share a block", async (t) => {
   const fixtures = await Promise.all([createFixture(t), createFixture(t), createFixture(t)]);
-  const probe = await listen(0);
-  const first = probe.address().port + 1;
-  probe.close();
+  const first = await findFreePortRange(60, 22000);
   const shared = { paths: { worktreeRoot: fixtures[0].worktrees }, workflow: { ports: { first, last: first + 59, blockSize: 10 } } };
   for (const fixture of fixtures) await writeFile(fixture.config, JSON.stringify(shared));
   const prepared = await Promise.all(fixtures.map((fixture, index) => lifecycle(fixture, fixture.control, "prepare", { slug: `race ${index}` })));
@@ -1527,9 +1533,7 @@ const readDump = async (fixture, name) => JSON.parse(await readFile(path.join(fi
 test("setup and verify see the block as PORT, MEXXI_PORT_<n> and the repository's mapped variables", async (t) => {
   const fixture = await createFixture(t);
   const dump = await envDumper(fixture);
-  const probe = await listen(0);
-  const first = probe.address().port + 1;
-  probe.close();
+  const first = await findFreePortRange(10, 23000);
   // portVariables is keyed by the checkout's folder name, here "control".
   await portsConfig(fixture, { first, last: first + 9, blockSize: 4 }, { portVariables: { control: { E2E_PORT: 1, MCP_PORT: 3 }, other: { OTHER_PORT: 2 } } });
   await commitToDefaultBranch(fixture, { ".mexxi.json": `${JSON.stringify({ setup: dump("setup"), verify: dump("verify") })}\n` }, "dump env");

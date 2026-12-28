@@ -619,6 +619,7 @@ async function helpVerdict(host, command, { cwd = clone, tool, background } = {}
 }
 
 const ALL_HOSTS = ["claude", "codex", "opencode", "antigravity"];
+const ZSH_HOSTS = ["claude", "codex", "opencode"];
 const STRICT_ZSH = { isZsh: true, nonomatch: false, pipefail: false };
 
 // The refusal on each host names the exact fix, and says it is help, not a
@@ -649,13 +650,15 @@ test("an unquoted --include, --exclude or find -name glob is refused with the wh
     // A heredoc body or herestring is data: only the real word is replaced.
     ["cat <<EOF > notes.md\ndon't stop\nEOF\ngrep -r x --include=*.ts .", "Run instead: cat <<EOF > notes.md\ndon't stop\nEOF\ngrep -r x --include='*.ts' ."],
     ["grep x --include=*.ts <<<'--include=*.md'", "Run instead: grep x --include='*.ts' <<<'--include=*.md'"],
-  ]) await assertHelped(command, fixed);
-  await assertHelped("grep -r x --include=*.ts .", "unquoted --include=*.ts would be expanded by zsh before the command sees it, and zsh aborts the whole line when nothing matches; quote each pattern.");
+  ]) await assertHelped(command, fixed, { hosts: ZSH_HOSTS });
+  await assertHelped("grep -r x --include=*.ts .", "unquoted --include=*.ts would be expanded by zsh before the command sees it, and zsh aborts the whole line when nothing matches; quote each pattern.", { hosts: ZSH_HOSTS });
+  // Antigravity runs bash, which leaves unmatched globs untouched.
+  await assertNotHelped("grep -r x --include=*.ts .", { hosts: ["antigravity"] });
   // Direct unit check with explicit shellOptions is independent of host rc files.
   assert.match(helpReason("grep -r x --include=*.ts .", { cwd: clone, host: "claude", shellOptions: STRICT_ZSH }) ?? "", /Run instead: grep -r x --include='\*\.ts' \./);
   // Where the line cannot be rebuilt for certain, the corrected word is given.
-  await assertHelped("cat <<EOF | grep --include=*.ts x\n--include=*.ts\nEOF", "Write --include='*.ts' for --include=*.ts");
-  await assertHelped("bash -c 'grep -r x --include=*.{ts,tsx} .'", "Write --include='*.ts' --include='*.tsx' for --include=*.{ts,tsx}");
+  await assertHelped("cat <<EOF | grep --include=*.ts x\n--include=*.ts\nEOF", "Write --include='*.ts' for --include=*.ts", { hosts: ZSH_HOSTS });
+  await assertHelped("bash -c 'grep -r x --include=*.{ts,tsx} .'", "Write --include='*.ts' --include='*.tsx' for --include=*.{ts,tsx}", { hosts: ZSH_HOSTS });
   for (const command of [
     "grep -rn x --include='*.ts' .",
     'grep -rn x "--include=*.ts" .',
@@ -692,8 +695,9 @@ test("tests, lint or verify piped into tail, head or grep without pipefail are r
     "npx verifika --all | tee out.log | tail",
     "cd app && npm test |& tail",
   ]) await assertHelped(command, `Run instead: set -o pipefail; ${command}`);
-  // Both fixes in one line come back as one corrected line.
-  await assertHelped("npm test | grep -r x --include=*.ts", "Run instead: set -o pipefail; npm test | grep -r x --include='*.ts'");
+  // Both fixes in one line come back as one corrected line on zsh hosts; Antigravity (bash) only adds pipefail.
+  await assertHelped("npm test | grep -r x --include=*.ts", "Run instead: set -o pipefail; npm test | grep -r x --include='*.ts'", { hosts: ZSH_HOSTS });
+  await assertHelped("npm test | grep -r x --include=*.ts", "Run instead: set -o pipefail; npm test | grep -r x --include=*.ts", { hosts: ["antigravity"] });
   await assertHelped("bash -c 'npm test | tail'", "Write set -o pipefail; at the start of the script that runs the pipe");
   for (const command of [
     "set -o pipefail; npm test 2>&1 | tail -40",
@@ -828,14 +832,18 @@ test("glob and pipefail help refusals respect shellOptions and detectShellOption
   assert.equal(await guardToolCall(claudeInput(globCmd, clone), { host: "claude", shellOptions: { isZsh: true, nonomatch: true, pipefail: false } }), null);
   assert.equal(await guardToolCall(claudeInput(pipeCmd, clone), { host: "claude", shellOptions: { isZsh: true, nonomatch: false, pipefail: true } }), null);
 
-  // detectShellOptions reads ~/.zshenv always and ~/.zshrc except on codex.
+  // detectShellOptions reads ~/.zshenv always and ~/.zshrc except on codex,
+  // while antigravity runs bash regardless of $SHELL so pipefail stays required.
   const shellHome = path.join(base, "shell-home");
   await mkdir(shellHome, { recursive: true });
   await writeFile(path.join(shellHome, ".zshenv"), "# setopt pipefail\nsetopt no_nomatch\n");
   await writeFile(path.join(shellHome, ".zshrc"), "set -o pipefail # keep check exit codes\n");
   assert.deepEqual(detectShellOptions({ host: "claude", home: shellHome, env: { SHELL: "/bin/bash" } }), { isZsh: false, nonomatch: false, pipefail: false });
   assert.deepEqual(detectShellOptions({ host: "claude", home: shellHome, env: { SHELL: "/bin/zsh" } }), { isZsh: true, nonomatch: true, pipefail: true });
-  assert.deepEqual(detectShellOptions({ host: "antigravity", home: shellHome, env: { SHELL: "/usr/bin/zsh" } }), { isZsh: true, nonomatch: true, pipefail: true });
+  const agShell = detectShellOptions({ host: "antigravity", home: shellHome, env: { SHELL: "/usr/bin/zsh" } });
+  assert.deepEqual(agShell, { isZsh: false, nonomatch: false, pipefail: false });
+  assert.ok(helpReason(pipeCmd, { cwd: clone, host: "antigravity", shellOptions: agShell }));
+  assert.equal(helpReason(globCmd, { cwd: clone, host: "antigravity", shellOptions: agShell }), null);
   assert.deepEqual(detectShellOptions({ host: "opencode", home: shellHome, env: { SHELL: "/bin/zsh" } }), { isZsh: true, nonomatch: true, pipefail: true });
   assert.deepEqual(detectShellOptions({ host: "codex", home: shellHome, env: { SHELL: "/bin/zsh" } }), { isZsh: true, nonomatch: true, pipefail: false });
 });

@@ -1271,3 +1271,84 @@ test("turning a host off removes its links, and with every host off only ibni st
   assert.ok((await hostLinks(".gemini/config")).length > 0);
   await install({ ...options, check: true });
 });
+
+// Break caught: upgrading from a checkout that ran hares/segwi leaves systemd
+// user units enabled and crash-looping after scripts/hares/server.mjs is deleted.
+test("install retires recorded hares and segwi systemd units and clears their state files", async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "mexxi-retire-units-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await configure(home);
+  await registerPlaywright(home);
+  const unitsDir = path.join(home, ".config/systemd/user");
+  const stateDir = path.join(home, ".local/share/mexxi/state");
+  await mkdir(unitsDir, { recursive: true });
+  await mkdir(stateDir, { recursive: true });
+  const haresUnit = path.join(unitsDir, "hares.service");
+  const segwiUnit = path.join(unitsDir, "segwi.service");
+  const userUnit = path.join(unitsDir, "my-own.service");
+  await writeFile(haresUnit, "[Unit]\nDescription=hares\n");
+  await writeFile(segwiUnit, "[Unit]\nDescription=segwi\n");
+  await writeFile(userUnit, "[Unit]\nDescription=mine\n");
+  const haresState = path.join(stateDir, "hares-units.json");
+  const segwiState = path.join(stateDir, "segwi-units.json");
+  await writeFile(haresState, JSON.stringify({ units: [{ path: haresUnit, sha256: "aaa" }] }));
+  await writeFile(segwiState, JSON.stringify({ units: [{ path: segwiUnit, sha256: "bbb" }] }));
+
+  const calls = [];
+  const systemctl = (args) => {
+    calls.push(args);
+    return { available: true, status: 0, stderr: "" };
+  };
+  const options = { home, checkout, systemctl };
+  await assert.rejects(install({ ...options, check: true }), /hares\.service was added by mexxi for hares\/segwi, which is retired[\s\S]*segwi\.service was added by mexxi for hares\/segwi, which is retired/);
+
+  const result = await install(options);
+  assert.equal(result.retiredUnits.removed, 2);
+  assert.deepEqual(calls, [["disable", "--now", "hares.service", "segwi.service"], ["daemon-reload"]]);
+  await assert.rejects(lstat(haresUnit), /ENOENT/);
+  await assert.rejects(lstat(segwiUnit), /ENOENT/);
+  await assert.rejects(lstat(haresState), /ENOENT/);
+  await assert.rejects(lstat(segwiState), /ENOENT/);
+  // Unrecorded user units stay untouched.
+  assert.equal(await readFile(userUnit, "utf8"), "[Unit]\nDescription=mine\n");
+  await install({ ...options, check: true });
+});
+
+// Break caught: retiring claude/mods/run-pane leaves run-pane@mexxi installed
+// in Claude Code, or fails the whole install when the claude CLI is offline/errors.
+test("install retires the run-pane@mexxi Claude Code plugin and stays non-fatal if uninstall fails", async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "mexxi-retire-plugin-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await configure(home);
+  await registerPlaywright(home);
+
+  let plugins = [{ id: "run-pane@mexxi" }, { id: "other@community" }];
+  const invocations = [];
+  const claudeCli = (args) => {
+    invocations.push(args);
+    if (args[0] === "plugin" && args[1] === "list") {
+      return { available: true, status: 0, stdout: JSON.stringify(plugins), stderr: "" };
+    }
+    if (args[0] === "plugin" && args[1] === "uninstall") {
+      plugins = plugins.filter((entry) => entry.id !== args[2]);
+      return { available: true, status: 0, stdout: "{}", stderr: "" };
+    }
+    return { available: true, status: 1, stdout: "", stderr: "unexpected" };
+  };
+  const options = { home, checkout, claudeCli };
+  await assert.rejects(install({ ...options, check: true }), /claude: retired plugin run-pane@mexxi is still installed/);
+
+  const result = await install(options);
+  assert.equal(result.retiredClaudePlugins.removed, 1);
+  assert.deepEqual(invocations.filter((args) => args[1] === "uninstall"), [["plugin", "uninstall", "run-pane@mexxi", "--json"]]);
+  assert.deepEqual(plugins, [{ id: "other@community" }]);
+  await install({ ...options, check: true });
+
+  // Non-fatal fallback when uninstall fails: install still succeeds and emits a notice.
+  const failingCli = (args) => (args[1] === "list"
+    ? { available: true, status: 0, stdout: JSON.stringify([{ id: "run-pane@mexxi" }]), stderr: "" }
+    : { available: true, status: 1, stdout: "", stderr: "offline" });
+  const failed = await install({ home, checkout, claudeCli: failingCli });
+  assert.equal(failed.retiredClaudePlugins.removed, 0);
+  assert.match(failed.notices[0], /claude plugin uninstall run-pane@mexxi/);
+});

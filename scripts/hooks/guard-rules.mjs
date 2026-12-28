@@ -764,10 +764,12 @@ const FILTERS = new Set(["tail", "head", "grep"]);
 const normalizeZshOption = (option) => option.toLowerCase().replace(/_/g, "");
 
 // Fast check of whether the host's shell is zsh and whether nonomatch or
-// pipefail is already enabled in its startup files. Codex runs `zsh -lc`
-// (which skips ~/.zshrc), while Claude Code, OpenCode and Antigravity inherit
-// interactive shell setup from ~/.zshrc as well as ~/.zshenv.
+// pipefail is already enabled in its startup files. Antigravity runs bash
+// (pipefail off) even when $SHELL is zsh; Codex runs `zsh -lc` (which skips
+// ~/.zshrc), while Claude Code and OpenCode inherit interactive shell setup
+// from ~/.zshrc as well as ~/.zshenv.
 export function detectShellOptions({ host = null, home = os.homedir(), env = process.env } = {}) {
+  if (host === "antigravity") return { isZsh: false, nonomatch: false, pipefail: false };
   const isZsh = path.basename(env?.SHELL ?? "") === "zsh";
   if (!isZsh) return { isZsh: false, nonomatch: false, pipefail: false };
   const files = [path.join(home, ".zshenv"), ...(host !== "codex" ? [path.join(home, ".zshrc")] : [])];

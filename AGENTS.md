@@ -40,7 +40,7 @@ its architecture, and follow them:
 - [0009 Docs are generated from the files they describe](docs/decisions/0009-docs-generated-from-sources.md)
 - [0010 Each repository names its verify command](docs/decisions/0010-repository-names-its-verify-command.md) (superseded by 0014)
 - [0011 segwi: an opt-in launcher for mexxi runs, with a web app and MCP](docs/decisions/0011-segwi.md) (superseded by 0032)
-- [0012 segwi: three permissions modes, auto by default](docs/decisions/0012-segwi-permission-modes.md) (superseded by 0032)
+- [0012 segwi: three permissions modes, auto by default](docs/decisions/0012-segwi-permission-modes.md) (superseded by 0016)
 - [0013 segwi: a browser and extra hosts for a run's checks, without loosening the sandbox](docs/decisions/0013-segwi-run-browser-and-hosts.md) (superseded by 0032)
 - [0014 ibni installs dependencies and runs the verify command](docs/decisions/0014-ibni-runs-setup-and-verify.md)
 - [0015 Every test names the break it catches](docs/decisions/0015-tests-name-the-break-they-catch.md)

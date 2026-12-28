@@ -173,7 +173,7 @@ async function compressImage(sourcePath, originalSize) {
     ];
     for (const attempt of attempts) {
       try {
-        await execFile("ffmpeg", [...attempt.args, attempt.output]);
+        await execFile("ffmpeg", [...attempt.args, attempt.output], { timeout: 30_000 });
         const buffer = await readFile(attempt.output);
         if (buffer.length > 0 && buffer.length < originalSize) {
           return { buffer, type: attempt.type };

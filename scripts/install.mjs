@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { access, chmod, lstat, mkdir, readFile, readdir, readlink, symlink, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -459,6 +459,9 @@ export async function install(options = {}) {
     throw new Error(`existing configuration differs; no changes made:\n${blocking.join("\n")}${advice}`);
   }
   if (options.dryRun) return { dryRun: true, conflicts: 0, checked: entries.length };
+  const retiredUnitsPlan = await planRetiredUnits(home);
+  const claudeCli = options.claudeCli !== undefined ? options.claudeCli : (home === os.homedir() ? "claude" : null);
+  const retiredPluginsPlan = planRetiredClaudePlugins({ claudeCli });
   const drift = await renderDrift(generated, rendered);
   const antigravityMcp = options.antigravityMcp ?? path.join(antigravity, "mcp_config.json");
   if (options.check) {
@@ -471,6 +474,8 @@ export async function install(options = {}) {
       ...(settingsPlan?.drift ?? []),
       ...(codexHooksPlan?.drift ?? []),
       ...(antigravityHooksPlan?.drift ?? []),
+      ...retiredUnitsPlan.drift,
+      ...retiredPluginsPlan.drift,
       ...await registrationDrift({
         browser: config.browser, hosts: config.hosts, home,
         claudeJson: options.claudeJson ?? path.join(home, ".claude.json"),
@@ -490,6 +495,9 @@ export async function install(options = {}) {
   if (codexHooksPlan) await writeCodexHooks(codexHooksFiles, codexHooksPlan);
   if (antigravityHooksPlan) await writeAntigravityHooks(antigravityHooksFiles, antigravityHooksPlan);
   for (const link of stale) await unlink(link);
+  const systemctl = options.systemctl !== undefined ? options.systemctl : (home === os.homedir() && process.platform === "linux" ? userSystemctl : null);
+  const retiredUnits = await applyRetiredUnits(retiredUnitsPlan, { systemctl });
+  const retiredClaudePlugins = applyRetiredClaudePlugins(retiredPluginsPlan, { claudeCli });
   // Relinks go first, in links() order, so in the pre-move layout
   // ~/.claude/CLAUDE.md is the first link moved:
   // docs/migrating-from-coding-agent-config.md tells
@@ -526,13 +534,128 @@ export async function install(options = {}) {
       : { version: config.browser.playwrightMcpVersion, skipped: "not the real home" };
   }
   const registration = Object.fromEntries(Object.entries(registrationCommands(config.browser, home)).filter(([host]) => config.hosts[host]));
+  const notices = [...(retiredUnits?.notices ?? []), ...(retiredClaudePlugins?.notices ?? [])];
   return {
     created: pending.length, relinked: relinks.length, removed: stale.length, rendered: drift.length, checked: entries.length,
     settings: settingsPlan?.drift.length ?? 0, ...(playwrightMcp && { playwrightMcp }), registration,
     // Codex skips a new or changed hook until it is trusted in /hooks.
     codexHooksChanged: Boolean(codexHooksPlan?.file),
     retiredConfig,
+    ...(retiredUnits && { retiredUnits }),
+    ...(retiredClaudePlugins && { retiredClaudePlugins }),
+    ...(notices.length && { notices }),
   };
+}
+
+const RETIRED_UNIT_STATE_FILES = ["hares-units.json", "segwi-units.json"];
+const RETIRED_ENABLED_UNITS = new Set(["hares.service", "hares-canary.timer", "segwi.service", "segwi-canary.timer"]);
+const RETIRED_CLAUDE_PLUGINS = ["run-pane@mexxi"];
+
+// Earlier installs recorded hares/segwi systemd user units in state files.
+// Retiring them stops and unlinks only the unit paths mexxi recorded (decision 0003).
+async function planRetiredUnits(home) {
+  const stateDir = path.join(home, ".local/share/mexxi/state");
+  const remove = [];
+  const stateFiles = [];
+  for (const name of RETIRED_UNIT_STATE_FILES) {
+    const file = path.join(stateDir, name);
+    let raw;
+    try {
+      raw = await readFile(file, "utf8");
+    } catch (error) {
+      if (error.code === "ENOENT") continue;
+      throw error;
+    }
+    stateFiles.push(file);
+    try {
+      const parsed = JSON.parse(raw);
+      for (const entry of Array.isArray(parsed?.units) ? parsed.units : []) {
+        if (typeof entry?.path === "string" && !remove.includes(entry.path)) remove.push(entry.path);
+      }
+    } catch {
+      // Unparseable legacy state file is still cleaned up on install without blocking.
+    }
+  }
+  const disable = [...new Set(remove.map((unitPath) => path.basename(unitPath)).filter((name) => RETIRED_ENABLED_UNITS.has(name)))];
+  const drift = remove.map((unitPath) => `${unitPath} was added by mexxi for hares/segwi, which is retired`);
+  return { remove, disable, stateFiles, drift };
+}
+
+function userSystemctl(args) {
+  const result = spawnSync("systemctl", ["--user", ...args], { encoding: "utf8" });
+  if (result.error) return { available: result.error.code !== "ENOENT", status: null, stderr: result.error.message };
+  return { available: true, status: result.status, stderr: result.stderr };
+}
+
+async function applyRetiredUnits(plan, { systemctl }) {
+  if (!plan.remove.length && !plan.stateFiles.length) return null;
+  const notices = [];
+  const run = (args) => {
+    if (!systemctl) return;
+    const result = systemctl(args);
+    if (!result?.available) {
+      notices.push(`Retired systemd units were removed, but systemctl was unavailable; run: systemctl --user ${args.join(" ")}`);
+    } else if (result.status !== 0) {
+      notices.push(`systemctl --user ${args.join(" ")} failed (${(result.stderr || `exit ${result.status}`).trim()}); run it manually if units remain active.`);
+    }
+  };
+  if (plan.disable.length) run(["disable", "--now", ...plan.disable]);
+  for (const unitPath of plan.remove) {
+    try {
+      await unlink(unitPath);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  for (const stateFile of plan.stateFiles) {
+    try {
+      await unlink(stateFile);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  if (plan.remove.length) run(["daemon-reload"]);
+  return { removed: plan.remove.length, notices };
+}
+
+function runClaudeCli(claudeCli, args) {
+  if (typeof claudeCli === "function") return claudeCli(args);
+  const result = spawnSync(claudeCli, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  if (result.error) return { available: result.error.code !== "ENOENT", status: null, stdout: "", stderr: result.error.message };
+  return { available: true, status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+}
+
+function planRetiredClaudePlugins({ claudeCli }) {
+  if (!claudeCli) return { uninstall: [], drift: [] };
+  const listed = runClaudeCli(claudeCli, ["plugin", "list", "--json"]);
+  if (!listed?.available || listed.status !== 0) return { uninstall: [], drift: [] };
+  let plugins;
+  try {
+    plugins = JSON.parse(listed.stdout);
+  } catch {
+    return { uninstall: [], drift: [] };
+  }
+  if (!Array.isArray(plugins)) return { uninstall: [], drift: [] };
+  const uninstall = plugins
+    .map((plugin) => plugin?.id)
+    .filter((id) => typeof id === "string" && RETIRED_CLAUDE_PLUGINS.includes(id));
+  const drift = uninstall.map((id) => `claude: retired plugin ${id} is still installed`);
+  return { uninstall, drift };
+}
+
+function applyRetiredClaudePlugins(plan, { claudeCli }) {
+  if (!plan.uninstall.length || !claudeCli) return null;
+  const notices = [];
+  let removed = 0;
+  for (const id of plan.uninstall) {
+    const result = runClaudeCli(claudeCli, ["plugin", "uninstall", id, "--json"]);
+    if (!result?.available || result.status !== 0) {
+      notices.push(`Retired Claude Code plugin ${id} could not be uninstalled automatically; run: claude plugin uninstall ${id}`);
+    } else {
+      removed += 1;
+    }
+  }
+  return { removed, notices };
 }
 
 async function fileExists(file) {
@@ -566,11 +689,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       codex: process.env.CODEX_HOME ? path.resolve(process.env.CODEX_HOME) : undefined,
       configFile: configPath(),
     });
-    const { registration = {}, codexHooksChanged, retiredConfig = [], ...summary } = result;
+    const { registration = {}, codexHooksChanged, retiredConfig = [], notices = [], ...summary } = result;
     process.stdout.write(`${JSON.stringify(summary)}\n`);
     if (retiredConfig.length) {
       process.stdout.write(`${configPath()} still sets keys mexxi no longer reads, so they were ignored; delete them: ${retiredConfig.join(", ")}\n`);
     }
+    for (const notice of notices) process.stdout.write(`${notice}\n`);
     if (result.dryRun) process.stdout.write("Nothing would stop an install, and nothing was changed.\n");
     if (codexHooksChanged) {
       process.stdout.write("Codex hooks changed: start codex and trust the mexxi guard and post-tool hooks once in /hooks (Codex skips untrusted hooks).\n");
