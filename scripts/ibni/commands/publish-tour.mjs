@@ -17,8 +17,9 @@ const PREVIEW_FILE = "tour-preview.html";
 
 export async function publishTour({ cwd = process.cwd(), sessionId, dryRun = false }) {
   const initial = await ownedSession(cwd, sessionId);
+  const resolvedSessionId = initial.metadata.sessionId;
   return withRepositoryLock(initial.repository.commonDirectory, async () => {
-    const session = await ownedSession(cwd, sessionId);
+    const session = await ownedSession(cwd, resolvedSessionId);
     const { repository: { root }, metadata } = session;
     const evidenceDir = evidenceDirectoryFor(metadata.worktreePath);
     const source = path.join(evidenceDir, TOUR_FILE);
@@ -30,14 +31,14 @@ export async function publishTour({ cwd = process.cwd(), sessionId, dryRun = fal
     let forge = null;
     if (!dryRun) {
       const { prUrl } = metadata;
-      if (!prUrl) throw new WorkspaceError("publish-tour needs the session's pull request", `Run ibni mark-pr --session ${sessionId} --url <pull-request-url> first.`);
+      if (!prUrl) throw new WorkspaceError("publish-tour needs the session's pull request", `Run ibni mark-pr --session ${resolvedSessionId} --url <pull-request-url> first.`);
       forge = await pullRequestForge(root, metadata, prUrl, "publish-tour");
       if (!forge.publishArtifact) throw new WorkspaceError("only github.com pull requests have artifacts", "Deliver the pull request without a tour.");
       const request = await forge.changeRequest(root, prUrl);
       if (request.state !== "OPEN") throw new WorkspaceError(`the pull request is ${request.state.toLowerCase()}; its tour stays as it was`);
       // The tour names the commit it describes, so that has to be the one reviewers see.
       if (request.headSha !== headSha) {
-        throw new WorkspaceError(`the pull request's head (${request.headSha ?? "unknown"}) is not local HEAD (${headSha})`, `Run ibni publish --session ${sessionId} first.`);
+        throw new WorkspaceError(`the pull request's head (${request.headSha ?? "unknown"}) is not local HEAD (${headSha})`, `Run ibni publish --session ${resolvedSessionId} first.`);
       }
       // A stacked pull request shows only its own changes, not the ones below it.
       if (request.baseBranch && request.baseBranch !== metadata.defaultBranch) base = await fetchBranch(root, metadata.pushUrl, request.baseBranch);

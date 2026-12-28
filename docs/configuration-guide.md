@@ -11,7 +11,7 @@ sources:
   - scripts/ibni/lib/lock.mjs
   - scripts/ibni/lib/scope.mjs
   - scripts/ibni/lib/caches.mjs
-reviewed: 2026-12-23
+reviewed: 2026-12-28
 ---
 
 # Configuration
@@ -42,7 +42,7 @@ A single repository can instead name its forge in its `.mexxi.json`: `{ "forge":
 Switch off the agents you do not use. The installer removes what it gave them before:
 
 ```json
-{ "hosts": { "opencode": false, "codex": false } }
+{ "hosts": { "opencode": false, "codex": false, "antigravity": false } }
 ```
 
 ### Pick the reviewer's model

@@ -7,13 +7,13 @@ import os from "node:os";
 import path from "node:path";
 import { ConfigError, configPath, loadConfig, resolveConfig } from "../lib/config.mjs";
 import { LEGACY_METADATA_FILE, METADATA_FILE } from "../ibni/lib/metadata.mjs";
-import { EDIT_TOOLS, editPlaces, reviewCommandReason, reviewEditReason, reviewFor } from "./review-mode.mjs";
-import { simpleCommands, sleepLoops } from "./shell.mjs";
+import { simpleCommands, sleepLoops, waitLoops } from "./shell.mjs";
 
 // Tools whose input.command is a shell command line, per host: Claude Code's
 // Bash and Monitor (a monitor's script is a shell command too), Codex's Bash,
-// and OpenCode's bash, which its plugin passes on under the same name.
-export const SHELL_TOOLS = new Set(["Bash", "Monitor", "bash"]);
+// OpenCode's bash (which its plugin passes on under the same name), and
+// Antigravity's run_command.
+export const SHELL_TOOLS = new Set(["Bash", "Monitor", "bash", "run_command"]);
 
 function git(cwd, args) {
   try {
@@ -58,10 +58,36 @@ export function ownedWorktree(cwd) {
   return metadata;
 }
 
+function isUnder(child, parent) {
+  if (!parent) return false;
+  const relative = path.relative(canonical(parent), canonical(child));
+  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+// An isolated task worktree where discarding local working-tree changes cannot
+// destroy work in the user's primary checkout: either an owned ibni worktree,
+// or any linked worktree (never the primary checkout) on a non-protected branch
+// whose resolved path sits under config.paths.worktreeRoot or ~/.t3.
+export function isTaskWorktree(cwd, config, home = os.homedir()) {
+  if (ownedWorktree(cwd)) return true;
+  const output = git(cwd, ["rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir"]);
+  if (!output) return false;
+  const [top, gitDirectory, common] = output.split("\n");
+  if (!top || canonical(gitDirectory) === canonical(path.resolve(cwd, common))) return false;
+  const branch = git(cwd, ["branch", "--show-current"]);
+  if (!branch) return false;
+  const remotes = (git(cwd, ["remote"]) ?? "").split("\n").filter(Boolean);
+  const upstream = git(cwd, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
+  const remote = upstream?.split("/")[0] ?? (remotes.includes("origin") ? "origin" : remotes[0] ?? "origin");
+  const branches = protectedBranches(cwd, remote, config);
+  if ([...branches].some((name) => targetsBranch(branch, name))) return false;
+  return isUnder(top, config?.paths?.worktreeRoot) || isUnder(top, path.join(home, ".t3"));
+}
+
 // The branches a push may not land on: the remote's default branch (main and
 // master when Git cannot say) plus guard.protectedBranches.
 function protectedBranches(cwd, remote, config) {
-  const branches = new Set(config.guard.protectedBranches);
+  const branches = new Set(config?.guard?.protectedBranches ?? []);
   const head = git(cwd, ["symbolic-ref", "--quiet", "--short", `refs/remotes/${remote}/HEAD`]);
   if (head?.startsWith(`${remote}/`)) branches.add(head.slice(remote.length + 1));
   else {
@@ -310,7 +336,7 @@ const RELOCATING_ENV = /\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE)\b/;
 
 // relocatedBy: what earlier in the line (GIT_DIR=..., export GIT_WORK_TREE)
 // may point git at another repository, or null.
-function checkGit(argv, cwd, config, heads = new Map(), relocatedBy = null, expansions = []) {
+function checkGit(argv, cwd, config, heads = new Map(), relocatedBy = null, expansions = [], home = os.homedir()) {
   let index = 1;
   let directory = cwd;
   while (index < argv.length && argv[index].startsWith("-")) {
@@ -334,7 +360,11 @@ function checkGit(argv, cwd, config, heads = new Map(), relocatedBy = null, expa
   }
   noteNewHead(subcommand, args, directory, heads);
   let destructive = null;
-  if (subcommand === "stash" && !["list", "show"].includes(args[0])) destructive = `git stash${args[0] ? ` ${args[0]}` : ""}`;
+  let isStash = false;
+  if (subcommand === "stash" && !["list", "show"].includes(args[0])) {
+    destructive = `git stash${args[0] ? ` ${args[0]}` : ""}`;
+    isStash = true;
+  }
   if (subcommand === "reset" && args.includes("--hard")) destructive = "git reset --hard";
   if (subcommand === "clean" && !args.some((arg) => arg === "--dry-run" || (/^-[A-Za-z]+$/.test(arg) && arg.includes("n")))) destructive = "git clean";
   // Overwriting working-tree files from the index or a commit discards their
@@ -345,12 +375,18 @@ function checkGit(argv, cwd, config, heads = new Map(), relocatedBy = null, expa
   if (subcommand === "checkout" && args.some((arg) => arg === "--" || arg === "." || arg.startsWith("--pathspec-from-file"))) destructive = "git checkout of paths";
   if (["checkout", "switch"].includes(subcommand) && args.some((arg) => ["-f", "--force", "--discard-changes"].includes(arg))) destructive = `git ${subcommand} --force`;
   if (destructive && relocatedBy) {
-    // ownedWorktree vouches for the directory, not for the repository these
-    // point git at.
+    // ownedWorktree/isTaskWorktree vouches for the directory, not for the
+    // repository these point git at.
     return `${destructive} with ${relocatedBy} works on another repository or checkout than the owned worktree, where it would destroy changes this task did not make; leave them in place and report instead`;
   }
-  if (destructive && !ownedWorktree(directory)) {
-    return `${destructive} outside an owned ibni worktree would destroy changes this task did not make (and the stash stack is shared by every worktree); leave them in place and report instead`;
+  if (destructive) {
+    // The stash stack is shared across every worktree, so git stash stays
+    // restricted to owned ibni worktrees; other destructive working-tree
+    // commands are also safe in isolated task worktrees (worktreeRoot, ~/.t3).
+    const allowed = isStash ? Boolean(ownedWorktree(directory)) : isTaskWorktree(directory, config, home);
+    if (!allowed) {
+      return `${destructive} outside an owned ibni worktree would destroy changes this task did not make (and the stash stack is shared by every worktree); leave them in place and report instead`;
+    }
   }
   return null;
 }
@@ -595,7 +631,7 @@ export function checkCommand(command, { cwd, config, home = os.homedir() }) {
       continue;
     }
     const relocatedBy = command.match(RELOCATING_ENV)?.[0] ?? null;
-    const check = (words) => (words[0] === "git" ? checkGit(words, directory, config, heads, relocatedBy, simple.expansions) : null)
+    const check = (words) => (words[0] === "git" ? checkGit(words, directory, config, heads, relocatedBy, simple.expansions, home) : null)
       ?? (words[0] === "gh" ? checkGh(words) : null)
       ?? (words[0] === "glab" ? checkGlab(words) : null)
       ?? checkDeny(words, config)
@@ -695,11 +731,18 @@ function replaceGlobs(line, globsFound) {
 
 const CHECK_SCRIPT = /^(?:test|lint|verify|typecheck|check)(?:$|[:-])/;
 const CHECK_COMMANDS = new Set(["vitest", "jest", "mocha", "pytest", "eslint", "tsc", "vfk", "verifika"]);
+const INFO_FLAGS = new Set(["--help", "-h", "--version", "-V"]);
+const VERIFIKA_INSPECT_SUBCOMMANDS = new Set(["logs", "plan"]);
 
 // Whether a command runs tests, lint or verify, whose exit status is the
-// result.
+// result. Commands that only ask for help, version, plans or logs are not
+// running checks.
 function runsChecks(argv) {
+  if (argv.slice(1).some((arg) => INFO_FLAGS.has(arg))) return false;
   const name = commandName(argv[0] ?? "");
+  if ((name === "vfk" || name === "verifika") && VERIFIKA_INSPECT_SUBCOMMANDS.has(argv[firstWord(argv, 1)])) {
+    return false;
+  }
   if (CHECK_COMMANDS.has(name)) return true;
   if (name === "playwright") return argv.includes("test");
   if (name === "node") return argv.includes("--test");
@@ -718,9 +761,131 @@ function runsChecks(argv) {
 
 const FILTERS = new Set(["tail", "head", "grep"]);
 
+const normalizeZshOption = (option) => option.toLowerCase().replace(/_/g, "");
+
+// Fast check of whether the host's shell is zsh and whether nonomatch or
+// pipefail is already enabled in its startup files. Antigravity runs bash
+// (pipefail off) even when $SHELL is zsh; Codex runs `zsh -lc` (which skips
+// ~/.zshrc), while Claude Code and OpenCode inherit interactive shell setup
+// from ~/.zshrc as well as ~/.zshenv.
+export function detectShellOptions({ host = null, home = os.homedir(), env = process.env } = {}) {
+  if (host === "antigravity") return { isZsh: false, nonomatch: false, pipefail: false };
+  const isZsh = path.basename(env?.SHELL ?? "") === "zsh";
+  if (!isZsh) return { isZsh: false, nonomatch: false, pipefail: false };
+  const files = [path.join(home, ".zshenv"), ...(host !== "codex" ? [path.join(home, ".zshrc")] : [])];
+  let nonomatch = false;
+  let pipefail = false;
+  for (const file of files) {
+    let text;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.replace(/(^|\s)#.*$/, "").trim();
+      if (!line) continue;
+      for (const statement of line.split(/;|&&|\|\|/)) {
+        const tokens = statement.trim().split(/\s+/).filter(Boolean);
+        if (tokens.length < 2) continue;
+        const [cmd, ...args] = tokens;
+        if (cmd === "setopt" || cmd === "unsetopt") {
+          const baseEnable = cmd === "setopt";
+          let negateNext = false;
+          for (const arg of args) {
+            if (arg === "-o") {
+              negateNext = false;
+              continue;
+            }
+            if (arg === "+o") {
+              negateNext = true;
+              continue;
+            }
+            if (arg.startsWith("-") || arg.startsWith("+")) {
+              negateNext = false;
+              continue;
+            }
+            const enabled = negateNext ? !baseEnable : baseEnable;
+            negateNext = false;
+            const key = normalizeZshOption(arg);
+            if (key === "nonomatch") nonomatch = enabled;
+            else if (key === "nomatch") nonomatch = !enabled;
+            else if (key === "pipefail") pipefail = enabled;
+            else if (key === "nopipefail") pipefail = !enabled;
+          }
+        } else if (cmd === "set") {
+          for (let index = 0; index < args.length; index += 1) {
+            if (args[index] !== "-o" && args[index] !== "+o") continue;
+            const enabled = args[index] === "-o";
+            const option = args[++index];
+            if (!option) break;
+            const key = normalizeZshOption(option);
+            if (key === "nonomatch") nonomatch = enabled;
+            else if (key === "nomatch") nonomatch = !enabled;
+            else if (key === "pipefail") pipefail = enabled;
+            else if (key === "nopipefail") pipefail = !enabled;
+          }
+        }
+      }
+    }
+  }
+  return { isZsh: true, nonomatch, pipefail };
+}
+
+const PGREP_VALUE_OPTIONS = new Set([
+  "-d", "-F", "-g", "-G", "-O", "-P", "-s", "-t", "-u", "-U",
+  "--delimiter", "--pidfile", "--pgroup", "--group", "--older", "--parent",
+  "--session", "--terminal", "--euid", "--uid", "--ns", "--nslist", "--cgroup",
+]);
+const PGREP_SHORT_VALUES = "dFgGOPstuU";
+
+// Returns the pattern of a `pgrep -f <pattern>` (including clustered short
+// flags like -af, -fl) when it has no `[...]` bracket trick, so inside a
+// while/until loop it matches its own shell command line and hangs.
+function selfMatchingPgrep(argv) {
+  if (argv[0] !== "pgrep") return null;
+  let full = false;
+  let pattern = null;
+  for (let index = 1; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--") {
+      pattern = argv[index + 1] ?? null;
+      break;
+    }
+    if (arg === "--full") {
+      full = true;
+      continue;
+    }
+    if (arg.startsWith("--")) {
+      if (PGREP_VALUE_OPTIONS.has(arg)) index += 1;
+      continue;
+    }
+    if (/^-[^-]/.test(arg)) {
+      for (let at = 1; at < arg.length; at += 1) {
+        const flag = arg[at];
+        if (flag === "f") full = true;
+        if (PGREP_SHORT_VALUES.includes(flag)) {
+          if (at + 1 === arg.length) index += 1;
+          break;
+        }
+      }
+      continue;
+    }
+    if (pattern === null) pattern = arg;
+  }
+  if (!full || !pattern || /\[[^\]]+\]/.test(pattern)) return null;
+  return pattern;
+}
+
+function bracketFirstChar(pattern) {
+  const match = pattern.match(/^(\^?)([^\\^$.*+?()[\]{}|])/);
+  return match ? `${match[1]}[${match[2]}]${pattern.slice(match[0].length)}` : `[${pattern[0]}]${pattern.slice(1)}`;
+}
+
 // Whether argv is a full verify run: npm run verify, verifika or vfk --all, or
 // the session's own verifyCommand (with any arguments after it).
 function fullVerify(argv, metadata) {
+  if (argv.slice(1).some((arg) => INFO_FLAGS.has(arg))) return false;
   const name = commandName(argv[0]);
   if (name === "npm") {
     const at = firstWord(argv, 1);
@@ -754,7 +919,8 @@ function waitPatterns(line, loop) {
 // The reason a command line is refused to help, or null. host and tool are the
 // host's name and the tool the call came through; background is whether
 // Claude Code runs it with run_in_background.
-export function helpReason(line, { cwd, host = null, tool = null, background = false, home = os.homedir() }) {
+export function helpReason(line, { cwd, host = null, tool = null, background = false, home = os.homedir(), shellOptions } = {}) {
+  const { isZsh, nonomatch, pipefail } = shellOptions ?? detectShellOptions({ host, home });
   const simples = simpleCommands(line);
   const owned = new Map();
   const ownerOf = (directory) => {
@@ -782,8 +948,12 @@ export function helpReason(line, { cwd, host = null, tool = null, background = f
 
   // Text fixes that compose into one corrected line: quoted globs, and
   // pipefail for checks piped into a filter.
-  const globsFound = simples.flatMap((simple) => unquotedGlobs(simple).map((glob) => ({ ...glob, nested: simple.nested })));
-  const piped = /pipefail/.test(line) ? null : simples.find((simple) => FILTERS.has(simple.argv[0]) && simple.upstream.some(runsChecks));
+  const globsFound = !isZsh || nonomatch
+    ? []
+    : simples.flatMap((simple) => unquotedGlobs(simple).map((glob) => ({ ...glob, nested: simple.nested })));
+  const piped = pipefail || /pipefail/.test(line)
+    ? null
+    : simples.find((simple) => FILTERS.has(simple.argv[0]) && simple.upstream.some(runsChecks));
   if (globsFound.length || piped) {
     const why = [];
     if (globsFound.length) {
@@ -802,9 +972,21 @@ export function helpReason(line, { cwd, host = null, tool = null, background = f
     return `${why.join("; ")}. Write ${fixes.join(", and ")}`;
   }
 
+  // A while or until loop running `pgrep -f <pattern>` without a bracket trick
+  // matches its own shell command line and hangs until timeout, on every host.
+  for (const loop of waitLoops(line)) {
+    for (const argv of [...loop.condition, ...loop.body]) {
+      const pattern = selfMatchingPgrep(argv);
+      if (pattern) {
+        const bracketed = bracketFirstChar(pattern);
+        return `pgrep -f ${quoteAlways(pattern)} inside a while/until loop matches this shell's own command line and hangs until timeout; bracket the first character (pgrep -f ${quoteAlways(bracketed)}) or wait on the process PID directly`;
+      }
+    }
+  }
+
   // Claude Code's Bash in the foreground, waiting in a sleep loop: the call
-  // blocks until the wait ends. Monitor runs such loops by design, and Codex
-  // and OpenCode have no background tool to offer instead.
+  // blocks until the wait ends. Monitor runs such loops by design, and Codex,
+  // OpenCode and Antigravity have no background tool to offer instead.
   if (host === "claude" && tool === "Bash" && !background) {
     const [loop] = sleepLoops(line);
     if (loop) {
@@ -816,13 +998,13 @@ export function helpReason(line, { cwd, host = null, tool = null, background = f
   return null;
 }
 
-// The host a hook runs for, from its --host argument: "claude", "codex" or
-// "opencode", or null for anything else.
+// The host a hook runs for, from its --host argument: "claude", "codex",
+// "opencode" or "antigravity", or null for anything else.
 export function hostFrom(argv) {
   const at = argv.findIndex((arg) => arg === "--host" || arg.startsWith("--host="));
   if (at === -1) return null;
   const value = argv[at].includes("=") ? argv[at].slice(argv[at].indexOf("=") + 1) : argv[at + 1];
-  return ["claude", "codex", "opencode"].includes(value) ? value : null;
+  return ["claude", "codex", "opencode", "antigravity"].includes(value) ? value : null;
 }
 
 // The message each host hands the agent for a verdict. A red line is never to
@@ -833,51 +1015,20 @@ export function refusalMessage({ reason, help }) {
     : `mexxi guard blocked this command: ${reason}. Do not retry it in pieces, rephrase it or route around it; report what was blocked and why it was needed.`;
 }
 
-// Review mode (decision 0029, review-mode.mjs): every directory the line runs
-// in may put the session in review mode, and then each simple command must be
-// a read or the one COMMENT review. Red lines are checked first.
-function reviewModeReason(command, { cwd, sessionId, home = os.homedir() }) {
-  const simples = simpleCommands(command);
-  const places = [cwd];
-  let directory = cwd;
-  for (const { argv } of simples) {
-    const moved = changedDirectory(argv, directory, home);
-    if (moved !== null) places.push(directory = moved);
-  }
-  const review = reviewFor({ sessionId, places, home });
-  if (!review) return null;
-  directory = cwd;
-  for (const simple of simples) {
-    const moved = changedDirectory(simple.argv, directory, home);
-    if (moved !== null) {
-      directory = moved;
-      continue;
-    }
-    const reason = reviewCommandReason(simple, review, directory);
-    if (reason) return reason;
-  }
-  return null;
-}
-
 // Host-neutral entry: the tool call in Claude Code's PreToolUse shape, which
-// Codex shares and OpenCode's plugin builds. Returns null, or { reason, help }:
-// help is true for a refusal that only hands back a corrected command. Edit
-// tools reach it only to be refused in review mode; anywhere else they pass.
-export async function guardToolCall(input, { config, home, host = null } = {}) {
+// Codex shares and OpenCode's plugin / Antigravity's hook adapter build.
+// Returns null, or { reason, help }: help is true for a refusal that only
+// hands back a corrected command.
+export async function guardToolCall(input, { config, home, host = null, shellOptions } = {}) {
   const cwd = input?.cwd || process.cwd();
-  if (EDIT_TOOLS.has(input?.tool_name)) {
-    const review = reviewFor({ sessionId: input.session_id, places: [cwd, ...editPlaces(input.tool_input, cwd)], home });
-    return review ? { reason: reviewEditReason(review), help: false } : null;
-  }
   if (!SHELL_TOOLS.has(input?.tool_name)) return null;
   const command = commandLine(input.tool_input?.command);
   if (command === null) {
     return { reason: `could not read the command (expected a string or an array of strings, got ${JSON.stringify(input.tool_input?.command) ?? "nothing"}); refusing it`, help: false };
   }
-  const reason = checkCommand(command, { cwd, config: config ?? await guardConfig(), home })
-    ?? reviewModeReason(command, { cwd, sessionId: input.session_id, home });
+  const reason = checkCommand(command, { cwd, config: config ?? await guardConfig(), home });
   if (reason) return { reason, help: false };
-  const help = helpReason(command, { cwd, host, tool: input.tool_name, background: input.tool_input?.run_in_background === true, home });
+  const help = helpReason(command, { cwd, host, tool: input.tool_name, background: input.tool_input?.run_in_background === true, home, shellOptions });
   return help ? { reason: help, help: true } : null;
 }
 

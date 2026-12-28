@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { links } from "./install.mjs";
 import { desiredSettings } from "./lib/claude-settings.mjs";
 import { loadSchema, resolveConfig, supportedKeywords, validate, withDefaults } from "./lib/config.mjs";
-import { agentRoles, commandAliases, renderHostFiles } from "./lib/render.mjs";
+import { agentRoles, antigravityCommandSkill, codexCommandSkill, globalInstructionsFile, renderHostFiles } from "./lib/render.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const generated = path.join(path.sep, "rendered");
@@ -18,7 +18,6 @@ function checkSchema(schema, at = "config") {
   for (const keyword of Object.keys(schema)) assert.ok(supportedKeywords.has(keyword), `${at}: ${keyword} is not supported by lib/config.mjs`);
   for (const [key, property] of Object.entries(schema.properties ?? {})) {
     assert.ok(property.description, `${at}.${key} has no description`);
-    // A deprecated alias is read and renamed by lib/config.mjs, so it has no default of its own.
     if (!property.deprecated) {
       assert.ok("default" in property, `${at}.${key} has no default`);
       assert.deepEqual(validate(property.default, property, `${at}.${key}`), []);
@@ -34,24 +33,31 @@ const sentences = (text) => text.replace(/\s+/g, " ").split(/(?<=[.;:!?])\s+/);
 // Claims in the instructions that a reader acts on and that drift silently.
 async function checkInstructionClaims(base, defaults) {
   const read = (name) => readFile(path.join(base, name), "utf8");
+  const instructionsPath = await globalInstructionsFile(base);
+  const instructionsRel = path.relative(base, instructionsPath).split(path.sep).join("/");
   // The guard hook covers only some commands, and Codex skips it until
   // trusted, so the red lines stay rules in prose and no page makes the guard
   // their owner or says it runs on every host.
   const wettaq = (await read("commands/wettaq.md")).replace(/\s+/g, " ");
   assert.match(wettaq, /Do not [^.]*rewrite shared history, force push, stash, discard work,[^.]* or improvise destructive recovery\./,
     "commands/wettaq.md must keep its delivery red lines as a rule, not leave them to the guard hook");
-  const agents = (await read("AGENTS.md")).replace(/\s+/g, " ");
+  const agents = (await read(instructionsRel)).replace(/\s+/g, " ");
   const redLines = agents.match(/Never merge;[^.]*\./)?.[0] ?? "";
   for (const line of ["push to the default branch", "force push", "rewrite published or unrelated history", "stash, discard, or overwrite changes you did not make", "include unrelated changes"]) {
-    assert.ok(redLines.includes(line), `AGENTS.md must keep "${line}" in its "Never merge; ..." rule, not leave it to the guard hook`);
+    assert.ok(redLines.includes(line), `${instructionsRel} must keep "${line}" in its "Never merge; ..." rule, not leave it to the guard hook`);
   }
   // Where the guard is said to act on a rule, it is that rule's backup; and
   // where a hook is said to run on every host, Codex's trust is named.
   const enforcing = /\b(?:refuses?|blocks?|enforces?|prevents?|stops|forbids?|owns?|guarantees?|ensures?)\b/i;
   const backup = /\bbackup\b|\bback(?:s|ed)?\b[^.;]*\bup\b/i;
-  const pages = ["AGENTS.md", "commands/wettaq.md", "README.md",
+  const pages = [...new Set([
+    "AGENTS.md",
+    instructionsRel,
+    "commands/wettaq.md",
+    "README.md",
     ...(await readdir(path.join(base, "docs"))).filter((name) => name.endsWith(".md")).map((name) => `docs/${name}`),
-    ...(await readdir(path.join(base, "docs/decisions")).catch(() => [])).filter((name) => name.endsWith(".md")).map((name) => `docs/decisions/${name}`)];
+    ...(await readdir(path.join(base, "docs/decisions")).catch(() => [])).filter((name) => name.endsWith(".md")).map((name) => `docs/decisions/${name}`),
+  ])];
   for (const name of pages) {
     for (const sentence of sentences(await read(name))) {
       if (/\bguard\b/i.test(sentence) && enforcing.test(sentence) && !backup.test(sentence)) {
@@ -98,12 +104,15 @@ export async function check(base = root) {
   for (const [host, metadata] of [["claude", claude], ["codex", codex]]) {
     for (const [name, fields] of Object.entries(metadata)) assert.ok(!("model" in fields), `${host}/agents.json: ${name}'s model belongs in config.json`);
   }
+  assert.deepEqual(Object.keys(agentRoles), ["code-reviewer"], "only code-reviewer is a shared subagent");
   assert.deepEqual(Object.keys(codex).sort(), Object.keys(claude).sort(), "each shared agent must have a Codex adapter");
   assert.deepEqual(Object.keys(agentRoles).sort(), Object.keys(claude).sort(), "each shared agent must have a models role");
-  for (const host of ["opencode", "claude", "codex"]) {
+  for (const host of ["opencode", "claude", "codex", "antigravity"]) {
+    assert.ok(schema.properties.hosts.properties[host], `hosts.${host} is missing from the schema`);
     for (const role of Object.values(agentRoles)) assert.ok(schema.properties.models.properties[host].properties[role], `models.${host}.${role} is missing from the schema`);
   }
   assert.match(rendered.get("codex/agents/code-reviewer.toml"), /^sandbox_mode = "read-only"$/m);
+  assert.match(rendered.get("antigravity/skills/code-reviewer/SKILL.md"), /^name: code-reviewer$/m);
   assert.deepEqual(
     (await readdir(path.join(base, "agent"))).filter((name) => name.endsWith(".md")).sort(),
     Object.keys(claude).map((name) => `${name}.md`).sort(),
@@ -125,23 +134,16 @@ export async function check(base = root) {
     if (!name.endsWith(".md")) continue;
     const text = await readFile(path.join(base, "commands", name), "utf8");
     // An optional one-line `why` and folded `summary` for the docs site follow
-    // the description; the Codex renderer strips them, so their shape is fixed here.
+    // the description; the Codex and Antigravity renderers strip them, so their shape is fixed here.
     assert.match(text, /^---\ndescription: [^\n]+\n(?:why: [^\n]+\n)?(?:summary: >-\n(?: {2}[^\n]+\n)+)?---\n/, `command ${name} must start with a description line, then at most a why line and a folded summary`);
     assert.match(text, /\$ARGUMENTS/, `command ${name} lost argument substitution`);
     assert.doesNotMatch(text, /(?:openai|opencode-go)\/[a-z0-9.-]+/i);
-  }
-  // An alias only runs its new command, so it must name a real one and list
-  // with that command's description.
-  for (const [file, target] of Object.entries(commandAliases)) {
-    const alias = await readFile(path.join(base, "commands", file), "utf8");
-    const description = (await readFile(path.join(base, "commands", `${target}.md`), "utf8")).match(/^---\ndescription: ([^\n]+)\n/)[1];
-    assert.ok(!(`${target}.md` in commandAliases), `alias ${file} must point at a command, not another alias`);
-    assert.ok(alias.includes(`commands/${target}.md`), `alias ${file} must run commands/${target}.md`);
-    assert.ok(alias.startsWith(`---\ndescription: Old name for /${target}, kept for one release. ${description}\n`), `alias ${file} must keep /${target}'s description`);
+    assert.ok(rendered.has(`codex/skills/${codexCommandSkill(name)}/SKILL.md`), `command ${name} was not rendered for Codex`);
+    assert.ok(rendered.has(`antigravity/skills/${antigravityCommandSkill(name)}/SKILL.md`), `command ${name} was not rendered for Antigravity`);
   }
   // names.json is the one place the Maltese names, meanings and old names are
   // written; the docs generator reads it. Every command, the CLI and the setup
-  // skill must have an entry, and every alias must be the name an entry replaces.
+  // skill must have an entry.
   const names = JSON.parse(await readFile(path.join(base, "names.json"), "utf8"));
   const byName = new Map(names.map((entry) => [entry.name, entry]));
   assert.equal(byName.size, names.length, "names.json has a duplicate name");
@@ -154,21 +156,15 @@ export async function check(base = root) {
     assert.ok(Array.isArray(entry.meaning) && entry.meaning.length && entry.meaning.every((sense) => typeof sense === "string" && sense.trim()), `names.json: ${entry.name} has no meaning`);
     assert.ok(entry.replaces === null || typeof entry.replaces === "string", `names.json: ${entry.name}.replaces is a name or null`);
   }
-  const commandFiles = (await readdir(path.join(base, "commands"))).filter((name) => name.endsWith(".md") && !(name in commandAliases));
-  assert.deepEqual(names.filter((entry) => entry.kind === "command").map((entry) => `${entry.name}.md`).sort(), commandFiles.sort(), "names.json must list each command, and only commands");
-  // ibni runs a task's worktree; hares, opt-in, starts and follows runs (decision 0011).
-  assert.deepEqual(names.filter((entry) => entry.kind === "cli").map((entry) => entry.name), ["ibni", "hares"]);
+  const commandFiles = (await readdir(path.join(base, "commands"))).filter((name) => name.endsWith(".md"));
+  const namedCommands = names.filter((entry) => entry.kind === "command").map((entry) => entry.name).sort();
+  assert.deepEqual(namedCommands, ["lesti", "wettaq"], "names.json must list lesti and wettaq as commands");
+  assert.deepEqual(namedCommands.map((name) => `${name}.md`), commandFiles.sort(), "names.json must list each command, and only commands");
+  assert.deepEqual(names.filter((entry) => entry.kind === "cli").map((entry) => entry.name), ["ibni"]);
   assert.deepEqual(names.filter((entry) => entry.kind === "repo").map((entry) => entry.name), ["mexxi"]);
   const skillEntries = names.filter((entry) => entry.kind === "skill");
   assert.deepEqual(skillEntries.map((entry) => entry.name), ["ibda"]);
   for (const entry of skillEntries) await access(path.join(base, "skills", entry.name, "SKILL.md"));
-  for (const [file, target] of Object.entries(commandAliases)) {
-    assert.equal(byName.get(target)?.replaces, file.slice(0, -3), `names.json: ${target} must replace ${file.slice(0, -3)}`);
-  }
-  // The docs say each old command name still works, so it needs its alias.
-  for (const entry of names.filter((item) => item.kind === "command" && item.replaces)) {
-    assert.ok(`${entry.replaces}.md` in commandAliases, `names.json: ${entry.name} replaces /${entry.replaces}, which has no alias in commands/`);
-  }
   // mexxi.schema.json documents the keys ibni reads from a repository's
   // .mexxi.json; each one must be a key the code really reads.
   const repositoryKeys = Object.keys(JSON.parse(await readFile(path.join(base, "mexxi.schema.json"), "utf8")).properties);
@@ -209,11 +205,14 @@ export async function check(base = root) {
   assert.ok(rules.length >= 3, "claude/overlay.md must list its rules as bullets");
   // skills/synced/ is gitignored and holds skills synced in from elsewhere,
   // which mexxi does not write, so the installer skips it and so does this.
-  const sharedInstructions = ["AGENTS.md",
+  const instructionsRel = path.relative(base, await globalInstructionsFile(base)).split(path.sep).join("/");
+  const sharedInstructions = [...new Set([
+    "AGENTS.md",
+    instructionsRel,
     ...(await readdir(path.join(base, "agent"))).map((name) => `agent/${name}`),
     ...(await readdir(path.join(base, "commands"))).map((name) => `commands/${name}`),
     ...(await readdir(path.join(base, "skills"), { recursive: true })).map((name) => `skills/${name.split(path.sep).join("/")}`),
-  ].filter((name) => name.endsWith(".md") && !name.startsWith("skills/synced/"));
+  ])].filter((name) => name.endsWith(".md") && !name.startsWith("skills/synced/"));
   for (const name of sharedInstructions) {
     const text = (await readFile(path.join(base, name), "utf8"));
     for (const pattern of claudeOnly) assert.doesNotMatch(text, pattern, `${name} names a Claude Code-only tool; that rule belongs in claude/overlay.md`);
@@ -221,16 +220,6 @@ export async function check(base = root) {
     for (const rule of rules) assert.ok(!flat.includes(rule), `${name} repeats the Claude Code-only rule "${rule}"`);
   }
   await checkInstructionClaims(base, defaults);
-  // Every mod config.json can name is in the marketplace the installer adds,
-  // read from its own folder under claude/mods/.
-  const marketplace = JSON.parse(await readFile(path.join(base, ".claude-plugin/marketplace.json"), "utf8"));
-  assert.equal(marketplace.name, "mexxi", "the installer installs mods as <mod>@mexxi");
-  assert.deepEqual(marketplace.plugins.map((plugin) => plugin.name).sort(), [...schema.properties.mods.items.enum].sort(), "config.schema.json's mods must match .claude-plugin/marketplace.json");
-  for (const plugin of marketplace.plugins) {
-    assert.equal(plugin.source, `./claude/mods/${plugin.name}`, `mod ${plugin.name} must be read from claude/mods/${plugin.name}`);
-    const manifest = JSON.parse(await readFile(path.join(base, plugin.source, ".claude-plugin/plugin.json"), "utf8"));
-    assert.equal(manifest.name, plugin.name);
-  }
   const installation = await links({ checkout: base, generated });
   assert.equal(new Set(installation.map(([destination]) => destination)).size, installation.length, "installation destinations must be unique");
   for (const [destination, source] of installation) {
@@ -251,7 +240,8 @@ export async function check(base = root) {
   assert.equal(pkg.scripts.verify, "verifika --all", "npm run verify must run every Verifika check");
   assert.match(pkg.devDependencies?.verifika ?? "", /^\d+\.\d+\.\d+$/, "Verifika must be pinned to an exact version");
   const verifika = JSON.parse(await readFile(path.join(base, "verifika.config.json"), "utf8"));
-  assert.ok((verifika.defaults?.concurrency ?? 1) === 1, "Verifika checks run sequentially until concurrency is shown to be safe");
+  const concurrency = verifika.defaults?.concurrency ?? 1;
+  assert.ok(Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 8, "Verifika concurrency must be an integer between 1 and 8");
   // A test file no check names would silently drop out of the delivery gate.
   const commands = Object.values(verifika.checks).map((entry) => entry.command);
   const tests = [

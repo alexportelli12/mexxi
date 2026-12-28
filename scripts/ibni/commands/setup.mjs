@@ -14,19 +14,20 @@ import { lockfilesAt, nestedLockfilesAt, runSetup, setupPlan } from "../lib/setu
 // held only to record the result, never while the install runs.
 export async function setupWorkspace({ cwd = process.cwd(), sessionId }) {
   const { repository, metadata } = await ownedSession(cwd, sessionId);
+  const resolvedSessionId = metadata.sessionId;
   const settings = await repositorySettings(repository.root, metadata.baseSha);
   const lockfiles = await lockfilesAt(repository.root, "HEAD");
   const evidenceDir = evidenceDirectoryFor(repository.root);
   await mkdir(evidenceDir, { recursive: true });
   const config = await workspaceConfig();
   const env = sessionRunEnvironment(metadata, config);
-  const setup = await runSetup({ plan: setupPlan(settings, lockfiles, await nestedLockfilesAt(repository.root, "HEAD")), worktreePath: repository.root, evidenceDir, lockfiles, env, config, sessionId });
+  const setup = await runSetup({ plan: setupPlan(settings, lockfiles, await nestedLockfilesAt(repository.root, "HEAD")), worktreePath: repository.root, evidenceDir, lockfiles, env, config, sessionId: resolvedSessionId });
   await withRepositoryLock(repository.commonDirectory, async () => {
-    const session = await ownedSession(cwd, sessionId);
+    const session = await ownedSession(cwd, resolvedSessionId);
     if (session.repository.gitDirectory !== repository.gitDirectory) throw new WorkspaceError("the session's workspace changed while setup ran");
     // The log tail is for the caller; the log itself stays in evidenceDir.
     const { logTail: _tail, ...recorded } = setup;
     await updateMetadata(session, { setup: recorded });
   });
-  return { operation: "setup", sessionId, setup: summarizeSetup(setup) };
+  return { operation: "setup", sessionId: resolvedSessionId, setup: summarizeSetup(setup) };
 }

@@ -80,7 +80,6 @@ export function withDefaults(value, schema) {
   if (schema.type !== "object" || !schema.properties) return value === undefined ? structuredClone(schema.default) : value;
   const result = {};
   for (const [key, property] of Object.entries(schema.properties)) {
-    // A deprecated alias is read by withHaresKey and never takes a default of its own.
     if (key === "$schema" || property.deprecated) continue;
     result[key] = withDefaults(value?.[key], property);
   }
@@ -97,103 +96,65 @@ export function abbreviateHome(value, home = os.homedir()) {
   return relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? `~/${relative.split(path.sep).join("/")}` : value;
 }
 
-// Keys hares's sandbox and permission modes used, retired by decision 0016. For one release a config that still
-// names them loads: they are dropped before validation, and hares warns about each (see hares/lib/settings.mjs).
-// Remove this shim, and let the schema refuse them again, after 2026-12-01.
-const RETIRED_HARES_KEYS = ["permissions", "mcpPermissions", "branchPrefixes", "allowUnsandboxed", "allowedDomains"];
-const RETIRED_REPOSITORY_KEYS = ["permissions", "allowedDomains"];
-// segwi's own runner, its model, the nightly canary and the run timeouts, retired when herdr became the source of
-// sessions (decision 0028): ħares drives the Claude Code sessions you have, so there is no runner to configure and
-// no run to time out. The same shim: an old config loads, and the installer names each key to delete.
-const RETIRED_HERDR_ERA_KEYS = ["runner", "model", "canary"];
-const RETIRED_LIMIT_KEYS = ["maxTurns", "idleTimeoutMinutes", "hardTimeoutMinutes", "approvalTimeoutMinutes"];
-
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const omit = (value, keys) => Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
 
-// Jev triage and cross-family review, retired by decision 0022. The same shim applies: an old config still
-// loads, the keys are dropped, and the installer names each one to delete. Remove after 2027-01-15.
-const RETIRED_MODEL_KEYS = ["crossFamilyReviewer"];
-
-// hares was called segwi before it was renamed. For now the old `segwi` key still loads, as an alias of
-// `hares`, with a one-time notice; setting both is ambiguous, so it is an error.
-let noticePrinted = false;
-export function withHaresKey(value, source = "config") {
-  if (!isObject(value) || !("segwi" in value)) return value;
-  if ("hares" in value) {
-    throw new ConfigError(`${source} is invalid:\nconfig.segwi: \"segwi\" is the old name of \"hares\" and both are set; delete the segwi key`);
-  }
-  if (!noticePrinted) {
-    noticePrinted = true;
-    process.stderr.write(`mexxi: ${source} uses the deprecated "segwi" key. Rename the segwi key in config.json to hares.\n`);
-  }
-  const { segwi, ...rest } = value;
-  return { ...rest, hares: segwi };
-}
-
-function withoutRetiredHaresKeys(value, retired) {
-  // A file that still uses the old segwi key is told the paths under that key, which is what it must edit.
-  const name = isObject(value) && !("hares" in value) && "segwi" in value ? "segwi" : "hares";
-  const hares = isObject(value) ? value[name] : undefined;
-  if (!isObject(hares)) return value;
-  const before = retired.length;
-  retired.push(...[...RETIRED_HARES_KEYS, ...RETIRED_HERDR_ERA_KEYS].filter((key) => key in hares).map((key) => `${name}.${key}`));
-  const limits = isObject(hares.limits) ? omit(hares.limits, RETIRED_LIMIT_KEYS) : hares.limits;
-  if (isObject(hares.limits)) retired.push(...RETIRED_LIMIT_KEYS.filter((key) => key in hares.limits).map((key) => `${name}.limits.${key}`));
-  const repositories = Array.isArray(hares.repositories) ? hares.repositories.map((repository, index) => {
-    if (!isObject(repository)) return repository;
-    retired.push(...RETIRED_REPOSITORY_KEYS.filter((key) => key in repository).map((key) => `${name}.repositories[${index}].${key}`));
-    return omit(repository, RETIRED_REPOSITORY_KEYS);
-  }) : hares.repositories;
-  if (retired.length === before) return value;
-  return { ...value, [name]: { ...omit(hares, [...RETIRED_HARES_KEYS, ...RETIRED_HERDR_ERA_KEYS]), ...(repositories ? { repositories } : {}), ...(limits ? { limits } : {}) } };
-}
-
-function withoutRetiredReviewKeys(value, retired) {
-  if (!isObject(value)) return value;
-  let result = value;
-  if ("jev" in result) {
-    retired.push("jev");
-    result = omit(result, ["jev"]);
-  }
-  if (!isObject(result.models)) return result;
-  const models = { ...result.models };
-  for (const [host, roles] of Object.entries(models)) {
-    if (!isObject(roles)) continue;
-    const found = RETIRED_MODEL_KEYS.filter((key) => key in roles);
-    if (!found.length) continue;
-    retired.push(...found.map((key) => `models.${host}.${key}`));
-    models[host] = omit(roles, found);
-  }
-  return { ...result, models };
-}
-
-// The command fixer and its glob switch, retired by decision 0021: the guard now refuses unquoted globs on every
-// host. Same shim and removal date as the review keys above.
-function withoutRetiredCommandFixerKeys(value, retired) {
-  if (!isObject(value)) return value;
-  let result = value;
-  if (isObject(result.guard) && "blockUnquotedGlobs" in result.guard) {
-    retired.push("guard.blockUnquotedGlobs");
-    result = { ...result, guard: omit(result.guard, ["blockUnquotedGlobs"]) };
-  }
-  if (Array.isArray(result.mods) && result.mods.includes("command-fixer")) {
-    retired.push('mods: "command-fixer"');
-    result = { ...result, mods: result.mods.filter((mod) => mod !== "command-fixer") };
-  }
-  return result;
-}
+// Keys retired by decisions 0021, 0022 and 0032. An existing config.json that
+// still sets any of them loads without failing: the keys are dropped before
+// validation, and the installer lists each one to delete.
+const RETIRED_TOP_LEVEL_KEYS = ["hares", "segwi", "mods", "jev"];
+const RETIRED_MODEL_KEYS = ["crossFamilyReviewer", "uiDesigner"];
+const RETIRED_CLAUDE_KEYS = ["contextNudgePercent"];
+const RETIRED_GUARD_KEYS = ["blockUnquotedGlobs"];
 
 /** The retired keys `value` still sets, as paths to delete, and `value` without them. */
 export function withoutRetiredKeys(value) {
+  if (!isObject(value)) return { value, retired: [] };
   const retired = [];
-  const cleaned = withoutRetiredCommandFixerKeys(withoutRetiredReviewKeys(withoutRetiredHaresKeys(value, retired), retired), retired);
-  return { value: retired.length ? cleaned : value, retired };
+  let result = value;
+
+  const topFound = RETIRED_TOP_LEVEL_KEYS.filter((key) => key in result);
+  if (topFound.length) {
+    retired.push(...topFound);
+    result = omit(result, topFound);
+  }
+
+  if (isObject(result.models)) {
+    let modelsChanged = false;
+    const models = { ...result.models };
+    for (const [host, roles] of Object.entries(models)) {
+      if (!isObject(roles)) continue;
+      const found = RETIRED_MODEL_KEYS.filter((key) => key in roles);
+      if (!found.length) continue;
+      retired.push(...found.map((key) => `models.${host}.${key}`));
+      models[host] = omit(roles, found);
+      modelsChanged = true;
+    }
+    if (modelsChanged) result = { ...result, models };
+  }
+
+  if (isObject(result.claude)) {
+    const found = RETIRED_CLAUDE_KEYS.filter((key) => key in result.claude);
+    if (found.length) {
+      retired.push(...found.map((key) => `claude.${key}`));
+      result = { ...result, claude: omit(result.claude, found) };
+    }
+  }
+
+  if (isObject(result.guard)) {
+    const found = RETIRED_GUARD_KEYS.filter((key) => key in result.guard);
+    if (found.length) {
+      retired.push(...found.map((key) => `guard.${key}`));
+      result = { ...result, guard: omit(result.guard, found) };
+    }
+  }
+
+  return { value: retired.length ? result : value, retired };
 }
 
 export async function resolveConfig(input, { home = os.homedir(), source = "config" } = {}) {
   const schema = await loadSchema();
-  const { value } = withoutRetiredKeys(withHaresKey(input, source));
+  const { value } = withoutRetiredKeys(input);
   const errors = validate(value, schema);
   if (errors.length) throw new ConfigError(`${source} is invalid:\n${errors.join("\n")}`);
   const config = withDefaults(value, schema);
@@ -232,7 +193,6 @@ export async function loadConfig({ file = configPath(), home = os.homedir() } = 
   } catch (error) {
     throw new ConfigError(`${file} is not valid JSON: ${error.message}`);
   }
-  // Retired keys are named as the file spells them (segwi.runner in a file still on the old key).
   return { file, exists: true, config: await resolveConfig(value, { home, source: file }), retired: withoutRetiredKeys(value).retired };
 }
 

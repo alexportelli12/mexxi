@@ -26,8 +26,13 @@ import os from "node:os";
 import { SHELL_TOOLS } from "./guard-rules.mjs";
 import { pruneStale, sessionFile, sessionStateDirectory } from "./session-state.mjs";
 
-// File-editing tools by host: Claude Code, Codex (apply_patch), OpenCode.
-export const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch", "edit", "write", "patch", "multiedit"]);
+// File-editing tools by host: Claude Code, Codex (apply_patch), OpenCode, Antigravity.
+export const EDIT_TOOLS = new Set([
+  "Edit", "Write", "MultiEdit", "NotebookEdit",
+  "apply_patch",
+  "edit", "write", "patch", "multiedit",
+  "edit_file", "write_file",
+]);
 
 export function stateDirectory(home = os.homedir()) {
   return sessionStateDirectory("loop-breaker", home);

@@ -16,20 +16,12 @@
     "replaces": "implementation-workspace"
   },
   {
-    "name": "hares",
-    "kind": "cli",
-    "partOfSpeech": "verb",
-    "meaning": ["to follow"],
-    "job": "Starts, follows and answers mexxi runs from your phone or any MCP client, on a machine you own.",
-    "replaces": null
-  },
-  {
     "name": "wettaq",
     "kind": "command",
     "partOfSpeech": "verb",
     "meaning": ["to carry out"],
     "job": "Takes a request in plain words to one tested, reviewed pull request.",
-    "replaces": "implement"
+    "replaces": null
   },
   {
     "name": "lesti",
@@ -37,46 +29,6 @@
     "partOfSpeech": "verb",
     "meaning": ["to get something ready"],
     "job": "Opens one pull request that gets a repository ready for mexxi.",
-    "replaces": null
-  },
-  {
-    "name": "ittestja",
-    "kind": "command",
-    "partOfSpeech": "verb",
-    "meaning": ["to test"],
-    "job": "Tries a page or flow in a real browser and reports what is broken, without changing code.",
-    "replaces": "qa"
-  },
-  {
-    "name": "irrevedi",
-    "kind": "command",
-    "partOfSpeech": "verb",
-    "meaning": ["to review"],
-    "job": "Reviews a pull request in its own worktree and posts the findings as one GitHub review that only comments.",
-    "replaces": null
-  },
-  {
-    "name": "fassal",
-    "kind": "command",
-    "partOfSpeech": "verb",
-    "meaning": ["to design"],
-    "job": "Writes a product's UX principles, so agents make interface decisions the way you would.",
-    "replaces": "ux.principles"
-  },
-  {
-    "name": "sewwi",
-    "kind": "command",
-    "partOfSpeech": "verb",
-    "meaning": ["to repair", "to mend"],
-    "job": "Audits or changes the workflow itself: its commands, skills, agents and rules.",
-    "replaces": "update-my-workflow"
-  },
-  {
-    "name": "irrifletti",
-    "kind": "command",
-    "partOfSpeech": "verb",
-    "meaning": ["to reflect"],
-    "job": "Looks back at your recent agent sessions, privately, to show whether a change to the workflow helped.",
     "replaces": null
   },
   {

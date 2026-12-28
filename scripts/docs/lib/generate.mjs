@@ -20,17 +20,16 @@ const UNDER_THE_HOOD = ["Principles", "Decisions", "History"];
 // The session statistics behind the problems are evidence, not a first read,
 // and only people moving an old install need the migration guide.
 // hares is opt-in and has its own settings, so its guide sits with the configuration pages.
-const HANDWRITTEN_SECTIONS = { "host-details": "Configuration", "migrating-from-coding-agent-config": "History", hares: "Configuration", "where-the-problems-come-from": "Principles" };
+const HANDWRITTEN_SECTIONS = { "host-details": "Configuration", "migrating-from-coding-agent-config": "History", "where-the-problems-come-from": "Principles" };
 // Hand-written opening of the generated configuration page, not a page itself.
 const CONFIGURATION_GUIDE = "docs/configuration-guide.md";
 
 // What each skill is for; every skill names one in `metadata.group`.
 const SKILL_GROUPS = {
   run: { title: "The run itself", text: "What a `/wettaq` run loads along the way: test design, checking the UI in a browser, the independent review and the pull request." },
-  repository: { title: "Understanding a repository", text: "A map of a whole repository, for work that needs one first, such as `/lesti`'s audit." },
-  ui: { title: "UI work", text: "Design judgement and tests for interfaces, loaded when a change has a UI. Some are for one stack only." },
+  ui: { title: "UI work", text: "Design judgement and framework guidance for interfaces, loaded when a change has a UI." },
   setup: { title: "Setup", text: "Installing, repairing and upgrading mexxi itself." },
-  mexxi: { title: "Working on mexxi", text: "For changing mexxi: its docs, its rules and its skills." },
+  mexxi: { title: "Working on mexxi", text: "For changing mexxi: its docs and its rules." },
 };
 
 // The CLI page groups ibni's subcommands by who runs them. A subcommand in no
@@ -38,7 +37,7 @@ const SKILL_GROUPS = {
 const CLI_GROUPS = [
   {
     title: "The agent's lifecycle",
-    text: "The agent runs these during a `/wettaq` run. `verify` runs once before the change and again for the code it will deliver. A review that changes nothing uses the existing result. `setup` runs when the dependencies are out of date. `record` records each browser check or review, and `publish-media` uploads screenshots when the run needs them. `publish` brings in the latest default branch and records the receipt for the verified code it pushes. The agent runs `sync` first when it picks up an existing pull request. `publish-tour` puts a page that explains the change in pictures on the pull request. `ci-wait` waits for the pull request's checks to pass.",
+    text: "The agent runs these during a `/wettaq` run. `verify` runs once before the change and again for the code it will deliver. A review that changes nothing uses the existing result. `setup` runs when the dependencies are out of date. `record` records each browser check or review, and `publish-media` uploads screenshots when the run needs them. `publish` brings in the latest default branch and records the receipt for the verified code it pushes. The agent runs `sync` first when it picks up an existing pull request. `publish-tour` puts a page that explains the change in pictures on the pull request. `ci-wait` waits for the pull request's checks to pass when the host has no native pull request watcher.",
     diagram: [
       "sequenceDiagram",
       "  participant A as Agent",
@@ -76,17 +75,7 @@ const CLI_GROUPS = [
   {
     title: "Commands you might run",
     text: "You might run these yourself now and then, to see what a run left behind or to continue a pull request from a new session.",
-    names: ["list", "info", "cleanup", "stats", "adopt"],
-  },
-  {
-    title: "Compatibility",
-    text: "Older clients can still record a receipt explicitly. Publishing now records it as part of the push.",
-    names: ["record-evidence"],
-  },
-  {
-    title: "Reviews",
-    text: "`/irrevedi` and ħares run `review` to give an agent review of a pull request its own worktree at the pull request's head, with no branch. `cleanup` removes it once the pull request has merged or closed.",
-    names: ["review"],
+    names: ["list", "info", "cleanup", "adopt"],
   },
 ];
 
@@ -98,7 +87,7 @@ const isAlias = (text) => /^Old name for \//.test(parseFrontmatter(text).data.de
 function routeFor(file, aliasTargets) {
   let match;
   if (file === "README.md") return "index";
-  if (file === "AGENTS.md") return "principles/agents";
+  if (file === "rules/AGENTS.md" || file === "AGENTS.md") return "principles/agents";
   if (file === "names.json") return "names";
   if (file === "config.schema.json") return "configuration/index";
   if (file === "skills/workflow-for-alex/SKILL.md") return "principles/workflow";
@@ -237,6 +226,7 @@ function hostGrants(name, { claude, codex, opencode, schema, role }) {
   rows.push(`| Claude Code | ${claudeTools ? `tools: ${codeCell(claudeTools)}` : "the session's tools"} | the session's | ${model("claude")} |`);
   rows.push(`| Codex | the session's tools | ${codex[name]?.sandbox_mode ? codeCell(codex[name].sandbox_mode) : "the session's"} | ${model("codex")} |`);
   rows.push(`| OpenCode | ${summary.replace(/\|/g, "\\|")} | the session's | ${model("opencode")} |`);
+  rows.push(`| Antigravity | read-only subagent skill | the session's | ${model("antigravity")} |`);
   return rows;
 }
 
@@ -246,16 +236,22 @@ function installerRows(entries, checkout, tracked) {
   const skillDirs = new Set(tracked.filter((name) => /^skills\/[^/]+\/SKILL\.md$/.test(name)).map((name) => name.split("/")[1]));
   const kept = entries.filter(([, source]) => {
     const own = source.match(/\/skills\/([^/]+)$/)?.[1];
-    return !own || own === "verifika" || skillDirs.has(own);
+    return !own || own === "verifika" || own === "code-reviewer" || own.startsWith("mexxi-") || skillDirs.has(own);
   });
-  const generalise = (value) => /\/verifika$/.test(value) ? value : value.replace(/\/skills\/([^/]+)$/, "/skills/<name>").replace(/\/agents\/[^/]+\.(md|toml)$/, "/agents/<agent>.$1").replace(/\/codex\/skills\/[^/]+$/, "/codex/skills/<command>").replace(/\/\.agents\/skills\/(?!<)[^/]+$/, "/.agents/skills/<name>");
+  const generalise = (value) => /\/verifika$/.test(value) ? value : value
+    .replace(/\/antigravity\/skills\/mexxi-[^/]+$/, "/antigravity/skills/<command>")
+    .replace(/\/codex\/skills\/[^/]+$/, "/codex/skills/<command>")
+    .replace(/\/skills\/mexxi-[^/]+$/, "/skills/<command>")
+    .replace(/\/skills\/(?!code-reviewer$|verifika$|mexxi-|<)[^/]+$/, "/skills/<name>")
+    .replace(/\/agents\/[^/]+\.(md|toml)$/, "/agents/<agent>.$1")
+    .replace(/\/\.agents\/skills\/(?!<|verifika$|mexxi-)[^/]+$/, "/.agents/skills/<name>");
   const groups = new Map();
   for (const [destination, source, host] of kept) {
     const key = `${host}\0${generalise(destination)}\0${generalise(source)}`;
     groups.set(key, [...(groups.get(key) ?? []), [destination, source]]);
   }
   const shorten = (value) => value.replace(checkout, "<checkout>").replace(/^.*\/generated\//, "<generated>/");
-  const hostOrder = ["opencode", "claude", "codex", "shared"];
+  const hostOrder = ["opencode", "claude", "codex", "antigravity", "shared"];
   const ordered = [...groups].sort(([a], [b]) => hostOrder.indexOf(a.split("\0")[0]) - hostOrder.indexOf(b.split("\0")[0]));
   return ordered.map(([key, members]) => {
     const [host, destination, source] = key.split("\0");
@@ -297,13 +293,12 @@ export async function generatePages({ root, files }) {
     const { body } = parseFrontmatter(get(file));
     add({ route, title: titleOf(body, route), nav: titleOf(body, route), section: HANDWRITTEN_SECTIONS[route] ?? "Start here", markdown: rewriteLinks(body, context(file, route)) });
   }
-  // hares was called segwi, and the accepted decision records (never edited) still link to its old page.
-  add({ route: "segwi", title: "segwi is now ħares", nav: "segwi (now ħares)", section: "History", markdown: `# segwi is now ħares\n\nħares was called segwi until it was renamed. Its guide is [ħares](${pageLink("segwi", "hares")}).\n` });
+  // Accepted decision records 0011 and 0027 link to segwi.md, so keep a
+  // short history stub pointing to the decision that retired it.
+  add({ route: "segwi", title: "segwi and ħares (retired)", nav: "segwi and ħares (retired)", section: "History", markdown: `# segwi and ħares (retired)\n\nsegwi (later renamed ħares) was retired by [decision 0032](${pageLink("segwi", "decisions/0032-trim-workflow-retire-hares-and-add-antigravity")}).\n` });
   // The names page is a small dictionary: one entry per name, each with the
   // page where you meet it.
   const nameLink = (entry) => {
-    // hares is a CLI too, but it has a guide of its own instead of a generated reference.
-    if (entry.name === "hares") return `[the hares guide](${pageLink("names", "hares")})`;
     const target = { command: `commands/${entry.name}`, skill: `skills/${entry.name}`, cli: "cli/index", repo: "index" }[entry.kind];
     const label = { command: `the /${entry.name} command`, skill: `the ${entry.name} skill`, cli: "the ibni CLI", repo: "the overview" }[entry.kind];
     return `[${label}](${pageLink("names", target)})`;
@@ -313,10 +308,7 @@ export async function generatePages({ root, files }) {
     `Read more: ${nameLink(entry)}.`,
     "",
   ]);
-  // Only the old command names still work, as aliases; the others are history.
-  const renamed = (kind) => names.filter((entry) => entry.replaces && (kind === "command") === (entry.kind === "command"));
-  const oldCommands = renamed("command").map((entry) => `\`/${entry.name}\` was \`/${entry.replaces}\``);
-  const oldOthers = renamed("other").map((entry) => `\`${entry.name}\` was \`${entry.replaces}\``);
+  const oldOthers = names.filter((entry) => entry.replaces).map((entry) => `\`${entry.name}\` was \`${entry.replaces}\``);
   add({
     route: "names",
     title: "The names",
@@ -332,15 +324,18 @@ export async function generatePages({ root, files }) {
       "Each meaning is the sense the word has in mexxi; most of these words have others too.",
       "",
       ...nameEntries,
-      "## Old names",
-      "",
-      `Some tools had English names before. The old command names still work for one release: ${oldCommands.join("; ")}. The repository and the CLI were renamed too: ${oldOthers.join("; ")}.`,
-      "",
+      ...(oldOthers.length ? [
+        "## Old names",
+        "",
+        `Some tools had English names before: ${oldOthers.join("; ")}.`,
+        "",
+      ] : []),
     ].join("\n"),
   });
 
   // Principles.
-  add({ route: "principles/agents", title: titleOf(get("AGENTS.md"), "Principles"), nav: "Engineering principles", section: "Principles", markdown: fromSource("AGENTS.md", "principles/agents") });
+  const rulesFile = files.has("rules/AGENTS.md") ? "rules/AGENTS.md" : "AGENTS.md";
+  add({ route: "principles/agents", title: titleOf(get(rulesFile), "Principles"), nav: "Engineering principles", section: "Principles", markdown: fromSource(rulesFile, "principles/agents") });
 
   // Decisions: one page per record in docs/decisions/, plus an index. A record
   // is named NNNN-slug.md, titled "# NNNN. Title", and states its status and
@@ -456,7 +451,7 @@ export async function generatePages({ root, files }) {
     markdown: [
       "# Commands",
       "",
-      "A command is a workflow you start by typing its name in your coding agent's chat, such as `/wettaq show the last sync time on the settings page`. Each is one Markdown file in `commands/`, shared by all three hosts; Codex runs them as `$mexxi-<name>` skills.",
+      "A command is a workflow you start by typing its name in your coding agent's chat, such as `/wettaq show the last sync time on the settings page`. Each is one Markdown file in `commands/`, shared by all four hosts; Codex and Antigravity run them as `mexxi-<name>` skills.",
       "",
       "They are listed by how often you will use them: `/wettaq` for every change, then the ones you use once per repository or now and then.",
       "",
@@ -474,7 +469,7 @@ export async function generatePages({ root, files }) {
   for (const name of Object.keys(about)) {
     if (!files.has(`agent/${name}.md`)) throw new DocsError(`docs/agents.json describes ${name}, which has no agent/${name}.md`);
   }
-  const roles = { "ui-designer": "uiDesigner", "code-reviewer": "reviewer" };
+  const roles = { "code-reviewer": "reviewer" };
   const agentRows = [];
   for (const file of [...files.keys()].filter((name) => /^agent\/[^/]+\.md$/.test(name)).sort()) {
     const name = posix.basename(file, ".md");
@@ -580,7 +575,7 @@ export async function generatePages({ root, files }) {
   // Configuration: the hand-written guide (why two files, common changes),
   // then every key from the schemas, then what the installer links.
   const { links } = await import(pathToFileURL(path.join(root, "scripts/install.mjs")).href);
-  const installation = await links({ home: "~", checkout: root, generated: "<generated>", hosts: { opencode: true, claude: true, codex: true } });
+  const installation = await links({ home: "~", checkout: root, generated: "<generated>", hosts: { opencode: true, claude: true, codex: true, antigravity: true } });
   const groups = Object.entries(schema.properties).filter(([key, property]) => key !== "$schema" && !property.deprecated);
   const guide = parseFrontmatter(get(CONFIGURATION_GUIDE)).body;
   const keyRows = (properties) => schemaRows({ properties }).map((row) => `| ${codeCell(row.name)} | ${row.type} | ${codeCell(JSON.stringify(row.default))} | ${row.description.replace(/\|/g, "\\|")} |`);

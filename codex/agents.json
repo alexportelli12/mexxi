@@ -1,7 +1,4 @@
 {
-  "ui-designer": {
-    "description": "Design and implement repository-grounded UI with practical targeted rendered validation"
-  },
   "code-reviewer": {
     "description": "Independently review completed changes, including UI/UX when relevant",
     "sandbox_mode": "read-only"

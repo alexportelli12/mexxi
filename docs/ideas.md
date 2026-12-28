@@ -11,7 +11,7 @@ sources:
   - scripts/hooks/loop-breaker.mjs
   - docs/decisions/*.md
   - config.schema.json
-reviewed: 2026-12-22
+reviewed: 2026-12-28
 ---
 
 # The ideas behind mexxi
@@ -34,7 +34,7 @@ Your checkout stays exactly as you left it, and you can run several tasks side b
 
 An agent will say "done, all tests pass" whether or not it ran them. A claim can be talked around; a command that passes or fails cannot.
 
-Each repository has one [verify command](glossary.md#verify), `npm run verify` by default: your tests, linters and build in one pass/fail run. It must pass before work starts, so an old failure is never blamed on the change, and again at the end. `ibni` runs it itself and records the exact code it passed on. `ibni` refuses to push any other code, so a change made afterwards has to be checked and recorded again. That holds in a session that [ħares](hares.md) starts too, which runs the verify command as your own terminal does.
+Each repository has one [verify command](glossary.md#verify), `npm run verify` by default: your tests, linters and build in one pass/fail run. It must pass before work starts, so an old failure is never blamed on the change, and again at the end. `ibni` runs it itself and records the exact code it passed on. `ibni` refuses to push any other code, so a change made afterwards has to be checked and recorded again.
 
 The pull request's evidence line starts with `verify ✓`. If the repository's checks were already failing, the run stops and tells you instead of building on top of them. [Decision 0010](decisions/0010-repository-names-its-verify-command.md) and [decision 0014](decisions/0014-ibni-runs-setup-and-verify.md)
 
@@ -76,6 +76,6 @@ Most people can review the pull request in about a minute. [Reviewing a mexxi pu
 
 An agent that gets stuck occasionally does something destructive: a force push, a merge, a retry of the same failing command twenty times.
 
-The rules forbid merging, force pushing and pushing to the default branch. A [guard](glossary.md#guard) hook backs some of them up by blocking those commands. It backs up the everyday shell rules too: a command that would fail for an avoidable reason comes back with the corrected command, never silently rewritten. The [loop breaker](glossary.md#loop-breaker) tells the agent to stop and rethink when the same command fails a third time. The rules still bind where the guard cannot see. When an agent reviews a pull request with [`/irrevedi`](../commands/irrevedi.md), its rules allow one comment review and no edits, and the guard backs that up too ([decision 0029](decisions/0029-agent-review-is-comment-only.md)).
+The rules forbid merging, force pushing and pushing to the default branch. A [guard](glossary.md#guard) hook backs some of them up by blocking those commands. It backs up the everyday shell rules too: a command that would fail for an avoidable reason comes back with the corrected command, never silently rewritten. The [loop breaker](glossary.md#loop-breaker) tells the agent to stop and rethink when the same command fails a third time. The rules still bind where the guard cannot see.
 
 Mostly you notice nothing: the agent never merges, never pushes to your main branch, and stops to report rather than forcing its way through. [Decision 0006](decisions/0006-rules-stay-rules-guard-backs-up.md) and [decision 0021](decisions/0021-hooks-refuse-with-the-fix.md)

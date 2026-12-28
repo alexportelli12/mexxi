@@ -5,12 +5,18 @@
 //
 // GitHub shows an HTML artifact in a sandboxed frame that runs no <script>,
 // follows no link and loads nothing from another host, so the page uses none.
-import { readFile } from "node:fs/promises";
+import { execFile as execFileCallback } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { SECRET_PATTERNS } from "../../lib/redact.mjs";
 import { WorkspaceError } from "./errors.mjs";
 import { cleanOutput, git } from "./git.mjs";
 import { lineCounts, renderMap } from "./tour-map.mjs";
+
+const execFile = promisify(execFileCallback);
+const MAX_COMPRESSED_WIDTH = 1280;
 
 const STYLE = new URL("./tour.css", import.meta.url);
 // GitHub documents no limit; people have seen 503s, and artifacts that never
@@ -153,10 +159,43 @@ async function excerpt(root, change, reference) {
   return `<figure class="code"><figcaption>${escapeHtml(file)}, ${start === end ? `line ${start}` : `lines ${start}–${end}`}${before ? ", before" : ""}</figcaption><pre>${rows.join("")}</pre></figure>`;
 }
 
-async function image({ image: source, alt }, imageFile) {
+// Best-effort downscale + re-encode via ffmpeg when a tour exceeds
+// MAX_TOUR_BYTES. Reads the original file without modifying it and writes only
+// to a temporary directory. Returns null when ffmpeg is unavailable, fails, or
+// does not shrink the image.
+async function compressImage(sourcePath, originalSize) {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "ibni-tour-"));
+  try {
+    const scale = `scale='min(${MAX_COMPRESSED_WIDTH},iw)':-1`;
+    const attempts = [
+      { output: path.join(tempDir, "out.webp"), type: "image/webp", args: ["-y", "-v", "error", "-i", sourcePath, "-vf", scale, "-frames:v", "1", "-c:v", "libwebp", "-quality", "75"] },
+      { output: path.join(tempDir, "out.jpg"), type: "image/jpeg", args: ["-y", "-v", "error", "-i", sourcePath, "-vf", scale, "-frames:v", "1", "-q:v", "6"] },
+    ];
+    for (const attempt of attempts) {
+      try {
+        await execFile("ffmpeg", [...attempt.args, attempt.output], { timeout: 30_000 });
+        const buffer = await readFile(attempt.output);
+        if (buffer.length > 0 && buffer.length < originalSize) {
+          return { buffer, type: attempt.type };
+        }
+      } catch (error) {
+        if (error?.code === "ENOENT") return null;
+      }
+    }
+    return null;
+  } finally {
+    await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+async function image({ image: source, alt }, imageFile, { compress = false } = {}) {
   const type = IMAGE_TYPES[path.extname(source).toLowerCase()];
   if (!type) throw new WorkspaceError(`the tour cannot show ${source}`, `Use a file in evidenceDir: ${Object.keys(IMAGE_TYPES).join(", ")}`);
-  return `<img src="data:${type};base64,${(await readFile(await imageFile(source))).toString("base64")}" alt="${escapeHtml(alt)}">`;
+  const filePath = await imageFile(source);
+  const original = await readFile(filePath);
+  const compressed = compress && type !== "image/gif" ? await compressImage(filePath, original.length) : null;
+  const payload = compressed ?? { buffer: original, type };
+  return `<img src="data:${payload.type};base64,${payload.buffer.toString("base64")}" alt="${escapeHtml(alt)}">`;
 }
 
 const TEST_FILE = /(^|\/)(tests?|__tests__|e2e)\/|[._-](test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$/;
@@ -221,31 +260,43 @@ export async function renderTour({ root, base, head, source, imageFile }) {
   const components = stages.flatMap((stage) => stage.components);
   const references = [...components, ...tour.steps].flatMap(({ lines }) => lines);
   const code = new Map(await Promise.all(references.map(async (reference) => [reference, await excerpt(root, change, reference)])));
-  const figure = async (shot, label) => `<figure>${await image(shot, imageFile)}<figcaption>${label}</figcaption></figure>`;
-  const screens = await Promise.all(tour.screens.map(async ({ caption, before, after }) => `<p>${prose(caption)}</p><div class="${before ? "pair" : "single"}">${before ? await figure(before, "Before") : ""}${await figure(after, before ? "After" : "Now")}</div>`));
+  const renderScreens = (compress) => {
+    const figure = async (shot, label) => `<figure>${await image(shot, imageFile, { compress })}<figcaption>${label}</figcaption></figure>`;
+    return Promise.all(tour.screens.map(async ({ caption, before, after }) => `<p>${prose(caption)}</p><div class="${before ? "pair" : "single"}">${before ? await figure(before, "Before") : ""}${await figure(after, before ? "After" : "Now")}</div>`));
+  };
 
-  const page = `<!doctype html>
+  const style = await readFile(STYLE, "utf8");
+  const changesSection = tour.changes.length ? changeTable(tour.changes) : "";
+  const mapSection = components.length ? renderMap({ stages, steps: tour.steps, elsewhere: unmapped(files, components), text: prose, code: (lines) => lines.map((reference) => code.get(reference)).join("") }) : "";
+  const watchSection = tour.watch ? `<section class="watch"><h2>Watch out for</h2><p>${prose(tour.watch)}</p></section>` : "";
+  const filesSection = fileList(files, components);
+  const buildPage = (screens) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Visual tour</title>
 <style>
-${await readFile(STYLE, "utf8")}</style>
+${style}</style>
 </head>
 <body>
 <main>
 <header><h1>${prose(tour.title)}</h1><p class="lead">${prose(tour.summary)}</p></header>
-${tour.changes.length ? changeTable(tour.changes) : ""}
+${changesSection}
 ${screens.length ? `<section><h2>On screen</h2>${screens.join("\n")}</section>` : ""}
-${components.length ? renderMap({ stages, steps: tour.steps, elsewhere: unmapped(files, components), text: prose, code: (lines) => lines.map((reference) => code.get(reference)).join("") }) : ""}
-${tour.watch ? `<section class="watch"><h2>Watch out for</h2><p>${prose(tour.watch)}</p></section>` : ""}
-${fileList(files, components)}
+${mapSection}
+${watchSection}
+${filesSection}
 <footer class="muted">Commit ${head.slice(0, 7)}. The code, line counts and New or Changed labels come from Git; the explanations are the agent’s.</footer>
 </main>
 </body>
 </html>
 `;
+
+  let page = buildPage(await renderScreens(false));
+  if (Buffer.byteLength(page) > MAX_TOUR_BYTES && tour.screens.length > 0) {
+    page = buildPage(await renderScreens(true));
+  }
   const bytes = Buffer.byteLength(page);
   if (bytes > MAX_TOUR_BYTES) {
     throw new WorkspaceError(`the tour is ${(bytes / 1024 / 1024).toFixed(1)} MB; GitHub stops loading artifacts not far above ${MAX_TOUR_BYTES / 1024 / 1024} MB`, "Use fewer, smaller or cropped images.");

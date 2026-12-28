@@ -13,6 +13,7 @@ export const SITE_URL = "https://alexportelli12.github.io/mexxi/docs/";
 export const ALLOWLIST = [
   "README.md",
   "AGENTS.md",
+  "rules/AGENTS.md",
   "names.json",
   "prompts.json",
   "config.schema.json",

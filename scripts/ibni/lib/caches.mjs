@@ -11,10 +11,13 @@ import { git } from "./git.mjs";
 // From one ignored entry, as `git ls-files --directory` names it, the cache
 // inside it to copy, or null.
 export function cacheFor(entry) {
-  const name = path.posix.basename(entry.replace(/\/$/, ""));
+  const trimmed = entry.replace(/\/$/, "");
+  const name = path.posix.basename(trimmed);
   if (entry.endsWith("/")) {
     if (name === ".next") return `${entry}cache`;
-    if (name === "node_modules") return `${entry}.vite/vitest`;
+    if (name === ".angular") return `${entry}cache`;
+    if (name === "cache" && path.posix.basename(path.posix.dirname(trimmed)) === ".angular") return trimmed;
+    if (name === "node_modules") return `${entry}.vite`;
     return null;
   }
   return name.endsWith(".tsbuildinfo") || name === ".eslintcache" ? entry : null;
@@ -51,8 +54,9 @@ export async function copyWarmCaches(controlRoot, worktreePath, { limit = CACHE_
     const destination = path.join(worktreePath, cache);
     if (!await pathExists(source) || await pathExists(destination)) continue;
     // Without an install there is no node_modules, and creating one for the
-    // Vitest cache alone would look like an install that happened.
-    if (name.endsWith(".vite/vitest") && !await pathExists(path.join(worktreePath, path.dirname(path.dirname(name))))) continue;
+    // Vite/Vitest cache alone would look like an install that happened.
+    if ((name === "node_modules/.vite" || name.endsWith("/node_modules/.vite"))
+      && !await pathExists(path.join(worktreePath, path.dirname(name)))) continue;
     try {
       const size = await sizeWithin(source, limit);
       if (size === null) {

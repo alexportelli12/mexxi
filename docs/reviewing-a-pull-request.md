@@ -6,7 +6,7 @@ sources:
   - commands/wettaq.md
   - scripts/ibni/lib/tour.mjs
   - scripts/ibni/lib/tour-map.mjs
-reviewed: 2026-12-23
+reviewed: 2026-12-28
 ---
 
 # Reviewing a mexxi pull request
@@ -97,4 +97,4 @@ Read the diff, or ask someone who knows that area, when:
 
 ## Asking for changes
 
-Ask with `/wettaq` and the pull request's link in a new session, for example `/wettaq follow up on <pull request URL>: keep the old label as a tooltip`. It picks up the same [worktree](glossary.md#worktree), reads your review comments and the checks, runs the same gates and updates the same pull request. Once you merge, the same command runs any steps listed under **After merge**. For a second look without code changes, [`/ittestja`](../commands/ittestja.md), the command that tests a UI by hand in a browser, returns a findings report. [Commands](../commands/index.md) lists the rest, with the problem each one solves.
+Ask with `/wettaq` and the pull request's link in a new session, for example `/wettaq follow up on <pull request URL>: keep the old label as a tooltip`. It picks up the same [worktree](glossary.md#worktree), reads your review comments and the checks, runs the same gates and updates the same pull request. Once you merge, the same command runs any steps listed under **After merge**. [Commands](../commands/index.md) lists every command and what it solves.

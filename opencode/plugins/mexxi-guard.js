@@ -1,28 +1,23 @@
-// OpenCode's side of the shared guard, loop breaker and test-design nudge.
-// OpenCode has no command hooks, so this plugin calls the same modules Claude
-// Code and Codex run as hook scripts. The rendered opencode.json loads it by its path in the
-// mexxi clone, so the relative imports below resolve there.
+// OpenCode's side of the shared guard and loop breaker. OpenCode has no
+// command hooks, so this plugin calls the same modules Claude Code, Codex and
+// Antigravity run as hook scripts. The rendered opencode.json loads it by its
+// path in the mexxi clone, so the relative imports below resolve there.
 //
 // A refused call throws, which OpenCode reports to the agent as the tool's
-// error. Edit tools go to the guard too, which refuses them only in review
-// mode (decision 0029). A third identical failure appends the loop breaker's message to the
-// tool's output, and the session's first test-file edit appends the nudge to
-// load test-design.
+// error. A third identical failure appends the loop breaker's message to the
+// tool's output.
 //
 // The guard is imported when a call arrives, not when the plugin loads: a
 // guard that cannot load (a half-finished checkout, a bad edit) then refuses
 // every shell call rather than leaving OpenCode running without its plugin.
 import path from "node:path";
 
-const EDIT_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch"]);
-
 // The plugin API's shape (@opencode-ai/plugin's Plugin type), written plainly
 // so nothing has to be installed for OpenCode to load it.
 async function server({ directory }) {
   return {
     "tool.execute.before": async (input, output) => {
-      const editing = EDIT_TOOLS.has(input.tool);
-      if (input.tool !== "bash" && !editing) return;
+      if (input.tool !== "bash") return;
       let guardToolCall;
       let refusalMessage;
       try {
@@ -30,14 +25,12 @@ async function server({ directory }) {
       } catch (error) {
         throw new Error(`mexxi guard could not load; refusing: ${error.message}`);
       }
-      const verdict = await guardToolCall(editing
-        ? { tool_name: input.tool, tool_input: output.args ?? {}, cwd: directory, session_id: input.sessionID }
-        : {
-          tool_name: "bash",
-          tool_input: { command: output.args?.command },
-          cwd: path.resolve(directory, output.args?.workdir ?? "."),
-          session_id: input.sessionID,
-        }, { host: "opencode" });
+      const verdict = await guardToolCall({
+        tool_name: "bash",
+        tool_input: { command: output.args?.command },
+        cwd: path.resolve(directory, output.args?.workdir ?? "."),
+        session_id: input.sessionID,
+      }, { host: "opencode" });
       if (verdict) throw new Error(refusalMessage(verdict));
     },
     "tool.execute.after": async (input, output) => {
@@ -60,13 +53,6 @@ async function server({ directory }) {
         if (message) output.output = `${output.output ?? ""}\n\nmexxi loop breaker: ${message}`;
       } catch {
         // Counting is advisory and must never fail the tool call.
-      }
-      try {
-        const { firstTestEdit } = await import("../../scripts/hooks/test-design-nudge.mjs");
-        const nudge = await firstTestEdit(event);
-        if (nudge) output.output = `${output.output ?? ""}\n\nmexxi: ${nudge}`;
-      } catch {
-        // The nudge is advisory too.
       }
     },
   };

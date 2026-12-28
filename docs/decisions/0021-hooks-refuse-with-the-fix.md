@@ -1,5 +1,5 @@
 ---
-status: Accepted; shell-read refusal superseded by 0030
+status: Accepted; shell-read refusal superseded by 0030; shell-option gating and pgrep-loop guardrail added by 0032
 date: 2026-11-14
 ---
 

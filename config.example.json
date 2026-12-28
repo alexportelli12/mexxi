@@ -7,21 +7,22 @@
   "hosts": {
     "opencode": true,
     "claude": true,
-    "codex": true
+    "codex": true,
+    "antigravity": true
   },
   "models": {
     "opencode": {
       "general": null,
       "explore": null,
-      "uiDesigner": null,
       "reviewer": null
     },
     "claude": {
-      "uiDesigner": null,
       "reviewer": null
     },
     "codex": {
-      "uiDesigner": null,
+      "reviewer": null
+    },
+    "antigravity": {
       "reviewer": null
     }
   },
@@ -67,60 +68,13 @@
     "repeatedFailureLimit": 3
   },
   "claude": {
-    "bashMaxTimeoutMs": 900000,
-    "contextNudgePercent": 70
+    "bashMaxTimeoutMs": 900000
   },
   "forge": {
     "hosts": {}
   },
-  "hares": {
-    "enabled": false,
-    "bind": {
-      "host": "127.0.0.1",
-      "port": 4280
-    },
-    "repositories": [],
-    "extensions": [],
-    "auth": {
-      "web": {
-        "mode": "localhost-only",
-        "header": "Tailscale-User-Login",
-        "allowed": [],
-        "hostname": ""
-      }
-    },
-    "limits": {
-      "concurrentRuns": 2,
-      "runsPerDay": 20,
-      "taskMaxChars": 20000,
-      "inputMaxChars": 20000
-    },
-    "push": true,
-    "vapidSubject": "",
-    "notifications": {
-      "events": {
-        "asks": true,
-        "finishes": true,
-        "mainRed": true,
-        "prReady": false,
-        "newBump": false
-      },
-      "quietHours": {
-        "enabled": false,
-        "start": "23:00",
-        "end": "07:00"
-      },
-      "timeZone": ""
-    },
-    "service": {
-      "systemdUserUnit": false
-    }
-  },
   "retro": {
     "output": "retro/",
     "transcriptRetentionDays": 90
-  },
-  "mods": [
-    "run-pane"
-  ]
+  }
 }

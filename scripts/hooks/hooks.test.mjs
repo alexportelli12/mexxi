@@ -18,6 +18,7 @@ process.on("exit", () => rmSync(base, { recursive: true, force: true }));
 const home = path.join(base, "home");
 const configFile = path.join(base, "config.json");
 process.env.HOME = home;
+process.env.SHELL = "/bin/zsh";
 process.env.MEXXI_CONFIG = configFile;
 // Production deploys are personal, so the default deny list leaves them out;
 // this config adds the common ones, as config.schema.json suggests, so the
@@ -27,8 +28,8 @@ const defaultDeny = JSON.parse(await readFile(new URL("../../config.schema.json"
 const baseConfig = JSON.stringify({ guard: { protectedBranches: ["release"], deny: [...defaultDeny, ...personalDeny] } });
 await writeFile(configFile, baseConfig);
 const { default: opencodePlugin } = await import("../../opencode/plugins/mexxi-guard.js");
+const { detectShellOptions, guardToolCall, helpReason, isTaskWorktree } = await import("./guard-rules.mjs");
 const { exitCode } = await import("./loop-breaker.mjs");
-const { isTestFile, patchPaths } = await import("./test-design-nudge.mjs");
 const { resolveConfig } = await import("../lib/config.mjs");
 const { claudeHooks, codexHooks, mergeOwnedHooks } = await import("../lib/host-hooks.mjs");
 
@@ -63,6 +64,9 @@ const claudeInput = (command, cwd) => ({
 const codexInput = (command, cwd) => ({
   session_id: "codex-session", transcript_path: null, cwd, hook_event_name: "PreToolUse", model: "gpt-5.6-luna",
   permission_mode: "default", tool_name: "Bash", tool_input: { command }, tool_use_id: "call_1", turn_id: "turn_1",
+});
+const antigravityInput = (command, cwd, { name = "run_command", args = { CommandLine: command }, conversationId = "ag-session" } = {}) => ({
+  toolCall: { id: "tc_1", name, args }, cwd, conversationId,
 });
 
 function runHook(script, input, args = []) {
@@ -601,6 +605,12 @@ async function helpVerdict(host, command, { cwd = clone, tool, background } = {}
     const { "tool.execute.before": before } = await opencodePlugin.server({ directory: cwd });
     return before({ tool: "bash", sessionID: "s", callID: "c" }, { args: { command } }).then(() => null, (error) => error.message);
   }
+  if (host === "antigravity") {
+    const result = runHook("guard.mjs", antigravityInput(command, cwd), ["--host", "antigravity"]);
+    assert.equal(result.code, 0, `antigravity must always exit 0: ${result.stderr}`);
+    const parsed = JSON.parse(result.stdout);
+    return parsed.decision === "deny" ? parsed.reason : null;
+  }
   const input = host === "claude" ? claudeInput(command, cwd) : codexInput(command, cwd);
   if (tool) input.tool_name = tool;
   if (background !== undefined) input.tool_input = { ...input.tool_input, run_in_background: background };
@@ -608,7 +618,9 @@ async function helpVerdict(host, command, { cwd = clone, tool, background } = {}
   return result.code === 2 ? result.stderr : result.code === 0 ? null : `exit ${result.code}: ${result.stderr}`;
 }
 
-const ALL_HOSTS = ["claude", "codex", "opencode"];
+const ALL_HOSTS = ["claude", "codex", "opencode", "antigravity"];
+const ZSH_HOSTS = ["claude", "codex", "opencode"];
+const STRICT_ZSH = { isZsh: true, nonomatch: false, pipefail: false };
 
 // The refusal on each host names the exact fix, and says it is help, not a
 // red line, so the agent runs the fix instead of reporting a block.
@@ -638,11 +650,15 @@ test("an unquoted --include, --exclude or find -name glob is refused with the wh
     // A heredoc body or herestring is data: only the real word is replaced.
     ["cat <<EOF > notes.md\ndon't stop\nEOF\ngrep -r x --include=*.ts .", "Run instead: cat <<EOF > notes.md\ndon't stop\nEOF\ngrep -r x --include='*.ts' ."],
     ["grep x --include=*.ts <<<'--include=*.md'", "Run instead: grep x --include='*.ts' <<<'--include=*.md'"],
-  ]) await assertHelped(command, fixed);
-  await assertHelped("grep -r x --include=*.ts .", "unquoted --include=*.ts would be expanded by zsh before the command sees it, and zsh aborts the whole line when nothing matches; quote each pattern.");
+  ]) await assertHelped(command, fixed, { hosts: ZSH_HOSTS });
+  await assertHelped("grep -r x --include=*.ts .", "unquoted --include=*.ts would be expanded by zsh before the command sees it, and zsh aborts the whole line when nothing matches; quote each pattern.", { hosts: ZSH_HOSTS });
+  // Antigravity runs bash, which leaves unmatched globs untouched.
+  await assertNotHelped("grep -r x --include=*.ts .", { hosts: ["antigravity"] });
+  // Direct unit check with explicit shellOptions is independent of host rc files.
+  assert.match(helpReason("grep -r x --include=*.ts .", { cwd: clone, host: "claude", shellOptions: STRICT_ZSH }) ?? "", /Run instead: grep -r x --include='\*\.ts' \./);
   // Where the line cannot be rebuilt for certain, the corrected word is given.
-  await assertHelped("cat <<EOF | grep --include=*.ts x\n--include=*.ts\nEOF", "Write --include='*.ts' for --include=*.ts");
-  await assertHelped("bash -c 'grep -r x --include=*.{ts,tsx} .'", "Write --include='*.ts' --include='*.tsx' for --include=*.{ts,tsx}");
+  await assertHelped("cat <<EOF | grep --include=*.ts x\n--include=*.ts\nEOF", "Write --include='*.ts' for --include=*.ts", { hosts: ZSH_HOSTS });
+  await assertHelped("bash -c 'grep -r x --include=*.{ts,tsx} .'", "Write --include='*.ts' --include='*.tsx' for --include=*.{ts,tsx}", { hosts: ZSH_HOSTS });
   for (const command of [
     "grep -rn x --include='*.ts' .",
     'grep -rn x "--include=*.ts" .',
@@ -656,6 +672,7 @@ test("an unquoted --include, --exclude or find -name glob is refused with the wh
 
 test("tests, lint or verify piped into tail, head or grep without pipefail are refused with set -o pipefail added", async () => {
   await assertHelped("npm test 2>&1 | tail -40", "npm test piped into tail reports tail's exit status, so a failing run reads as a pass; keep the checks' status with pipefail. Run instead: set -o pipefail; npm test 2>&1 | tail -40");
+  assert.match(helpReason("npm test 2>&1 | tail -40", { cwd: clone, host: "claude", shellOptions: STRICT_ZSH }) ?? "", /set -o pipefail; npm test 2>&1 \| tail -40/);
   for (const command of [
     "npm run test:unit | grep FAIL",
     "npm run -s lint | head",
@@ -678,8 +695,9 @@ test("tests, lint or verify piped into tail, head or grep without pipefail are r
     "npx verifika --all | tee out.log | tail",
     "cd app && npm test |& tail",
   ]) await assertHelped(command, `Run instead: set -o pipefail; ${command}`);
-  // Both fixes in one line come back as one corrected line.
-  await assertHelped("npm test | grep -r x --include=*.ts", "Run instead: set -o pipefail; npm test | grep -r x --include='*.ts'");
+  // Both fixes in one line come back as one corrected line on zsh hosts; Antigravity (bash) only adds pipefail.
+  await assertHelped("npm test | grep -r x --include=*.ts", "Run instead: set -o pipefail; npm test | grep -r x --include='*.ts'", { hosts: ZSH_HOSTS });
+  await assertHelped("npm test | grep -r x --include=*.ts", "Run instead: set -o pipefail; npm test | grep -r x --include=*.ts", { hosts: ["antigravity"] });
   await assertHelped("bash -c 'npm test | tail'", "Write set -o pipefail; at the start of the script that runs the pipe");
   for (const command of [
     "set -o pipefail; npm test 2>&1 | tail -40",
@@ -780,9 +798,6 @@ test("the installed hooks tell the guard its host and run the post-tool entry, a
   assert.deepEqual(claudeHooks(config).PostToolUse, [{ matcher: "Bash|Edit|Write|MultiEdit|NotebookEdit", hooks: [{ type: "command", command: postTool }] }]);
   assert.deepEqual(claudeHooks(config).PostToolUseFailure, [{ matcher: "Bash", hooks: [{ type: "command", command: postTool }] }]);
   assert.deepEqual(codexHooks(config).PostToolUse, [{ matcher: "Bash|apply_patch", hooks: [{ type: "command", command: postTool }] }]);
-  // The guard runs before edits too, to refuse them in review mode (decision 0029).
-  assert.equal(claudeHooks(config).PreToolUse[0].matcher, "Bash|Monitor|Edit|Write|MultiEdit|NotebookEdit");
-  assert.equal(codexHooks(config).PreToolUse[0].matcher, "Bash|apply_patch");
 
   // An older install recorded the bare guard command and the loop breaker as its own.
   const entry = (script) => [{ type: "command", command: `node ${path.join(checkout, "scripts/hooks", script)}` }];
@@ -803,77 +818,186 @@ test("the installed hooks tell the guard its host and run the post-tool entry, a
   assert.deepEqual([again.hooks, again.drift], [merged.hooks, []]);
 });
 
-// The test-design nudge (decision 0025), through each host's real entry.
-const claudeEdit = (session, tool, toolInput) => ({
-  session_id: session, transcript_path: "/tmp/t.jsonl", cwd: clone, permission_mode: "default", hook_event_name: "PostToolUse",
-  tool_name: tool, tool_input: toolInput, tool_response: { filePath: toolInput.file_path ?? toolInput.notebook_path, type: "update" }, tool_use_id: "toolu_3",
-});
-const codexPatch = (session, patch, response = '{"exit_code":0,"output":"Success. Updated the following files"}') => ({
-  session_id: session, transcript_path: null, cwd: clone, hook_event_name: "PostToolUse", model: "gpt-5.6-luna", permission_mode: "default",
-  tool_name: "apply_patch", tool_input: { command: patch }, tool_response: response, tool_use_id: "call_2", turn_id: "turn_1",
-});
-// The additionalContext a post-tool run hands the agent, or null; the edit is never blocked.
-function nudged(input) {
-  const result = runHook("post-tool.mjs", input);
-  assert.equal(result.code, 0, `an edit is never blocked: ${result.stderr}`);
-  return result.stdout ? JSON.parse(result.stdout).hookSpecificOutput : null;
-}
+// Break: refusing unquoted globs or piped checks when the user's shell already
+// sets nonomatch/pipefail (or is bash), or skipping ~/.zshrc detection per host.
+test("glob and pipefail help refusals respect shellOptions and detectShellOptions", async () => {
+  const globCmd = "grep -r x --include=*.ts .";
+  const pipeCmd = "npm test 2>&1 | tail -40";
+  assert.ok(helpReason(globCmd, { cwd: clone, host: "claude", shellOptions: STRICT_ZSH }));
+  assert.equal(helpReason(globCmd, { cwd: clone, host: "claude", shellOptions: { isZsh: true, nonomatch: true, pipefail: false } }), null);
+  assert.equal(helpReason(globCmd, { cwd: clone, host: "claude", shellOptions: { isZsh: false, nonomatch: false, pipefail: false } }), null);
+  assert.ok(helpReason(pipeCmd, { cwd: clone, host: "claude", shellOptions: STRICT_ZSH }));
+  assert.equal(helpReason(pipeCmd, { cwd: clone, host: "claude", shellOptions: { isZsh: true, nonomatch: false, pipefail: true } }), null);
+  // guardToolCall forwards shellOptions too.
+  assert.equal(await guardToolCall(claudeInput(globCmd, clone), { host: "claude", shellOptions: { isZsh: true, nonomatch: true, pipefail: false } }), null);
+  assert.equal(await guardToolCall(claudeInput(pipeCmd, clone), { host: "claude", shellOptions: { isZsh: true, nonomatch: false, pipefail: true } }), null);
 
-test("the first test-file edit in a session tells the agent to load test-design, once, and a non-test edit never does", async () => {
-  assert.equal(nudged(claudeEdit("n1", "Edit", { file_path: `${clone}/src/app.ts`, old_string: "a", new_string: "b" })), null);
-  assert.equal(nudged(claudeEdit("n1", "Write", { file_path: `${clone}/README.md`, content: "x" })), null);
-  const first = nudged(claudeEdit("n1", "Edit", { file_path: `${clone}/src/app.test.ts`, old_string: "a", new_string: "b" }));
-  assert.deepEqual(first, {
-    hookEventName: "PostToolUse",
-    additionalContext: `You just edited a test file (${clone}/src/app.test.ts). Load the test-design skill now, before writing or changing more tests: it decides which tests the change needs and how to see each one fail.`,
-  });
-  // Once per session: later test edits, of any file, add nothing.
-  assert.equal(nudged(claudeEdit("n1", "MultiEdit", { file_path: `${clone}/tests/other_test.py`, edits: [] })), null);
-  assert.equal(nudged(claudeEdit("n1", "Edit", { file_path: `${clone}/src/app.test.ts`, old_string: "b", new_string: "c" })), null);
-  // Another session gets its own nudge; a shell command never triggers one.
-  assert.equal(nudged({ ...success("n2", "Bash", { command: "cat src/app.test.ts" }) }), null);
-  assert.match(nudged(claudeEdit("n2", "NotebookEdit", { notebook_path: `${clone}/tests/explore.ipynb`, new_source: "x" })).additionalContext, /tests\/explore\.ipynb\)\. Load the test-design skill now/);
+  // detectShellOptions reads ~/.zshenv always and ~/.zshrc except on codex,
+  // while antigravity runs bash regardless of $SHELL so pipefail stays required.
+  const shellHome = path.join(base, "shell-home");
+  await mkdir(shellHome, { recursive: true });
+  await writeFile(path.join(shellHome, ".zshenv"), "# setopt pipefail\nsetopt no_nomatch\n");
+  await writeFile(path.join(shellHome, ".zshrc"), "set -o pipefail # keep check exit codes\n");
+  assert.deepEqual(detectShellOptions({ host: "claude", home: shellHome, env: { SHELL: "/bin/bash" } }), { isZsh: false, nonomatch: false, pipefail: false });
+  assert.deepEqual(detectShellOptions({ host: "claude", home: shellHome, env: { SHELL: "/bin/zsh" } }), { isZsh: true, nonomatch: true, pipefail: true });
+  const agShell = detectShellOptions({ host: "antigravity", home: shellHome, env: { SHELL: "/usr/bin/zsh" } });
+  assert.deepEqual(agShell, { isZsh: false, nonomatch: false, pipefail: false });
+  assert.ok(helpReason(pipeCmd, { cwd: clone, host: "antigravity", shellOptions: agShell }));
+  assert.equal(helpReason(globCmd, { cwd: clone, host: "antigravity", shellOptions: agShell }), null);
+  assert.deepEqual(detectShellOptions({ host: "opencode", home: shellHome, env: { SHELL: "/bin/zsh" } }), { isZsh: true, nonomatch: true, pipefail: true });
+  assert.deepEqual(detectShellOptions({ host: "codex", home: shellHome, env: { SHELL: "/bin/zsh" } }), { isZsh: true, nonomatch: true, pipefail: false });
 });
 
-test("Codex's apply_patch is read for the files it touches, and a failed patch does not count", async () => {
-  assert.deepEqual(patchPaths("*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** Add File: src/__tests__/app.ts\n+x\n*** Delete File: old_test.go\n*** Update File: lib/a.py\n*** Move to: tests/a.py\n*** End Patch"),
-    ["src/app.ts", "src/__tests__/app.ts", "old_test.go", "lib/a.py", "tests/a.py"]);
-  // A line inside a hunk that reads like a header is still hunk text when it does not start the line.
-  assert.deepEqual(patchPaths("*** Begin Patch\n*** Update File: src/app.ts\n@@\n+ // *** Add File: x.test.ts\n*** End Patch"), ["src/app.ts"]);
-  const patch = "*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** Add File: src/app.spec.ts\n+it('x')\n*** End Patch";
-  assert.equal(nudged(codexPatch("c-n1", patch, '{"exit_code":1,"output":"patch did not apply"}')), null);
-  assert.equal(nudged(codexPatch("c-n1", "*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** End Patch")), null);
-  assert.match(nudged(codexPatch("c-n1", patch)).additionalContext, /^You just edited a test file \(src\/app\.spec\.ts\)\. Load the test-design skill now/);
-  assert.equal(nudged(codexPatch("c-n1", patch)), null);
-});
-
-test("OpenCode's plugin appends the nudge to the first test-file edit's output, once", async () => {
-  const { "tool.execute.after": after } = await opencodePlugin.server({ directory: clone });
-  const edit = async (tool, args) => {
-    const output = { title: tool, output: "Edit applied successfully.", metadata: {} };
-    await after({ tool, sessionID: "ses_nudge", callID: "c", args }, output);
-    return output.output;
-  };
-  assert.equal(await edit("edit", { filePath: `${clone}/src/app.ts`, oldString: "a", newString: "b" }), "Edit applied successfully.");
-  assert.equal(await edit("write", { filePath: `${clone}/e2e/login.ts`, content: "x" }),
-    `Edit applied successfully.\n\nmexxi: You just edited a test file (${clone}/e2e/login.ts). Load the test-design skill now, before writing or changing more tests: it decides which tests the change needs and how to see each one fail.`);
-  assert.equal(await edit("patch", { patchText: "*** Begin Patch\n*** Add File: test_app.py\n+x\n*** End Patch" }), "Edit applied successfully.");
-  // Its patch tool's text is read like Codex's.
-  const { "tool.execute.after": fresh } = await opencodePlugin.server({ directory: clone });
-  const output = { title: "patch", output: "ok", metadata: {} };
-  await fresh({ tool: "patch", sessionID: "ses_nudge_2", callID: "c", args: { patchText: "*** Begin Patch\n*** Add File: test_app.py\n+x\n*** End Patch" } }, output);
-  assert.match(output.output, /\(test_app\.py\)\. Load the test-design skill now/);
-});
-
-test("test files are told apart by path, as the one exported list of patterns says", () => {
-  for (const file of [
-    "src/app.test.ts", "src/app.spec.tsx", "scripts/hooks/hooks.test.mjs", "web/app-test.js", "test_app.py", "pkg/app_test.py",
-    "internal/server_test.go", "spec/models/user_spec.rb", "src/test/java/AppTest.java", "src/__tests__/app.js", "tests/fixtures/data.json",
-    "test/helper.rb", "e2e/login.ts", "C:\\repo\\tests\\a.py",
-  ]) assert.ok(isTestFile(file), file);
-  for (const file of ["src/app.ts", "README.md", "src/testing.ts", "src/latest/app.ts", "src/contest.py", "docs/test-design.md", "src/protest_app.py", "attestation.go"]) {
-    assert.ok(!isTestFile(file), file);
+// Break: treating help, version, or verifika logs/plan inspection commands as
+// running checks and falsely refusing them when piped into head/tail/grep.
+test("help, version, and vfk/verifika logs or plan piped into a filter are not treated as running checks", async () => {
+  for (const command of [
+    "verifika --help | head",
+    "vfk -h | head -20",
+    "vfk logs --failed | tail",
+    "vfk plan | head",
+    "verifika plan --json | head",
+    "npx verifika logs --failed | tail -30",
+    "vitest --version | head",
+    "pytest -V | head",
+    "npm test -- --help | head",
+  ]) {
+    assert.equal(helpReason(command, { cwd: clone, host: "claude", shellOptions: STRICT_ZSH }), null, `should not refuse: ${command}`);
+    await assertNotHelped(command);
   }
+});
+
+// Break: letting a while/until wait loop run `pgrep -f <pattern>` without a
+// `[...]` bracket trick, which matches its own shell command line and hangs.
+test("self-matching pgrep -f wait loops are refused with a bracketed fix; bracketed patterns are allowed", async () => {
+  for (const command of [
+    'until ! pgrep -f "ibni verify"; do sleep 2; done',
+    'while pgrep -af "ibni verify"; do sleep 1; done',
+    'while pgrep -fl "ibni verify"; do :; done',
+    'while true; do pgrep -f "ibni verify" || break; sleep 1; done',
+  ]) {
+    await assertHelped(command, "[i]bni verify");
+  }
+  // Bracketed pattern is allowed (Claude foreground would only hit sleep-loop, not pgrep).
+  await assertNotHelped('until ! pgrep -f "[i]bni verify"; do sleep 2; done', { hosts: ["codex", "opencode", "antigravity"] });
+  await assertNotHelped('until ! pgrep -f "[i]bni verify"; do sleep 2; done', { hosts: ["claude"], background: true });
+  // Outside a loop, without -f, or where f is part of another flag's value.
+  await assertNotHelped('pgrep -f "ibni verify"');
+  await assertNotHelped("while pgrep node; do sleep 1; done", { hosts: ["codex", "opencode", "antigravity"] });
+  await assertNotHelped("while pgrep -ufoo bar; do sleep 1; done", { hosts: ["codex", "opencode", "antigravity"] });
+});
+
+// Break: blocking git checkout -- / restore / reset --hard / clean inside a
+// T3 Code (~/.t3) or worktreeRoot linked worktree on a feature branch, or
+// allowing them on main / in the primary checkout, or allowing git stash there.
+test("isolated ~/.t3 and worktreeRoot linked worktrees on feature branches allow local working-tree resets, but not on main, primary checkout, or git stash", async () => {
+  const t3Feature = path.join(home, ".t3/worktrees/clone-feature");
+  const t3Main = path.join(home, ".t3/worktrees/clone-main");
+  const rootFeature = path.join(home, ".local/share/mexxi/worktrees/clone-unowned");
+  await mkdir(path.dirname(t3Feature), { recursive: true });
+  await mkdir(path.dirname(rootFeature), { recursive: true });
+  git(clone, "worktree", "add", "--quiet", "-b", "t3/task", t3Feature, "main");
+  git(clone, "worktree", "add", "--quiet", t3Main, "main");
+  git(clone, "worktree", "add", "--quiet", "-b", "root/task", rootFeature, "main");
+
+  const config = await resolveConfig({}, { home });
+  assert.equal(isTaskWorktree(t3Feature, config, home), true);
+  assert.equal(isTaskWorktree(rootFeature, config, home), true);
+  assert.equal(isTaskWorktree(t3Main, config, home), false);
+  assert.equal(isTaskWorktree(clone, config, home), false);
+
+  for (const command of ["git checkout -- file.txt", "git restore src/app.ts", "git reset --hard", "git clean -fd"]) {
+    await assertAllowed(command, t3Feature);
+    await assertAllowed(command, rootFeature);
+    await assertBlocked(command, /outside an owned ibni worktree/, t3Main);
+    await assertBlocked(command, /outside an owned ibni worktree/, clone);
+  }
+  // Stash stack is shared across every worktree, so git stash stays refused outside owned ibni worktrees.
+  await assertBlocked("git stash", /outside an owned ibni worktree/, t3Feature);
+  await assertBlocked("git stash", /outside an owned ibni worktree/, rootFeature);
+  // Relocating git to another checkout stays blocked even inside a task worktree.
+  await assertBlocked(`GIT_DIR=${clone}/.git git reset --hard`, /GIT_DIR/, t3Feature);
+});
+
+// Break: Antigravity hooks exiting non-zero (fail-open in Antigravity) or
+// emitting the wrong JSON contract on stdout for PreToolUse and PostToolUse.
+test("Antigravity --host antigravity exits 0 with JSON on stdout for PreToolUse deny, allow and error cases", async () => {
+  const blocked = runHook("guard.mjs", antigravityInput("git push --force origin feature", clone), ["--host", "antigravity"]);
+  assert.equal(blocked.code, 0);
+  assert.equal(blocked.stderr, "");
+  const denied = JSON.parse(blocked.stdout);
+  assert.equal(denied.decision, "deny");
+  assert.match(denied.reason, /force/);
+
+  const allowed = runHook("guard.mjs", antigravityInput("git status", clone), ["--host", "antigravity"]);
+  assert.equal(allowed.code, 0);
+  assert.equal(allowed.stderr, "");
+  assert.deepEqual(JSON.parse(allowed.stdout), {});
+
+  const nonShell = runHook("guard.mjs", antigravityInput("", clone, { name: "read_file", args: { Path: "/etc/hosts" } }), ["--host", "antigravity"]);
+  assert.equal(nonShell.code, 0);
+  assert.deepEqual(JSON.parse(nonShell.stdout), {});
+
+  // Parse errors and runtime errors must still fail closed with exit 0 + deny JSON.
+  const garbled = spawnSync(process.execPath, [path.join(hooks, "guard.mjs"), "--host", "antigravity"], { input: "not json", encoding: "utf8", env: process.env });
+  assert.equal(garbled.status, 0);
+  assert.equal(JSON.parse(garbled.stdout).decision, "deny");
+  assert.match(JSON.parse(garbled.stdout).reason, /could not read the tool call/);
+
+  const badConfigDir = path.join(base, "ag-config-dir");
+  await mkdir(badConfigDir, { recursive: true });
+  const errored = spawnSync(process.execPath, [path.join(hooks, "guard.mjs"), "--host", "antigravity"], {
+    input: JSON.stringify(antigravityInput("git status", clone)), encoding: "utf8", env: { ...process.env, MEXXI_CONFIG: badConfigDir },
+  });
+  assert.equal(errored.status, 0);
+  assert.equal(JSON.parse(errored.stdout).decision, "deny");
+  assert.match(JSON.parse(errored.stdout).reason, /EISDIR/);
+});
+
+// Break: Antigravity PostToolUse failing to count repeated run_command errors,
+// failing to emit overwriteResult on stdout with exit 0, or failing to clear on edit_file.
+test("Antigravity post-tool.mjs --host antigravity triggers overwriteResult on the 3rd identical failure and clears on edit_file", async () => {
+  const postRun = (conversationId, command, error) => runHook("post-tool.mjs", {
+    toolCall: { name: "run_command", args: { CommandLine: command } },
+    ...(error !== undefined ? { error } : {}),
+    conversationId,
+  }, ["--host", "antigravity"]);
+  const postEdit = (conversationId, name = "edit_file", error) => runHook("post-tool.mjs", {
+    toolCall: { name, args: { Path: "src/app.ts" } },
+    ...(error !== undefined ? { error } : {}),
+    conversationId,
+  }, ["--host", "antigravity"]);
+
+  const cmd = "npm test -- src/foo.test.mjs";
+  const first = postRun("ag-loop-1", cmd, "Command exited with status 1");
+  assert.equal(first.code, 0);
+  assert.deepEqual(JSON.parse(first.stdout), {});
+
+  const second = postRun("ag-loop-1", cmd, "Command exited with status 1");
+  assert.equal(second.code, 0);
+  assert.deepEqual(JSON.parse(second.stdout), {});
+
+  const third = postRun("ag-loop-1", cmd, "Command exited with status 1");
+  assert.equal(third.code, 0);
+  const thirdJson = JSON.parse(third.stdout);
+  assert.match(thirdJson.overwriteResult ?? "", /^mexxi loop breaker: This exact command has now failed 3 times/);
+
+  // edit_file clears the session's counts.
+  const edited = postEdit("ag-loop-1", "edit_file");
+  assert.equal(edited.code, 0);
+  assert.deepEqual(JSON.parse(edited.stdout), {});
+
+  const afterEdit = postRun("ag-loop-1", cmd, "Command exited with status 1");
+  assert.equal(afterEdit.code, 0);
+  assert.deepEqual(JSON.parse(afterEdit.stdout), {});
+
+  // write_file clears counts too, and a successful run_command (empty/absent error) clears its count.
+  assert.deepEqual(JSON.parse(postRun("ag-loop-1", cmd, "fail").stdout), {});
+  assert.deepEqual(JSON.parse(postEdit("ag-loop-1", "write_file", "").stdout), {});
+  assert.deepEqual(JSON.parse(postRun("ag-loop-1", cmd, "fail").stdout), {});
+  assert.deepEqual(JSON.parse(postRun("ag-loop-1", cmd, "fail").stdout), {});
+  assert.deepEqual(JSON.parse(postRun("ag-loop-1", cmd, "").stdout), {});
+  assert.deepEqual(JSON.parse(postRun("ag-loop-1", cmd, "fail").stdout), {});
 });
 
 test("the guard fails closed on input it cannot read, and ignores tools that run no shell", async () => {
@@ -941,6 +1065,13 @@ test("the guard fails closed when its own code cannot load", async () => {
       assert.equal(result.status, 2, `${directory}: ${result.stderr}`);
       assert.match(result.stderr, /mexxi guard could not load; refusing/);
     }
+    // Antigravity must still emit deny JSON with exit 0 even when guard-rules.mjs cannot load.
+    const ag = spawnSync(process.execPath, [path.join(directory, "guard.mjs"), "--host", "antigravity"], {
+      input: JSON.stringify(antigravityInput("git status", clone)), encoding: "utf8", env: process.env,
+    });
+    assert.equal(ag.status, 0, `${directory}: ${ag.stderr}`);
+    assert.equal(JSON.parse(ag.stdout).decision, "deny");
+    assert.match(JSON.parse(ag.stdout).reason, /mexxi guard could not load; refusing/);
   }
   // OpenCode's plugin loads, and refuses each shell call while the guard cannot.
   const plugin = path.join(base, "unloadable/broken/opencode/plugins/mexxi-guard.js");
@@ -1057,134 +1188,4 @@ test("the limit comes from guard.repeatedFailureLimit, and state stays under the
   const broken = runHook("post-tool.mjs", failure("s4", "make"));
   assert.equal(broken.code, 0);
   await rm(directory, { recursive: true });
-});
-
-// Review mode (decision 0029): a session working in a review worktree that
-// ibni review made may only read and post one COMMENT review on that pull
-// request. Each test uses its own session ids, since review mode latches per session.
-const reviewTree = path.join(base, "worktrees/clone/review-widgets-12");
-git(clone, "worktree", "add", "--quiet", "--detach", reviewTree, "main");
-await writeFile(path.join(git(reviewTree, "rev-parse", "--absolute-git-dir"), "implementation-workspace.json"), JSON.stringify({
-  version: 1, kind: "review", worktreePath: reviewTree,
-  review: { slug: "acme/widgets", number: 12, headSha: git(reviewTree, "rev-parse", "HEAD"), prUrl: "https://github.com/acme/widgets/pull/12" },
-}));
-
-// Every host's verdict for one session: null when allowed, else the refusal.
-async function sessionVerdicts(session, command, cwd = reviewTree) {
-  const claude = runHook("guard.mjs", { ...claudeInput(command, cwd), session_id: `${session}-claude` }, ["--host", "claude"]);
-  const codex = runHook("guard.mjs", { ...codexInput(command, cwd), session_id: `${session}-codex` }, ["--host", "codex"]);
-  const { "tool.execute.before": before } = await opencodePlugin.server({ directory: cwd });
-  let opencode = null;
-  await before({ tool: "bash", sessionID: `${session}-opencode`, callID: "c" }, { args: { command, description: "test" } }).catch((error) => { opencode = error.message; });
-  return [claude.code === 0 ? null : claude.stderr, codex.code === 0 ? null : codex.stderr, opencode];
-}
-
-const theFix = /gh pr review 12 --repo acme\/widgets --comment --body-file - with a quoted heredoc.*gh api --method POST repos\/acme\/widgets\/pulls\/12\/reviews --input -/s;
-
-async function assertReviewRefused(session, command, reason, cwd) {
-  for (const refusal of await sessionVerdicts(session, command, cwd)) {
-    assert.match(refusal ?? "", reason, `refused on every host: ${command}`);
-    assert.match(refusal, /in review mode for acme\/widgets#12/);
-    assert.match(refusal, theFix);
-  }
-}
-
-async function assertReviewAllowed(session, command, cwd) {
-  assert.deepEqual(await sessionVerdicts(session, command, cwd), [null, null, null], `allowed on every host: ${command}`);
-}
-
-// Break: review mode blocking the reads a review needs, or the one COMMENT
-// review it posts, in any of the forms the command tells the agent to use.
-test("in a review worktree, reads and a COMMENT review on that pull request are allowed", async () => {
-  for (const command of [
-    "git log --oneline main..HEAD", "git diff main...HEAD", "git show HEAD", "git status", "git branch --show-current",
-    "gh pr view 12 --repo acme/widgets --comments", "gh pr diff 12", "gh pr checks 12",
-    "gh api repos/acme/widgets/pulls/12/comments --paginate", "rg -n TODO src",
-    "gh pr review 12 --repo acme/widgets --comment --body-file /tmp/review.md",
-    "gh pr review https://github.com/acme/widgets/pull/12 -c -b 'Looks fine — reviewed by Claude Code via /irrevedi'",
-    "gh pr review 12 --comment=true --body-file - <<'EOF'\nLooks fine\nEOF",
-    "gh api --method POST repos/acme/widgets/pulls/12/reviews -f event=COMMENT -f body=x",
-    "gh api -X POST /repos/acme/widgets/pulls/12/reviews --input - <<'EOF'\n{\"event\": \"COMMENT\", \"body\": \"x\", \"comments\": [{\"path\": \"a.js\", \"line\": 3, \"body\": \"y\"}]}\nEOF",
-  ]) await assertReviewAllowed("review-reads", command);
-});
-
-// Break: a reviewer approving, requesting changes, pushing, merging, writing
-// anything else to GitHub or Git, or reaching another repository.
-test("in a review worktree, approvals, change requests, other GitHub writes, git writes and other repositories are refused with the COMMENT review to post instead", async () => {
-  for (const [command, reason] of [
-    ["gh pr review 12 --approve", /--approve or --request-changes judges the pull request/],
-    ["gh pr review 12 --request-changes -b no", /--approve or --request-changes judges the pull request/],
-    ["gh pr review 13 --comment -b x", /gh pr review 13 is not acme\/widgets#12/],
-    ["gh pr review --comment -b x", /no pull request named/],
-    ["gh api --method POST repos/acme/widgets/pulls/12/reviews -f event=APPROVE", /event APPROVE is not a COMMENT review/],
-    ["gh api -X POST repos/acme/widgets/pulls/12/reviews --input - <<'EOF'\n{\"event\": \"REQUEST_CHANGES\", \"body\": \"x\"}\nEOF", /event REQUEST_CHANGES is not a COMMENT review/],
-    ["gh api -X POST repos/acme/widgets/pulls/12/reviews -f body=x", /event unset \(a pending review\)/],
-    ["gh api -X POST repos/acme/widgets/pulls/12/reviews --input /tmp/does-not-exist.json", /body could not be read/],
-    ["gh api repos/acme/widgets/pulls/12/reviews/9/events -f event=APPROVE", /gh api POST \S+ writes to GitHub/],
-    ["gh api -X PATCH repos/acme/widgets/pulls/12 -f state=closed", /gh api PATCH \S+ writes to GitHub/],
-    ["gh pr comment 12 -b x", /gh pr comment is not a read/],
-    ["gh issue comment 3 -b x", /gh issue comment is not a read/],
-    ["gh api graphql -f query='mutation { x }'", /gh api graphql can write or read any repository/],
-    ["gh pr view 1 --repo other/repo", /reaches another repository/],
-    ["gh api repos/other/repo/contents/x", /reaches other\/repo/],
-    ["git commit --allow-empty -m x", /git commit writes to the repository/],
-    ["git push origin HEAD:refs/heads/fix", /git push writes to the repository/],
-    ["git merge main", /git merge writes/], ["git rebase main", /git rebase writes/], ["git reset HEAD~1", /git reset writes/],
-    ["git switch -c fix", /git switch writes/], ["git branch fix", /git branch writes/],
-    ["curl -X POST https://api.github.com/repos/acme/widgets/issues/12/comments -d '{}'", /curl sending a request body/],
-    // gh's other spellings: a short option with its value attached, and booleans written with =.
-    ["gh api -XPOST repos/acme/widgets/pulls/12/reviews -fevent=APPROVE", /event APPROVE is not a COMMENT review/],
-    ["gh api -XDELETE repos/acme/widgets/git/refs/heads/feature", /gh api DELETE \S+ writes to GitHub/],
-    ["gh api -iXDELETE repos/acme/widgets/git/refs/heads/feature", /runs short options together/],
-    ["gh api -ifevent=APPROVE repos/acme/widgets/pulls/12/reviews", /runs short options together/],
-    ["gh api --method=PATCH repos/acme/widgets/pulls/12 -f state=closed", /gh api PATCH \S+ writes to GitHub/],
-    ["gh pr review 12 --comment --comment=false --approve=true", /--comment=false is not a COMMENT review|judges the pull request/],
-    ["gh pr review 12 --comment --approve=true -b x", /--approve or --request-changes judges the pull request/],
-    ["gh pr review 12 -ca -b x", /--approve or --request-changes judges the pull request/],
-    // Routes that aren't under the pull request's own repository.
-    ["gh api repositories/123/contents/x", /reaches beyond acme\/widgets/],
-    ["gh api user/repos", /reaches beyond acme\/widgets/],
-  ]) await assertReviewRefused("review-writes", command, reason);
-  // A merge stays a red line before review mode is even asked.
-  const [claude] = await sessionVerdicts("review-merge", "gh pr merge 12");
-  assert.match(claude, /merge decisions stay with the human/);
-});
-
-// Break: review mode lifting once the session runs from another directory, or
-// reaching sessions that never worked in a review worktree.
-test("review mode latches for the session that entered it, wherever it runs next, and no other session is touched", async () => {
-  await assertReviewAllowed("latch-other", "git commit --allow-empty -m x && gh pr comment 1 -b x", clone);
-  await assertReviewAllowed("latch", `cd ${reviewTree} && git diff main...HEAD`, clone);
-  await assertReviewRefused("latch", "git commit --allow-empty -m x", /git commit writes/, clone);
-  await assertReviewRefused("latch", "gh pr review 12 --approve", /judges the pull request/, clone);
-  await assertReviewAllowed("latch-other", "git commit --allow-empty -m x", clone);
-});
-
-// Break: an edit tool changing files in a review worktree or in a latched
-// session, or the edit hook getting in the way of edits everywhere else.
-test("edit tools are refused in review mode on every host and pass untouched outside it", async () => {
-  const claudeEditCall = (session, file, cwd) => runHook("guard.mjs", {
-    session_id: session, transcript_path: "/tmp/t.jsonl", cwd, permission_mode: "default", hook_event_name: "PreToolUse",
-    tool_name: "Edit", tool_input: { file_path: file, old_string: "a", new_string: "b" }, tool_use_id: "toolu_9",
-  }, ["--host", "claude"]);
-  assert.equal(claudeEditCall("edit-free", path.join(clone, "src/app.ts"), clone).code, 0);
-  const refused = claudeEditCall("edit-claude", path.join(reviewTree, "src/app.ts"), clone);
-  assert.equal(refused.code, 2);
-  assert.match(refused.stderr, /in review mode for acme\/widgets#12, files are never edited/);
-  assert.match(refused.stderr, theFix);
-  // The edit latched the session: its next edit, anywhere, is refused too.
-  assert.equal(claudeEditCall("edit-claude", path.join(clone, "src/app.ts"), clone).code, 2);
-
-  const patch = "*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** End Patch";
-  const codexCall = (session, cwd) => runHook("guard.mjs", { ...codexInput("", cwd), session_id: session, tool_name: "apply_patch", tool_input: { command: patch } }, ["--host", "codex"]);
-  assert.equal(codexCall("patch-free", clone).code, 0);
-  assert.equal(codexCall("patch-review", reviewTree).code, 2);
-
-  const opencodeEdit = async (session, directory) => {
-    const { "tool.execute.before": before } = await opencodePlugin.server({ directory });
-    return before({ tool: "edit", sessionID: session, callID: "c" }, { args: { filePath: path.join(directory, "src/app.ts"), oldString: "a", newString: "b" } })
-      .then(() => null, (error) => error.message);
-  };
-  assert.equal(await opencodeEdit("oc-free", clone), null);
-  assert.match(await opencodeEdit("oc-review", reviewTree), /files are never edited/);
 });

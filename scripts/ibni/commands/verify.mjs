@@ -74,8 +74,9 @@ async function recordVerification(cwd, sessionId, started, verification) {
 // so the run can take as long as it needs in the background.
 export async function verifyWorkspace({ cwd = process.cwd(), sessionId }) {
   const initial = await ownedSession(cwd, sessionId);
+  const resolvedSessionId = initial.metadata.sessionId;
   const started = await withRepositoryLock(initial.repository.commonDirectory, async () => {
-    const session = await ownedSession(cwd, sessionId);
+    const session = await ownedSession(cwd, resolvedSessionId);
     await assertClean(session.repository.root, "the implementation worktree", DIRTY_HINT);
     await assertNoGitOperation(session.repository);
     return { ...session, ...await committedState(session.repository.root) };
@@ -84,7 +85,7 @@ export async function verifyWorkspace({ cwd = process.cwd(), sessionId }) {
   const { command, commandSource } = await gatingCommand(repository.root, metadata, headSha);
   const ranAt = new Date().toISOString();
   const baselineTree = await treeOf(repository.root, metadata.baseSha);
-  const result = (verification, extra = {}) => ({ operation: "verify", sessionId, baseline: treeSha === baselineTree, ...verification, ...extra });
+  const result = (verification, extra = {}) => ({ operation: "verify", sessionId: resolvedSessionId, baseline: treeSha === baselineTree, ...verification, ...extra });
 
   const { baseline } = metadata;
   if (baseline?.reused && baseline.sha && await treeOf(repository.root, baseline.sha) === treeSha) {
@@ -92,7 +93,7 @@ export async function verifyWorkspace({ cwd = process.cwd(), sessionId }) {
       treeSha, headSha, passed: true, exitCode: null, durationMs: 0, queuedMs: 0, logPath: null, ranAt, command, commandSource,
       reused: { check: baseline.check, sha: baseline.sha, url: baseline.url ?? null },
     };
-    return result(verification, await recordVerification(cwd, sessionId, started, verification));
+    return result(verification, await recordVerification(cwd, resolvedSessionId, started, verification));
   }
 
   // Sessions prepared before evidence directories existed get one on demand.
@@ -117,12 +118,12 @@ export async function verifyWorkspace({ cwd = process.cwd(), sessionId }) {
       );
     }
   };
-  const outcome = await runLoggedInSlot(config, { sessionId, kind: "verify", worktreePath: repository.root }, { command, cwd: repository.root, logPath, env }, { beforeRun: portsFree });
+  const outcome = await runLoggedInSlot(config, { sessionId: resolvedSessionId, kind: "verify", worktreePath: repository.root }, { command, cwd: repository.root, logPath, env }, { beforeRun: portsFree });
   const verification = {
     treeSha, headSha, passed: outcome.passed, exitCode: outcome.exitCode, durationMs: outcome.durationMs, queuedMs: outcome.queuedMs, logPath, ranAt, command, commandSource,
     ...scopeFields(outcome),
     ...(outcome.signal ? { signal: outcome.signal } : {}),
   };
-  const recorded = await recordVerification(cwd, sessionId, started, verification);
+  const recorded = await recordVerification(cwd, resolvedSessionId, started, verification);
   return result(verification, { ...recorded, ...(outcome.passed ? {} : { logTail: await logTail(logPath) }) });
 }

@@ -1,10 +1,10 @@
 // The Playwright MCP server rendered QA drives, described once from config.json
 // so every host registers the same package, version, browser and output
-// directory. OpenCode's entry is rendered into its opencode.json; Claude Code
-// and Codex keep MCP servers in files that belong to the user, so the installer
-// prints the exact registration commands, never runs them, and `install --check`
-// reads those files back to catch a version, browser or output directory that
-// drifted.
+// directory. OpenCode's entry is rendered into its opencode.json; Claude Code,
+// Codex and Antigravity keep MCP servers in files that belong to the user, so
+// the installer prints the exact registration instructions, never runs them,
+// and `install --check` reads those files back to catch a version, browser or
+// output directory that drifted.
 //
 // Hosts run the server with node from a copy the installer keeps, never
 // through npx: npx's npm wrapper costs about 100 MiB in every session that
@@ -13,30 +13,6 @@ import { spawnSync } from "node:child_process";
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-
-/**
- * A browser the agent drives puts this in its user agent, and hares refuses any request that carries it
- * (scripts/hares/lib/auth.mjs). Unlike an origin list it holds through redirects and however the host is
- * spelled. The old spellings stay refused too: a browser registered before the rename still sends one.
- */
-export const RUN_BROWSER_MARK = "hares-run-browser";
-export const LEGACY_RUN_BROWSER_MARKS = ["segwi-run-browser"];
-export const RUN_BROWSER_AGENT = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 ${RUN_BROWSER_MARK}`;
-
-const WILDCARD_HOSTS = new Set(["0.0.0.0", "::", "[::]", ""]);
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
-
-/** Every origin hares answers on: loopback at its port, the bind host when it is another address, and the tailnet name. */
-export function haresOrigins(hares) {
-  const port = hares?.bind?.port;
-  const host = hares?.bind?.host ?? "";
-  const tailnetName = hares?.auth?.web?.hostname;
-  return [
-    ...(port ? [`http://127.0.0.1:${port}`, `http://localhost:${port}`, `http://[::1]:${port}`] : []),
-    ...(port && !WILDCARD_HOSTS.has(host) && !LOOPBACK_HOSTS.has(host) ? [`http://${host.includes(":") && !host.startsWith("[") ? `[${host}]` : host}:${port}`] : []),
-    ...(tailnetName ? [`https://${tailnetName}`, `http://${tailnetName}`] : []),
-  ];
-}
 
 // Where the installer keeps the pinned server, one folder per version.
 export function playwrightMcpRoot(home = os.homedir()) {
@@ -72,10 +48,10 @@ export function npmInstall(directory, spec) {
 
 // Installs the pinned version when it is missing and removes the versions
 // config.json no longer pins, except one a host registration still runs:
-// Claude Code and Codex keep the old path until you register the new lines,
-// so removing it first would break their browser at once. The folder belongs
-// to the installer, like the generated directory, so nothing in it is anyone
-// else's.
+// Claude Code, Codex and Antigravity keep the old path until you register the
+// new lines, so removing it first would break their browser at once. The
+// folder belongs to the installer, like the generated directory, so nothing in
+// it is anyone else's.
 export async function installPlaywrightMcp(browser, { home = os.homedir(), install = npmInstall, keep = [] } = {}) {
   const root = playwrightMcpRoot(home);
   const installed = await installedPlaywrightMcp(browser, home) === browser.playwrightMcpVersion;
@@ -92,10 +68,14 @@ export async function installPlaywrightMcp(browser, { home = os.homedir(), insta
 
 // The installed versions the hosts' own registrations run, read from the
 // files registrationDrift already checks.
-export async function registeredPlaywrightVersions({ hosts, claudeJson, codexConfig }) {
+export async function registeredPlaywrightVersions({ hosts, claudeJson, codexConfig, antigravityMcp }) {
   const versions = [];
-  for (const [host, inspect, file] of [["claude", claudePlaywrightArguments, claudeJson], ["codex", codexPlaywrightArguments, codexConfig]]) {
-    if (!hosts[host]) continue;
+  for (const [host, inspect, file] of [
+    ["claude", claudePlaywrightArguments, claudeJson],
+    ["codex", codexPlaywrightArguments, codexConfig],
+    ["antigravity", antigravityPlaywrightArguments, antigravityMcp],
+  ]) {
+    if (!hosts[host] || !file) continue;
     const found = await inspect(file);
     const version = found.status === "found" ? found.args[0]?.match(/playwright-mcp[\\/]([^\\/]+)[\\/]node_modules/)?.[1] : undefined;
     if (version) versions.push(version);
@@ -103,22 +83,19 @@ export async function registeredPlaywrightVersions({ hosts, claudeJson, codexCon
   return versions;
 }
 
-// The arguments after `node`. With hares enabled the browser is also marked and kept away from hares, so
-// a session the agent runs by hand or through herdr, which uses this user-scope server, cannot open hares and
-// tap Approve. `hares` is config.hares.
-export function playwrightArguments(browser, home = os.homedir(), hares = undefined) {
+// The arguments after `node`.
+export function playwrightArguments(browser, home = os.homedir()) {
   return [
     playwrightMcpCli(browser, home),
     "--headless",
     "--isolated",
     ...(browser.executablePath === null ? ["--browser=chromium"] : [`--executable-path=${browser.executablePath}`]),
     `--output-dir=${browser.outputDir}`,
-    ...(hares?.enabled ? [`--user-agent=${RUN_BROWSER_AGENT}`, `--blocked-origins=${haresOrigins(hares).join(";")}`] : []),
   ];
 }
 
-export function opencodePlaywright(browser, home = os.homedir(), hares = undefined) {
-  return { type: "local", command: ["node", ...playwrightArguments(browser, home, hares)], enabled: true };
+export function opencodePlaywright(browser, home = os.homedir()) {
+  return { type: "local", command: ["node", ...playwrightArguments(browser, home)], enabled: true };
 }
 
 // The value of a --flag=value or --flag value argument, undefined when absent.
@@ -133,17 +110,19 @@ function shellQuote(word) {
 }
 
 // The lines for hosts whose MCP registry is the user's own.
-export function registrationCommands(browser, home = os.homedir(), hares = undefined) {
-  const server = ["node", ...playwrightArguments(browser, home, hares)].map(shellQuote).join(" ");
+export function registrationCommands(browser, home = os.homedir()) {
+  const args = playwrightArguments(browser, home);
+  const server = ["node", ...args].map(shellQuote).join(" ");
   return {
     claude: `claude mcp add --scope user playwright -- ${server}`,
     codex: `codex mcp add playwright -- ${server}`,
+    antigravity: `set mcpServers.playwright in ~/.gemini/config/mcp_config.json to ${JSON.stringify({ command: "node", args })}`,
   };
 }
 
 // Compares a registered server's arguments with config. Returns the reasons it
 // does not match, empty when it does.
-export function playwrightMismatches(command, args, browser, home = os.homedir(), hares = undefined) {
+export function playwrightMismatches(command, args, browser, home = os.homedir()) {
   const problems = [];
   const viaNpx = args.map((arg) => arg.match(/^@playwright\/mcp(?:@(.+))?$/)).find(Boolean);
   if (viaNpx) {
@@ -163,17 +142,6 @@ export function playwrightMismatches(command, args, browser, home = os.homedir()
   const expectedBrowser = browser.executablePath === null ? "chromium" : undefined;
   if (browserName !== expectedBrowser) {
     problems.push(`passes ${browserName === undefined ? "no --browser" : `--browser ${browserName}`}, config.json expects ${expectedBrowser === undefined ? "none" : `--browser ${expectedBrowser}`}`);
-  }
-  if (hares?.enabled) {
-    const userAgent = flagValue(args, "--user-agent");
-    if (!userAgent?.includes(RUN_BROWSER_MARK)) {
-      problems.push(`passes ${userAgent === undefined ? "no --user-agent" : "a --user-agent without the mark"}, so hares cannot tell this browser from yours; config.json expects ${RUN_BROWSER_MARK} in it`);
-    }
-    const blocked = (flagValue(args, "--blocked-origins") ?? "").split(";").filter(Boolean).sort();
-    const expectedBlocked = haresOrigins(hares).sort();
-    if (blocked.join(";") !== expectedBlocked.join(";")) {
-      problems.push(`blocks ${blocked.join(";") || "no origins"}, config.json expects ${expectedBlocked.join(";")} so the browser cannot open hares`);
-    }
   }
   // It would also let the browser open any file:// path on the machine.
   if (args.includes("--allow-unrestricted-file-access")) problems.push("passes --allow-unrestricted-file-access");
@@ -203,6 +171,20 @@ export async function claudePlaywrightArguments(file) {
   return { status: "found", command: server.command ?? null, args: server.args ?? [] };
 }
 
+// Antigravity keeps MCP servers under mcpServers in ~/.gemini/config/mcp_config.json.
+export async function antigravityPlaywrightArguments(file) {
+  const text = await readIfPresent(file);
+  if (text === null) return { status: "missing", detail: `${file} does not exist` };
+  let server;
+  try {
+    server = JSON.parse(text).mcpServers?.playwright;
+  } catch (error) {
+    return { status: "unreadable", detail: `${file} is not valid JSON: ${error.message}` };
+  }
+  if (!server) return { status: "unregistered", detail: `${file} has no playwright server` };
+  return { status: "found", command: server.command ?? null, args: server.args ?? [] };
+}
+
 // Codex keeps them in [mcp_servers.playwright] of config.toml. There is no TOML
 // parser to hand, so this reads only the one array it needs; JSON string
 // syntax is also valid for TOML basic strings.
@@ -226,8 +208,8 @@ export async function codexPlaywrightArguments(file) {
 // Problems per enabled host whose registration is not exactly what config.json
 // asks for. Unregistered fails: with the host enabled, rendered QA cannot run
 // there, which is as incomplete as a missing link. The fix is the printed line.
-export async function registrationDrift({ browser, hosts, claudeJson, codexConfig, home = os.homedir(), hares = undefined }) {
-  const commands = registrationCommands(browser, home, hares);
+export async function registrationDrift({ browser, hosts, claudeJson, codexConfig, antigravityMcp, home = os.homedir() }) {
+  const commands = registrationCommands(browser, home);
   const removals = { claude: "claude mcp remove --scope user playwright", codex: "codex mcp remove playwright" };
   const drift = [];
   if (Object.values(hosts).some(Boolean) && await installedPlaywrightMcp(browser, home) !== browser.playwrightMcpVersion) {
@@ -236,15 +218,18 @@ export async function registrationDrift({ browser, hosts, claudeJson, codexConfi
   for (const [host, inspect, file] of [
     ["claude", claudePlaywrightArguments, claudeJson],
     ["codex", codexPlaywrightArguments, codexConfig],
+    ["antigravity", antigravityPlaywrightArguments, antigravityMcp],
   ]) {
     if (!hosts[host]) continue;
     const found = await inspect(file);
     if (found.status === "found") {
-      for (const problem of playwrightMismatches(found.command, found.args, browser, home, hares)) {
-        drift.push(`${host}: Playwright MCP ${problem}; run ${removals[host]}, then ${commands[host]}`);
+      for (const problem of playwrightMismatches(found.command, found.args, browser, home)) {
+        const fix = removals[host] ? `run ${removals[host]}, then ${commands[host]}` : commands[host];
+        drift.push(`${host}: Playwright MCP ${problem}; ${fix}`);
       }
     } else {
-      drift.push(`${host}: Playwright MCP ${found.status === "unreadable" ? "unreadable" : "not registered"} (${found.detail}); run: ${commands[host]}`);
+      const action = removals[host] ? `run: ${commands[host]}` : commands[host];
+      drift.push(`${host}: Playwright MCP ${found.status === "unreadable" ? "unreadable" : "not registered"} (${found.detail}); ${action}`);
     }
   }
   return drift;

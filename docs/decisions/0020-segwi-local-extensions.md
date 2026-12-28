@@ -1,5 +1,5 @@
 ---
-status: Accepted; amended by 0028 (segwi is now ħares)
+status: Superseded by 0032
 date: 2026-10-25
 ---
 

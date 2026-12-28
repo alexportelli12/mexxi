@@ -2,7 +2,7 @@
 
 Coding agents write code fast. mexxi makes them prove it works.
 
-A coding agent is an AI tool that works in your repository: it reads the code, runs commands and makes changes. Give the one you already use, Claude Code, Codex or OpenCode, a task in plain words. You get back one pull request that passes your repository's own checks, with screenshots from a real browser and a plain call on whether it is safe to merge. You still decide: mexxi never merges. It runs on your machine, with the agent and subscription you already have, and needs no service or account of its own.
+A coding agent is an AI tool that works in your repository: it reads the code, runs commands and makes changes. Give the one you already use, Claude Code, Codex, OpenCode or Antigravity, a task in plain words. You get back one pull request that passes your repository's own checks, with screenshots from a real browser and a plain call on whether it is safe to merge. You still decide: mexxi never merges. It runs on your machine, with the agent and subscription you already have, and needs no service or account of its own.
 
 *mexxi* is Maltese for "to lead, to manage". [The names](https://alexportelli12.github.io/mexxi/docs/names.html) explains the rest of the Maltese.
 
@@ -34,7 +34,7 @@ To see the difference, compare two pull requests for the same request in a small
 
 ## Getting started
 
-You need one of Claude Code, Codex or OpenCode, Node.js 22.13 or newer, and Git. You also need the forge's CLI, signed in, to open the pull request: `gh` for GitHub or `glab` for GitLab.
+You need one of Claude Code, Codex, OpenCode or Antigravity, Node.js 22.13 or newer, and Git. You also need the forge's CLI, signed in, to open the pull request: `gh` for GitHub or `glab` for GitLab.
 
 Three tools are optional. The [Playwright MCP](https://github.com/microsoft/playwright-mcp) server lets the agent drive a browser itself; without it, the pull request's evidence says which checks did not run. The review tool [OpenCodeReview](https://github.com/alibaba/open-code-review) (`ocr`) picks what the reviewer looks at. `ffmpeg` makes GIFs.
 
@@ -62,14 +62,14 @@ The [setup guide](https://alexportelli12.github.io/mexxi/docs/getting-started.ht
 
 Coding agents load their instructions as *commands* you type, *agents* they can hand part of a task to, and *skills* they load only when a task needs them. The [glossary](https://alexportelli12.github.io/mexxi/docs/glossary.html) explains each term.
 
-- **Commands** you type in your agent: `/wettaq` builds a change, `/ittestja` tests a UI by hand in a browser, `/irrevedi` reviews a pull request and posts comments only, and `/lesti` gets a repository ready. Three more look after the workflow itself: `/fassal` writes UX principles, `/sewwi` changes the workflow and `/irrifletti` looks back at sessions.
-- **Agents**: an independent code reviewer and a UI designer, each with the tools it needs and no more.
-- **Skills**: browser checks, repository mapping, commit and pull request writing, and the review step.
+- **Commands** you type in your agent: `/wettaq` builds a change and `/lesti` gets a repository ready.
+- **Agents**: an independent code reviewer with read-only tools.
+- **Skills**: test design, browser checks, UI design, commit and pull request writing, Angular and the review step.
 - **`ibni`**, which takes each task's worktree from `prepare` to `publish`, with step timings.
 - **Guardrails**: rules forbid force pushes and merges, and a guard hook backs them up. When one command fails a third time, the agent must stop and rethink.
-- **Retrospectives**: `/irrifletti` measures how recent sessions went, privately, on your machine.
+- **Retrospectives**: `node scripts/retro/retro.mjs` measures how recent sessions went, privately, on your machine.
 
-The same files serve Claude Code, Codex and OpenCode; [Host details](https://alexportelli12.github.io/mexxi/docs/host-details.html) says what each one adds.
+The same files serve Claude Code, Codex, OpenCode and Antigravity; [Host details](https://alexportelli12.github.io/mexxi/docs/host-details.html) says what each one adds.
 
 ## The names
 
@@ -92,7 +92,3 @@ The details live in the [docs](https://alexportelli12.github.io/mexxi/docs/), ge
 Go for it. I made this repository public to share the workflow I use day to day. It is opinionated around how I like to work, so take the parts that fit and change the rest.
 
 mexxi is released under the [MIT licence](LICENSE). To send a change back, read [CONTRIBUTING.md](CONTRIBUTING.md) first.
-
-## Credits
-
-The [frontend-design](skills/frontend-design/) and [skill-creator](skills/skill-creator/) skills are adapted from Anthropic's [skills repository](https://github.com/anthropics/skills), under the Apache License 2.0. Each folder keeps its licence in `LICENSE.txt`.

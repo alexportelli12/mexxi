@@ -36,11 +36,13 @@ the repository requires a branch name it did not make, report and stop; never
 switch branches, improvise a worktree or force Git recovery.
 
 From then on, everything runs in `worktreePath`, never the control checkout,
-with `sessionId` passed to `ibni` and transient evidence in `evidenceDir`.
+with transient evidence in `evidenceDir`. Inside `worktreePath`, `ibni` infers
+`--session` automatically from `cwd`, so you only need to pass `--session`
+when running `ibni` from outside the worktree.
 
-- **"Run the verify command"** means `ibni verify --session "<sessionId>"` in
-  the background from the owned worktree. Read its final JSON (`passed`,
-  `recorded`, `logPath`, `logTail`).
+- **"Run the verify command"** means `ibni verify` in the background from the
+  owned worktree. Read its final JSON (`passed`, `recorded`, `logPath`,
+  `logTail`).
   A long `queuedMs` is the slot queue, not a hang. Never run `verifyCommand` by
   hand: only a run `ibni verify` recorded on the exact tree can be delivered.
 - **A server you start** gets `portEnv` exported and serves on `port`; a second
@@ -98,14 +100,17 @@ verification and delivery.
 2. Run the repository's formatter and other auto-fix steps.
 3. Inspect the diff and commit only intended changes (`commit-pr-writing`).
    Confirm the worktree is clean before starting verify.
-4. Run the verify command. If `ibni` refuses to start or reports
-   `recorded: false`, resolve its diagnostic first. If checks ran and failed,
-   diagnose from `logTail` and `logPath` (see `verifika`), fix in a new commit
-   and run it again. Never weaken a safeguard to pass.
+4. Run the verify command. Doc-only or PR-body-only follow-ups that change no
+   tracked code (or no files affecting verified behaviour) do not need a
+   redundant full verify rerun when the existing commit already has a recorded
+   pass; otherwise `ibni verify` is required. If `ibni` refuses to start or
+   reports `recorded: false`, resolve its diagnostic first. If checks ran and
+   failed, diagnose from `logTail` and `logPath` (see `verifika`), fix in a
+   new commit and run it again. Never weaken a safeguard to pass.
 5. Record each QA and review pass with its count per grade and what it left
-   open: `ibni record --session "<sessionId>" --qa <findings>` or `--review
-   <findings> --accepted <fixed>`, plus `--blocker`, `--major`, `--minor`,
-   `--nit` and `--open` counts. Never record finding text.
+   open: `ibni record --qa <findings>` or `--review <findings> --accepted
+   <fixed>`, plus `--blocker`, `--major`, `--minor`, `--nit` and `--open`
+   counts. Never record finding text.
 6. Re-read the request and contract against the final diff.
 
 ## Rendered QA
@@ -120,14 +125,15 @@ commit screenshots.
 
 Invoke `code-reviewer`, after loading `implement-review`, for substantial
 behavioural, architectural, integration, security or user-facing changes;
-small mechanical ones skip it. Deliver only when verify, rendered QA and
+small mechanical ones skip it. Keep review strictly bounded to discovery plus
+at most one confirmation pass. Deliver only when verify, rendered QA and
 review leave no unresolved blocker.
 
 ## Delivery
 
 1. Everything intended is committed, nothing else, and the last `ibni verify`
    passed on this commit.
-2. `ibni publish --session "<sessionId>"`, following any `nextAction`.
+2. `ibni publish`, following any `nextAction`.
    It records the receipt for the tree it pushes. Verify again only when
    `publish` reports `requiresRevalidation`; then also check the integration
    diff and refresh evidence the upstream change could affect.
@@ -138,9 +144,10 @@ review leave no unresolved blocker.
    `setup` or `ciCheck` in `.mexxi.json` changes the gate: the merge call says
    so.
 5. Create the pull request against `defaultBranch` with the CLI `forge` names
-   (`gh pr create`, `glab mr create`), or update it on a follow-up. When
-   `forge` is null, stop and report `forgeReason`.
-6. `ibni mark-pr --session "<sessionId>" --url "<pr-url>"`.
+   (`gh pr create`, `glab mr create`) or the host's native pull-request tools,
+   or update it on a follow-up. When `forge` is null, stop and report
+   `forgeReason`.
+6. `ibni mark-pr --url "<pr-url>"`.
 7. When `mark-pr` or a later `publish` asks for the visual tour, write or
    update it with `commit-pr-writing`, run `ibni publish-tour` and link it from
    the description. If it cannot be published, deliver anyway and say why in
@@ -148,7 +155,9 @@ review leave no unresolved blocker.
 
 ## CI
 
-Run `ibni ci-wait --session "<sessionId>"` in the background and wait for it.
+If the host provides a native reactive PR watcher (such as T3 Code's
+`watch_pull_request`), use it instead of `ibni ci-wait`; otherwise run
+`ibni ci-wait` in the background and wait for it.
 
 - `green`: update the description's Evidence with CI's result; the run is
   done.

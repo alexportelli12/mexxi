@@ -3,13 +3,13 @@
 // hosts to it; `install --check` and `npm run verify` render again and compare,
 // so nothing generated is committed and nothing generated can go stale unseen.
 import os from "node:os";
-import { mkdir, readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { opencodePlaywright } from "./browser.mjs";
 
 // Shared agents and the models.<host> role that sets each one's model.
-export const agentRoles = { "ui-designer": "uiDesigner", "code-reviewer": "reviewer" };
+export const agentRoles = { "code-reviewer": "reviewer" };
 // OpenCode built-in agents whose model config.json may also set.
 const opencodeBuiltinRoles = { general: "general", explore: "explore" };
 // Retained workspaces under these earlier roots stay reachable until their
@@ -43,11 +43,25 @@ function withoutOcrGrants(config, grants) {
   return config.review.tool === "ocr" ? grants : grants.filter((grant) => !ocrGrant.test(grant));
 }
 
-// Claude Code reads one instruction file, so it gets the shared AGENTS.md
-// followed by the rules only its tools need (claude/overlay.md). Rendering the
-// whole file avoids depending on how @imports resolve through a symlink.
+// Global instructions live in rules/AGENTS.md (falling back to root AGENTS.md
+// only if rules/AGENTS.md does not exist in a test or transition checkout).
+export async function globalInstructionsFile(checkout) {
+  const preferred = path.join(checkout, "rules/AGENTS.md");
+  try {
+    await access(preferred);
+    return preferred;
+  } catch (error) {
+    if (error.code === "ENOENT") return path.join(checkout, "AGENTS.md");
+    throw error;
+  }
+}
+
+// Claude Code reads one instruction file, so it gets the shared global
+// instructions followed by the rules only its tools need (claude/overlay.md).
+// Rendering the whole file avoids depending on how @imports resolve through a
+// symlink.
 export async function claudeInstructions(checkout) {
-  const shared = await readFile(path.join(checkout, "AGENTS.md"), "utf8");
+  const shared = await readFile(await globalInstructionsFile(checkout), "utf8");
   const overlay = await readFile(path.join(checkout, "claude/overlay.md"), "utf8");
   return `${shared.trimEnd()}\n\n${overlay.trimEnd()}\n`;
 }
@@ -71,22 +85,30 @@ async function renderClaude(checkout, config, files) {
   }
 }
 
-// Renamed commands keep their old name for one release: the old file in
-// commands/ is a thin alias that runs the new one. Maps old file to new name.
-export const commandAliases = {
-  "implement.md": "wettaq",
-  "qa.md": "ittestja",
-  "update-my-workflow.md": "sewwi",
-  "ux.principles.md": "fassal",
-};
+export const commandAliases = {};
 
 // Codex has no slash commands, so each command becomes an explicitly invoked
-// skill. An alias keeps the `workflow-` wrapper name Codex users typed before.
+// skill.
 export function codexCommandSkill(file) {
-  const prefix = file in commandAliases ? "workflow" : "mexxi";
-  const name = `${prefix}-${file.slice(0, -3).replaceAll(".", "-")}`;
+  const name = `mexxi-${file.slice(0, -3).replaceAll(".", "-")}`;
   if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`invalid command skill name: ${name}`);
   return name;
+}
+
+// Antigravity also invokes commands as named skills (`mexxi-<name>`).
+export function antigravityCommandSkill(file) {
+  const name = `mexxi-${file.slice(0, -3).replaceAll(".", "-")}`;
+  if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`invalid command skill name: ${name}`);
+  return name;
+}
+
+function parseCommand(file, text) {
+  // `why` and `summary` are the docs site's: the problem the command solves
+  // and its human summary. The agent never needs them, so they are dropped
+  // here and the skill carries only the description.
+  const match = text.match(/^---\ndescription: ([^\n]+)\n(?:why: [^\n]+\n)?(?:summary: >-\n(?: {2}[^\n]+\n)+)?---\n/);
+  if (!match) throw new Error(`invalid command header: ${file}`);
+  return { description: match[1], body: text.slice(match[0].length) };
 }
 
 async function renderCodex(checkout, config, files) {
@@ -106,17 +128,35 @@ async function renderCodex(checkout, config, files) {
   }
   for (const file of (await readdir(path.join(checkout, "commands"))).sort()) {
     if (!file.endsWith(".md")) continue;
-    const text = await readFile(path.join(checkout, "commands", file), "utf8");
-    // `why` and `summary` are the docs site's: the problem the command solves
-    // and its human summary. The agent never needs them, so they are dropped
-    // here and the skill carries only the description.
-    const match = text.match(/^---\ndescription: ([^\n]+)\n(?:why: [^\n]+\n)?(?:summary: >-\n(?: {2}[^\n]+\n)+)?---\n/);
-    if (!match) throw new Error(`invalid command header: ${file}`);
+    const { description, body } = parseCommand(file, await readFile(path.join(checkout, "commands", file), "utf8"));
     const name = codexCommandSkill(file);
-    const body = text.slice(match[0].length);
     const binding = "In this Codex command adapter, `$ARGUMENTS` means the request supplied with\nthis skill invocation. If no request was supplied, treat it as empty.\n";
-    files.set(`codex/skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: ${JSON.stringify(match[1])}\n---\n\n${binding}${body}`);
+    files.set(`codex/skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n${binding}${body}`);
     files.set(`codex/skills/${name}/agents/openai.yaml`, "policy:\n  allow_implicit_invocation: false\n");
+  }
+}
+
+async function renderAntigravity(checkout, config, files) {
+  const metadata = JSON.parse(await readFile(path.join(checkout, "codex/agents.json"), "utf8"));
+  for (const [name, fields] of Object.entries(metadata)) {
+    if (!(name in agentRoles)) continue;
+    const body = await sharedAgentBody(checkout, agentName(name));
+    const description = fields.description;
+    if (typeof description !== "string" || description.includes("\n")) throw new Error(`invalid ${name}.description`);
+    const model = modelFor(config.models.antigravity, name);
+    if (model !== null && (typeof model !== "string" || model.includes("\n"))) throw new Error(`invalid ${name}.model`);
+    const modelNote = model ? `When invoking this subagent in Antigravity, pass \`Model: ${JSON.stringify(model)}\`.\n\n` : "";
+    files.set(
+      `antigravity/skills/${name}/SKILL.md`,
+      `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n${modelNote}${body}`,
+    );
+  }
+  for (const file of (await readdir(path.join(checkout, "commands"))).sort()) {
+    if (!file.endsWith(".md")) continue;
+    const { description, body } = parseCommand(file, await readFile(path.join(checkout, "commands", file), "utf8"));
+    const name = antigravityCommandSkill(file);
+    const binding = "In this Antigravity command adapter, `$ARGUMENTS` means the request supplied with\nthis skill invocation. If no request was supplied, treat it as empty.\n";
+    files.set(`antigravity/skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n${binding}${body}`);
   }
 }
 
@@ -148,7 +188,7 @@ async function renderOpencode(checkout, config, files, home) {
   // The shared guard and loop breaker run in OpenCode through this plugin,
   // loaded from the clone so its imports of scripts/hooks resolve.
   const plugin = [...(template.plugin ?? []), pathToFileURL(path.join(checkout, "opencode/plugins/mexxi-guard.js")).href];
-  const rendered = { $schema: template.$schema, plugin, agent, permission, mcp: { playwright: opencodePlaywright(config.browser, home, config.hares) } };
+  const rendered = { $schema: template.$schema, plugin, agent, permission, mcp: { playwright: opencodePlaywright(config.browser, home) } };
   files.set("opencode/opencode.json", `${JSON.stringify(rendered, null, 2)}\n`);
 }
 
@@ -158,6 +198,7 @@ export async function renderHostFiles({ checkout, config, home = os.homedir() })
   await renderOpencode(checkout, config, files, home);
   await renderClaude(checkout, config, files);
   await renderCodex(checkout, config, files);
+  await renderAntigravity(checkout, config, files);
   return files;
 }
 

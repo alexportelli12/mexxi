@@ -13,14 +13,12 @@ import { publishMedia } from "./commands/publish-media.mjs";
 import { publishTour } from "./commands/publish-tour.mjs";
 import { publishWorkspace } from "./commands/publish.mjs";
 import { recordGate } from "./commands/record.mjs";
-import { recordEvidence } from "./commands/record-evidence.mjs";
-import { reviewWorkspace } from "./commands/review.mjs";
 import { setupWorkspace } from "./commands/setup.mjs";
-import { workspaceStats } from "./commands/stats.mjs";
 import { synchronizeWorkspace } from "./commands/sync.mjs";
 import { verifyWorkspace } from "./commands/verify.mjs";
 import { WorkspaceError } from "./lib/errors.mjs";
 import { MEDIA_EXTENSIONS } from "./lib/media.mjs";
+import { inferSessionId } from "./lib/session.mjs";
 import { LIMITS, MAX_TOUR_BYTES } from "./lib/tour.mjs";
 import { recordStep } from "./lib/timings.mjs";
 
@@ -34,22 +32,20 @@ export {
   publishMedia,
   publishTour,
   publishWorkspace,
-  recordEvidence,
   recordGate,
-  reviewWorkspace,
   setupWorkspace,
   synchronizeWorkspace,
   verifyWorkspace,
   workspaceInfo,
-  workspaceStats,
 };
 
-const SESSION_LOOKUP = "The session's workspace is found from its metadata, so this runs from any directory, including the session's evidenceDir.";
+const SESSION_LOOKUP = "When --session is omitted inside the worktree or its evidenceDir, it is inferred from the worktree's metadata. Passing --session works from any directory.";
+const SESSION_OPTION = "The sessionId from prepare or adopt (inferred from cwd inside the worktree or its evidenceDir).";
 
 // The registry is the CLI: dispatch, help and the help test all read it, so a
 // subcommand cannot exist without a usage line or a `why`, the problem it
 // solves, which its help and the docs both show. Lifecycle steps (`timed`) are
-// recorded with start, end and outcome in the session's metadata for `stats`.
+// recorded with start, end and outcome in the session's metadata.
 // A command with `failed` exits 1 when its JSON reports a failure, so a
 // background run's exit status alone says whether it passed.
 export const COMMANDS = {
@@ -73,15 +69,15 @@ export const COMMANDS = {
       "neither, or more than one lockfile, setup.ran is false and setup.reason says why. Without a setup,",
       "setup.warning names lockfiles below the root that the install leaves out. The log goes",
       "to evidenceDir/setup.log. A failed setup rolls the new workspace back and prints the log's end.",
-      "After setup it copies the caches the control checkout has (.next/cache, *.tsbuildinfo, .eslintcache,",
-      "node_modules/.vite/vitest; gitignored only, never over an existing path) and reports them as warmCaches.",
+      "After setup it copies the caches the control checkout has (.next/cache, .angular/cache, *.tsbuildinfo,",
+      ".eslintcache, node_modules/.vite; gitignored only, never over an existing path) and reports them as warmCaches.",
       "If .mexxi.json names a ciCheck (the CI run of its full verify command) and that",
       "check succeeded on exactly the base commit, baseline.reused is true and baseline cites the",
       "run, so the local baseline verify can be skipped; otherwise baseline says why it runs.",
       "forge is github or gitlab, from the push remote's host, forge.hosts in config.json or",
       "\"forge\" in .mexxi.json; null when none is known, and forgeReason then says why.",
       "The workspace gets a runId, kept across adopt, that names the run in the run log.",
-      "Prints sessionId, worktreePath, branch, baseSha, forge, evidenceDir, port, ports, portEnv, verifyCommand, baseline, setup, warmCaches, provisionedEnv and cleanup.",
+      "Prints sessionId, worktreePath, branch, baseSha, forge, evidenceDir, port, ports, portEnv, verifyCommand, baseline, setup, warmCaches, provisionedEnv, envWarnings and cleanup.",
     ],
     options: {
       slug: "Short task name for the branch and worktree folder.",
@@ -91,7 +87,7 @@ export const COMMANDS = {
     run: (options) => prepareWorkspace({ slug: options.slug, prefix: options.prefix }),
   },
   setup: {
-    usage: "ibni setup --session <id>",
+    usage: "ibni setup [--session <id>]",
     summary: "Install the session's dependencies in its worktree.",
     why: "Each worktree needs its own dependencies, installed exactly as the repository pins them, before its checks can run.",
     details: [
@@ -103,13 +99,13 @@ export const COMMANDS = {
       "when it failed). Exits 1 when the install fails.",
       SESSION_LOOKUP,
     ],
-    options: { session: "The sessionId from prepare or adopt." },
+    options: { session: SESSION_OPTION },
     timed: true,
     failed: (result) => result.setup.ran && !result.setup.passed,
     run: (options) => setupWorkspace({ sessionId: options.session }),
   },
   verify: {
-    usage: "ibni verify --session <id>",
+    usage: "ibni verify [--session <id>]",
     summary: "Run the repository's verify command on the committed tree and record the result.",
     why: "A push should carry only code that passed the repository's checks, so ibni runs them itself rather than taking the agent's word.",
     details: [
@@ -131,17 +127,17 @@ export const COMMANDS = {
       "script in package.json), the one this branch's .mexxi.json names runs instead, and",
       "commandSource is branch; a branch never replaces a gate the default branch already has.",
       "Records verification (treeSha, headSha, passed, exitCode, durationMs, queuedMs, scope, resources, logPath, ranAt) and a",
-      "verify entry for stats. A commit or edit while it runs leaves the result unrecorded.",
+      "verify entry in the session's metadata. A commit or edit while it runs leaves the result unrecorded.",
       "Prints one line of JSON at the end, with logTail when it failed; exits 1 unless it passed and was recorded.",
       SESSION_LOOKUP,
     ],
-    options: { session: "The sessionId from prepare or adopt." },
+    options: { session: SESSION_OPTION },
     timed: true,
     failed: (result) => !result.passed || !result.recorded,
     run: (options) => verifyWorkspace({ sessionId: options.session }),
   },
   sync: {
-    usage: "ibni sync --session <id>",
+    usage: "ibni sync [--session <id>]",
     summary: "Integrate the latest default branch into the session's branch.",
     why: "The default branch moves on while a task runs, so the task's branch has to catch up without losing work; on a conflict it stops and changes nothing.",
     details: [
@@ -156,30 +152,17 @@ export const COMMANDS = {
       "is not stacked has no stack field.",
       SESSION_LOOKUP,
     ],
-    options: { session: "The sessionId from prepare or adopt." },
+    options: { session: SESSION_OPTION },
     timed: true,
     run: (options) => synchronizeWorkspace({ sessionId: options.session }),
   },
-  "record-evidence": {
-    usage: "ibni record-evidence --session <id>",
-    summary: "Record the verified tree explicitly for older clients.",
-    why: "Existing clients can still record a receipt before publishing.",
-    details: [
-      "Optional: publish records its own receipt. Refuses (recorded: false,",
-      "requiresVerify: true, with a nextAction) unless ibni verify passed on exactly this tree.",
-      SESSION_LOOKUP,
-    ],
-    options: { session: "The sessionId from prepare or adopt." },
-    timed: true,
-    run: (options) => recordEvidence({ sessionId: options.session }),
-  },
   publish: {
-    usage: "ibni publish --session <id>",
+    usage: "ibni publish [--session <id>]",
     summary: "Sync, then push the verified branch without force and record its receipt.",
     why: "A push should carry only the exact code that passed the checks.",
     details: [
       "Returns published: false with a nextAction when ibni verify has not passed on the tree",
-      "it would push (requiresVerify: true). No separate record-evidence call is needed.",
+      "it would push (requiresVerify: true).",
       "A push failing with an HTTP 5xx from the Git host is retried once.",
       "When the sync leaves the tree ibni verify passed unchanged (the default branch brought nothing new,",
       "or only what the branch already held), it pushes on the existing evidence without a second verify.",
@@ -187,12 +170,12 @@ export const COMMANDS = {
       "When the pull request has a visual tour of an older commit, nextAction asks for a fresh one.",
       SESSION_LOOKUP,
     ],
-    options: { session: "The sessionId from prepare or adopt." },
+    options: { session: SESSION_OPTION },
     timed: true,
     run: (options) => publishWorkspace({ sessionId: options.session }),
   },
   "publish-media": {
-    usage: "ibni publish-media --session <id> [--files <a.png,b.gif>]",
+    usage: "ibni publish-media [--session <id>] [--files <a.png,b.gif>]",
     summary: "Publish screenshots and recordings from evidenceDir to the pr-media branch.",
     why: "Screenshots belong in the pull request, not in the code, so they go to a separate pr-media branch in the same repository.",
     details: [
@@ -201,7 +184,7 @@ export const COMMANDS = {
       SESSION_LOOKUP,
     ],
     options: {
-      session: "The sessionId from prepare or adopt.",
+      session: SESSION_OPTION,
       files: "Comma-separated paths relative to evidenceDir; defaults to every media file in it.",
     },
     timed: true,
@@ -211,7 +194,7 @@ export const COMMANDS = {
     }),
   },
   "mark-pr": {
-    usage: "ibni mark-pr --session <id> --url <pull-request-url>",
+    usage: "ibni mark-pr [--session <id>] --url <pull-request-url>",
     summary: "Record the pull request for a published session.",
     why: "Cleanup must never remove a worktree whose pull request is still open, so this records which pull request a worktree belongs to.",
     details: [
@@ -219,12 +202,12 @@ export const COMMANDS = {
       "On github.com, nextAction asks for the visual tour until one is published.",
       SESSION_LOOKUP,
     ],
-    options: { session: "The sessionId from prepare or adopt.", url: "The pull request's URL." },
+    options: { session: SESSION_OPTION, url: "The pull request's URL." },
     timed: true,
     run: (options) => markPullRequest({ sessionId: options.session, url: options.url }),
   },
   "publish-tour": {
-    usage: "ibni publish-tour --session <id> [--dry-run true]",
+    usage: "ibni publish-tour [--session <id>] [--dry-run true]",
     summary: "Publish the pull request's visual tour to its Artifacts tab.",
     why: "A diff shows which lines changed, not what the change does, so the pull request carries a page that explains it in pictures.",
     details: [
@@ -243,12 +226,12 @@ export const COMMANDS = {
       "--dry-run true only writes previewPath, and works before the pull request exists.",
       SESSION_LOOKUP,
     ],
-    options: { session: "The sessionId from prepare or adopt.", "dry-run": "true to write the page to previewPath without publishing it." },
+    options: { session: SESSION_OPTION, "dry-run": "true to write the page to previewPath without publishing it." },
     timed: true,
     run: (options) => publishTour({ sessionId: options.session, dryRun: options["dry-run"] === "true" }),
   },
   "ci-wait": {
-    usage: "ibni ci-wait --session <id> [--timeout-minutes <n>]",
+    usage: "ibni ci-wait [--session <id>] [--timeout-minutes <n>]",
     summary: "Wait for the pull request's CI checks and report green, or each failure with the end of its log.",
     why: "A run is done only when CI passes on its pull request, so the agent waits for the checks and fixes what fails instead of leaving that to you.",
     details: [
@@ -265,13 +248,13 @@ export const COMMANDS = {
       "GitHub Actions or GitLab job's log, redacted; a check from another service gives only its url.",
       "Prints one line of JSON with prUrl, headSha, durationMs and, unless green or none, nextAction;",
       "exits 1 unless green or none.",
-      "Each wait is recorded, and stats reports ci (waits, rounds that failed, the last state). Each wait",
+      "Each wait is recorded in the session's metadata. Each wait",
       "except a stale one also adds a line to the run log, <paths.worktreeRoot>/.ibni/runs.jsonl, which",
       "outlives the workspace: outcome green, no-ci, ci-failed, ci-pending or ci-blocked (cancelled).",
       SESSION_LOOKUP,
     ],
     options: {
-      session: "The sessionId from prepare or adopt.",
+      session: SESSION_OPTION,
       "timeout-minutes": `How long to wait for the checks; defaults to ${DEFAULT_CI_TIMEOUT_MINUTES}.`,
     },
     timed: true,
@@ -309,7 +292,7 @@ export const COMMANDS = {
     run: (options) => adoptWorkspace({ prUrl: options.pr }),
   },
   info: {
-    usage: "ibni info --session <id>",
+    usage: "ibni info [--session <id>]",
     summary: "Print one session's workspace: paths, branch, port block, verify command, PR, state and forge, plus the review tool config.json sets.",
     why: "A later step, or you, needs a session's paths, port and pull request without guessing them.",
     details: [
@@ -317,7 +300,7 @@ export const COMMANDS = {
       "export them when starting a server by hand.",
       SESSION_LOOKUP,
     ],
-    options: { session: "The sessionId from prepare or adopt." },
+    options: { session: SESSION_OPTION },
     run: (options) => workspaceInfo({ sessionId: options.session }),
   },
   list: {
@@ -333,23 +316,23 @@ export const COMMANDS = {
     run: () => listWorkspaces({}),
   },
   record: {
-    usage: "ibni record --session <id> (--verify <pass|fail> | --review <count> [grades] [--open <count>] [--accepted <count>] | --qa <count> [grades] [--open <count>] | --before-shots <taken|skipped>)",
+    usage: "ibni record [--session <id>] (--verify <pass|fail> | --review <count> [grades] [--open <count>] [--accepted <count>] | --qa <count> [grades] [--open <count>] | --before-shots <taken|skipped>)",
     summary: "Record a verify run, the findings of a review or QA pass, or the before-shots decision.",
-    why: "The agent records each verify run, browser check and review as it finishes, so ibni stats, hares and /irrifletti can show how runs went.",
+    why: "The agent records each verify run, browser check and review as it finishes, so run history and scripts/retro/retro.mjs can show how runs went.",
     details: [
-      "One result per call; stats reports them.",
+      "One result per call.",
       "grades are --blocker, --major, --minor and --nit (decision 0024), each a count. A grade left out",
       "counts as zero, and the grades must add up to the --review or --qa count. Only counts are kept,",
       "never the findings' text.",
       "A --review pass also keeps the worktree's HEAD commit as headSha when nothing is uncommitted,",
-      "so hares can tell whether the pull request's head is the commit that was reviewed: record it",
+      "so run history and delivery checks can tell whether the pull request's head is the commit that was reviewed: record it",
       "after committing the work it reviewed.",
       "ibni verify records its own runs; --verify is for a host that runs the verify command another",
-      "way, and never satisfies the record-evidence or publish gate.",
+      "way, and never satisfies the publish gate.",
       SESSION_LOOKUP,
     ],
     options: {
-      session: "The sessionId from prepare or adopt.",
+      session: SESSION_OPTION,
       verify: "Outcome of a full run of the repository's verify command: pass or fail.",
       review: "Number of findings an independent review pass returned.",
       accepted: "With --review: how many of those findings you accepted (fixed).",
@@ -375,37 +358,6 @@ export const COMMANDS = {
       nit: options.nit,
     }),
   },
-  stats: {
-    usage: "ibni stats --session <id>",
-    summary: "Print the session's step timings, setup, verify attempts and finding counts as JSON.",
-    why: "You need to see where a run spent its time and how often its checks failed.",
-    details: [
-      SESSION_LOOKUP,
-      "verify.history lists each verify run with its outcome, durationMs and queuedMs (the wait for a run slot), and, where the run had a scope, memoryPeakBytes and cpuMs, so you can see whether runs wait too long or need more memory.",
-      "review.history and qa.history list each pass with its finding count and, where the pass recorded them, its severity counts, open and accepted counts.",
-    ],
-    options: { session: "The sessionId from prepare or adopt." },
-    run: (options) => workspaceStats({ sessionId: options.session }),
-  },
-  review: {
-    usage: "ibni review --pr <pull-request-url>",
-    summary: "Give an agent review of a pull request its own detached worktree at the pull request's head.",
-    why: "A review must read the exact code the pull request proposes without touching your checkout or any branch, so it gets a worktree of its own that cleanup removes once the pull request is done.",
-    details: [
-      "Run from a clone of the pull request's repository (any of its worktrees); only GitHub pull requests,",
-      "since the review is posted as a GitHub review. Reads the pull request with gh, refuses one that is not",
-      "open, fetches its head (refs/pull/<n>/head) and its base branch, and adds a locked worktree under",
-      "paths.worktreeRoot with HEAD detached at the head commit. It never creates a branch.",
-      "The worktree's metadata records review (slug, number, headSha, prUrl) and no session, so no lifecycle",
-      "command (verify, publish, adopt, mark-pr) can take it, and the guard puts a session working in it in",
-      "review mode, where its only write is one COMMENT review on that pull request (decision 0029).",
-      "Asking again for the same pull request reuses its worktree and moves it to the current head, unless",
-      "it has changes (reused is true). ibni cleanup removes it once the pull request has merged or closed.",
-      "Prints operation, worktreePath, slug, number, headSha, prUrl and reused.",
-    ],
-    options: { pr: "The GitHub pull request's URL." },
-    run: (options) => reviewWorkspace({ prUrl: options.pr }),
-  },
   cleanup: {
     usage: "ibni cleanup [--dry-run false]",
     summary: "Remove workspaces whose pull requests have merged, and idle ones nobody returns to.",
@@ -415,9 +367,10 @@ export const COMMANDS = {
       "once idle for workflow.pruneAfterDays (default 14), one with no recorded pull request or whose pull",
       "request closed unmerged; each result says why. It never removes a worktree with uncommitted changes,",
       "one with a setup or verify run in progress, one locked by hand, one whose pull request is open, or",
-      "one whose state it cannot determine. A review worktree (ibni review) goes once its pull request has merged",
+      "one whose state it cannot determine. Any legacy review worktree goes once its pull request has merged",
       "or closed (outcome review). A pruned workspace's local branch is deleted only when the remote",
       "holds all its commits; otherwise it is kept and reported as keptBranch.",
+      "Also sweeps stray top-level Playwright dump files under paths.worktreeRoot older than 2 days (looseMedia).",
       "Each removal first adds a line to the run log, <paths.worktreeRoot>/.ibni/runs.jsonl (outcome merged,",
       "closed or abandoned), since the workspace's own metadata goes with it.",
       "unmanaged lists folders under paths.worktreeRoot that ibni did not make; they are reported, never removed.",
@@ -495,15 +448,22 @@ export async function main(args = process.argv.slice(2)) {
     const { operation, options } = parseOptions(args);
     const command = COMMANDS[operation];
     const startedAt = new Date().toISOString();
+    const sessionForStep = async (stepResult) => stepResult?.sessionId
+      ?? options.session
+      ?? (Object.hasOwn(command.options, "session") ? await inferSessionId(process.cwd()).catch(() => null) : null);
     let result;
     try {
       result = await command.run(options);
     } catch (error) {
-      if (command.timed) await recordStep({ cwd: process.cwd(), sessionId: options.session, step: operation, startedAt, error });
+      if (command.timed) {
+        const stepSession = await sessionForStep(null);
+        if (stepSession) await recordStep({ cwd: process.cwd(), sessionId: stepSession, step: operation, startedAt, error });
+      }
       throw error;
     }
     if (command.timed) {
-      await recordStep({ cwd: process.cwd(), sessionId: result.sessionId ?? options.session, step: operation, startedAt, result });
+      const stepSession = await sessionForStep(result);
+      if (stepSession) await recordStep({ cwd: process.cwd(), sessionId: stepSession, step: operation, startedAt, result });
     }
     process.stdout.write(`${JSON.stringify(result)}\n`);
     if (command.failed?.(result)) process.exitCode = 1;

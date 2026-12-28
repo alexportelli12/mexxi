@@ -2,16 +2,17 @@
 // retrospective or a status pane reads them without parsing transcripts.
 import { withRepositoryLock } from "./lock.mjs";
 import { readMetadata, writeMetadata } from "./metadata.mjs";
-import { sessionWorkspace } from "./session.mjs";
+import { inferSessionId, sessionWorkspace } from "./session.mjs";
 
 // Appends to one of the metadata's history arrays under the repository lock,
 // re-reading the metadata so concurrent lifecycle updates are never lost.
 // updatedAt is left alone: it tracks lifecycle state, not bookkeeping.
 export async function appendHistory(cwd, sessionId, field, item) {
   const { repository, entry } = await sessionWorkspace(cwd, sessionId);
+  const resolvedSessionId = entry.metadata.sessionId;
   return withRepositoryLock(repository.commonDirectory, async () => {
     const metadata = await readMetadata(entry.gitDirectory);
-    if (metadata?.sessionId !== sessionId) return null;
+    if (metadata?.sessionId !== resolvedSessionId) return null;
     await writeMetadata(entry.gitDirectory, { ...metadata, [field]: [...(metadata[field] ?? []), item] });
     return item;
   });
@@ -29,17 +30,18 @@ function stepOutcome(result, error) {
 // Best-effort: a step that cannot be recorded (an unknown session, a failed
 // prepare that created none) never changes the command's own result.
 export async function recordStep({ cwd, sessionId, step, startedAt, result, error }) {
-  if (!sessionId) return;
+  const resolvedSessionId = sessionId || await inferSessionId(cwd).catch(() => null);
+  if (!resolvedSessionId) return;
   const item = {
     step,
-    sessionId,
+    sessionId: resolvedSessionId,
     startedAt,
     endedAt: new Date().toISOString(),
     outcome: stepOutcome(result, error),
     ...(error ? { error: error.message.split("\n")[0].slice(0, 200) } : {}),
   };
   try {
-    await appendHistory(cwd, sessionId, "steps", item);
+    await appendHistory(cwd, resolvedSessionId, "steps", item);
   } catch {
     // The command's result or error is what the caller needs.
   }

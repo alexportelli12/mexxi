@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { copyFile, mkdir, readdir, rm } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { workspaceConfig, workspaceRoot, sanitizePrefix, sanitizeSegment } from "../lib/config.mjs";
 import { WorkspaceError } from "../lib/errors.mjs";
@@ -59,6 +59,42 @@ async function provisionEnvFiles(controlRoot, worktreePath) {
     provisioned.push(name);
   }
   return provisioned;
+}
+
+// Extracts only the variable names (never values) from a dotenv-style file.
+function parseEnvKeys(text) {
+  const keys = new Set();
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trimStart();
+    if (!line || line.startsWith("#")) continue;
+    const match = line.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/);
+    if (match) keys.add(match[1]);
+  }
+  return keys;
+}
+
+// Compares .env.example keys against the worktree's .env and .env.local files
+// so missing environment variables surface right after prepare, without ever
+// reading or printing values.
+async function checkEnvParity(worktreePath) {
+  let example;
+  try {
+    example = await readFile(path.join(worktreePath, ".env.example"), "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+  const expected = parseEnvKeys(example);
+  if (expected.size === 0) return [];
+  const present = new Set();
+  for (const name of [".env", ".env.local"]) {
+    const content = await readFile(path.join(worktreePath, name), "utf8").catch(() => null);
+    if (!content) continue;
+    for (const key of parseEnvKeys(content)) present.add(key);
+  }
+  const missing = [...expected].filter((key) => !present.has(key));
+  if (missing.length === 0) return [];
+  return [`.env.example defines ${missing.length === 1 ? "a key" : "keys"} missing from .env / .env.local: ${missing.join(", ")}`];
 }
 
 function workspaceLeaf(slug, attempt) {
@@ -272,6 +308,7 @@ function prepareLocked({ repository, config, slug, branchPrefix }) {
         const evidenceDir = evidenceDirectoryFor(implementationRepository.root);
         await mkdir(evidenceDir);
         const provisionedEnv = await provisionEnvFiles(repository.root, allocation.worktreePath);
+        const envWarnings = await checkEnvParity(allocation.worktreePath);
         const now = new Date().toISOString();
         const metadata = {
           version: 1,
@@ -324,6 +361,7 @@ function prepareLocked({ repository, config, slug, branchPrefix }) {
           verifyCommand,
           baseline,
           provisionedEnv,
+          envWarnings,
           cleanup,
         };
         return { result, allocation, plan, lockfiles, gitDirectory: implementationRepository.gitDirectory, metadata };
