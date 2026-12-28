@@ -25,10 +25,10 @@ not stop on a failing verify.
 
 ## Audit Before Changing Anything
 
-Gather evidence in the worktree: run `repo-context`'s `scripts/inspect.js` for
-the stack, tests and CI, read the package scripts, CI workflows and tool
-configs, and run the verify command (`ibni verify`) if it exists to learn what
-already fails.
+Gather evidence in the worktree by directly inspecting `package.json`, CI
+workflows, lockfiles, and tool configs for the stack, scripts, tests and CI,
+and run the verify command (`ibni verify`) if it exists to learn what already
+fails.
 Write the gap list to `evidenceDir` before the first edit.
 
 | Requirement | Check |
@@ -39,7 +39,6 @@ Write the gap list to `evidenceDir` before the first edit.
 | Review coverage | With `review.tool` `ocr` (the default), `.opencodereview/rule.json` includes the repository's test paths; with `none`, nothing to set up |
 | Rendered QA (UI repositories) | A documented dev-server command and port (`PORT` honoured); whether a preview deploy exists |
 | Baseline reuse | Which CI check runs the full verify, if any |
-| UX principles (UI repositories) | `UX_PRINCIPLES.md` exists. If not, suggest `/fassal` afterwards; never invent principles |
 
 ## Fix The Gaps
 
@@ -80,10 +79,10 @@ and record it. Stop and ask only for a one-way door or product direction.
 ## Prove It
 
 From a clean install of the repository's dependencies in the worktree, the
-chosen verify command passes on the branch. Commit, run
-`ibni setup --session "<sessionId>"` so the install comes from the branch's
-own lockfile, then run `ibni verify --session "<sessionId>"`; either may first
-wait for one of the machine's run slots, so never stop it for a slow start. That is what
+chosen verify command passes on the branch. Commit, run `ibni setup` (which
+infers `--session` from the worktree) so the install comes from the branch's
+own lockfile, then run `ibni verify`; either may first wait for one of the
+machine's run slots, so never stop it for a slow start. That is what
 `ibni prepare` followed by `/wettaq`'s preflight would run once this pull
 request is merged, so it is the proof they would succeed. `prepare` read
 `.mexxi.json` from the default branch, so its `verifyCommand` does not yet show
@@ -100,4 +99,4 @@ gate for any other substantial change: load `implement-review` and follow it.
 Deliver as `/wettaq` does. The pull-request description lists each gap, what
 was added and why, every pre-existing failure with how it was fixed (one line
 per commit), every assumption taken in place of a product decision, and what is
-left for a human: product principles and tests to write.
+left for a human: tests to write.

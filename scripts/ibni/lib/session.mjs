@@ -2,7 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { workspaceConfig } from "./config.mjs";
 import { WorkspaceError } from "./errors.mjs";
-import { pathExists } from "./fs.mjs";
+import { canonicalPath, pathExists } from "./fs.mjs";
 import {
   canonicalRemoteUrl,
   cleanOutput,
@@ -123,20 +123,43 @@ export async function locateWorkspaces(cwd, matches) {
   return { repository: here, inspected: [], matched: [] };
 }
 
+// Infers a session id from cwd when it stands inside an owned ibni worktree
+// or its sibling .evidence directory; returns null everywhere else (including
+// the primary control checkout and legacy review worktrees).
+export async function inferSessionId(cwd) {
+  const here = await repositoryOrNull(cwd);
+  if (here && here.gitDirectory !== here.commonDirectory) {
+    const metadata = await readMetadata(here.gitDirectory).catch(() => null);
+    if (metadata?.sessionId && metadata.commonDirectory === here.commonDirectory) {
+      return metadata.sessionId;
+    }
+  }
+  const resolved = await canonicalPath(cwd).catch(() => path.resolve(cwd));
+  for (let directory = resolved; ; directory = path.dirname(directory)) {
+    if (directory.endsWith(EVIDENCE_SUFFIX)) {
+      const metadata = await metadataAt(directory.slice(0, -EVIDENCE_SUFFIX.length));
+      if (metadata?.sessionId) return metadata.sessionId;
+    }
+    if (path.dirname(directory) === directory) break;
+  }
+  return null;
+}
+
 // The single retained workspace a session id owns, without the lifecycle
 // checks ownedSession adds; for read-only and bookkeeping commands.
 export async function sessionWorkspace(cwd, sessionId) {
-  if (!sessionId) throw new WorkspaceError("the operation requires --session <session-id>");
-  const located = await locateWorkspaces(cwd, (metadata) => metadata.sessionId === sessionId);
+  const resolvedSessionId = sessionId || await inferSessionId(cwd);
+  if (!resolvedSessionId) throw new WorkspaceError("the operation requires --session <session-id>");
+  const located = await locateWorkspaces(cwd, (metadata) => metadata.sessionId === resolvedSessionId);
   if (located.matched.length === 0) {
     throw new WorkspaceError(
       "no implementation worktree for this session exists",
-      `Session: ${sessionId}. The session may have been adopted by another session or cleaned up; see ibni list.`,
+      `Session: ${resolvedSessionId}. The session may have been adopted by another session or cleaned up; see ibni list.`,
     );
   }
   if (located.matched.length > 1) {
     throw new WorkspaceError(
-      `session ${sessionId} owns more than one repository worktree; ownership is ambiguous`,
+      `session ${resolvedSessionId} owns more than one repository worktree; ownership is ambiguous`,
       "Manually inspect the implementation worktrees before further lifecycle operations.",
     );
   }
@@ -164,7 +187,7 @@ async function assertCwdWorktreeOwnedBy(cwd, sessionId) {
 
 export async function ownedSession(cwd, sessionId) {
   const { repository, entry: owned } = await sessionWorkspace(cwd, sessionId);
-  await assertCwdWorktreeOwnedBy(cwd, sessionId);
+  await assertCwdWorktreeOwnedBy(cwd, owned.metadata.sessionId);
 
   const { worktreePath, gitDirectory, metadata } = owned;
   if (!metadata.worktreePath || metadata.worktreePath !== worktreePath) {

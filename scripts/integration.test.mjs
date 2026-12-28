@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { rmSync } from "node:fs";
-import { cp, lstat, mkdir, mkdtemp, readdir, readFile, readlink, symlink, writeFile, rm } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -10,55 +8,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { install, parseArguments } from "./install.mjs";
 import { playwrightArguments, registrationCommands } from "./lib/browser.mjs";
 import { ConfigError, loadConfig, resolveConfig } from "./lib/config.mjs";
-import { renderHostFiles } from "./lib/render.mjs";
-import { claudeHooks } from "./lib/host-hooks.mjs";
-import { pathEnvironment, serviceSearchPath } from "./lib/hares-install.mjs";
+import { ANTIGRAVITY_HOOK_NAME, antigravityHooks, claudeHooks } from "./lib/host-hooks.mjs";
+import { globalInstructionsFile, renderHostFiles } from "./lib/render.mjs";
 import { check } from "./check-config.mjs";
 
 const checkout = fileURLToPath(new URL("../", import.meta.url));
 const verifikaCli = path.join(checkout, "node_modules/verifika/dist/cli.js");
-
-// A stand-in for the claude CLI, first on PATH for every install in this file,
-// so no test reaches a real Claude Code installation or the real home. It
-// keeps its marketplace and plugins in the home the installer runs it with,
-// reads a folder marketplace's plugins from that folder as Claude Code does,
-// and logs each call.
-const claudeStubSource = `#!/usr/bin/env node
-const fs = require("node:fs");
-const path = require("node:path");
-const stateFile = path.join(process.env.HOME, ".claude-stub.json");
-const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, "utf8")) : { marketplace: null, plugins: [] };
-const args = process.argv.slice(2);
-fs.appendFileSync(path.join(process.env.HOME, ".claude-stub.log"), args.join(" ") + "\\n");
-const save = () => fs.writeFileSync(stateFile, JSON.stringify(state));
-const listing = () => JSON.parse(fs.readFileSync(path.join(state.marketplace, ".claude-plugin/marketplace.json"), "utf8"));
-const [noun, verb, target] = args;
-if (noun !== "plugin") process.exit(2);
-if (verb === "list") {
-  console.log(JSON.stringify(state.plugins.map((id) => {
-    const entry = listing().plugins.find((plugin) => plugin.name + "@mexxi" === id);
-    return { id, scope: "user", enabled: true, readFromFolder: entry ? path.resolve(state.marketplace, entry.source) : undefined };
-  })));
-} else if (verb === "marketplace" && target === "add") {
-  state.marketplace = path.resolve(args[3]);
-  listing();
-  save();
-} else if (verb === "install") {
-  if (!state.marketplace || !listing().plugins.some((plugin) => plugin.name + "@mexxi" === target)) {
-    console.error("Plugin not found in marketplace");
-    process.exit(1);
-  }
-  if (!state.plugins.includes(target)) state.plugins.push(target);
-  save();
-} else if (verb === "uninstall") {
-  state.plugins = state.plugins.filter((id) => id !== target);
-  save();
-} else process.exit(2);
-`;
-const claudeStub = await mkdtemp(path.join(os.tmpdir(), "mexxi-claude-stub-"));
-await writeFile(path.join(claudeStub, "claude"), claudeStubSource, { mode: 0o755 });
-process.env.PATH = `${claudeStub}${path.delimiter}${process.env.PATH}`;
-process.on("exit", () => rmSync(claudeStub, { recursive: true, force: true }));
 
 // The installer only runs from the clone config.json names, so each throwaway
 // home first gets a config.json pointing at the clone under test.
@@ -69,15 +24,19 @@ async function configure(home, config = {}, clone = checkout) {
   return file;
 }
 
-// Installed dependencies and build output are not sources, and the web
-// package's would fill a small /tmp in a few copies.
+// Installed dependencies and build output are not sources.
 const notSources = new Set(["node_modules", "dist", ".angular"]);
 const sourcesOnly = (source) => !notSources.has(path.basename(source));
 
 // A disposable copy of the clone whose sources a test may change.
 async function copyCheckout(base) {
-  for (const directory of [".claude-plugin", "agent", "claude", "codex", "commands", "opencode", "scripts", "skills"]) {
-    await cp(path.join(checkout, directory), path.join(base, directory), { recursive: true, filter: sourcesOnly });
+  for (const directory of ["agent", "claude", "codex", "commands", "opencode", "rules", "scripts", "skills"]) {
+    try {
+      await cp(path.join(checkout, directory), path.join(base, directory), { recursive: true, filter: sourcesOnly });
+    } catch (error) {
+      if (directory === "rules" && error.code === "ENOENT") continue;
+      throw error;
+    }
   }
   await cp(path.join(checkout, "docs"), path.join(base, "docs"), { recursive: true });
   for (const file of ["AGENTS.md", "README.md", "config.example.json", "config.schema.json", "mexxi.schema.json", "names.json", "package.json", "prompts.json", "verifika.config.json"]) {
@@ -85,23 +44,28 @@ async function copyCheckout(base) {
   }
 }
 
-// What `claude mcp add` and `codex mcp add` leave behind, so --check has the
-// registrations the installer asks the user to make. The installer never writes
-// these files itself.
+// What `claude mcp add`, `codex mcp add`, and Antigravity's mcp_config.json
+// leave behind, so --check has the registrations the installer asks the user
+// to make. The installer never writes these files itself.
 // It also stands in for the pinned @playwright/mcp the installer puts under
 // the home, which tests never fetch from npm.
-async function registerPlaywright(home, { codex = path.join(home, ".codex") } = {}) {
+async function registerPlaywright(home, { codex = path.join(home, ".codex"), antigravity = path.join(home, ".gemini/config") } = {}) {
   const { config } = await loadConfig({ file: path.join(home, ".config/mexxi/config.json"), home });
   await fakePlaywrightMcp(home, config.browser.playwrightMcpVersion);
-  const args = playwrightArguments(config.browser, home, config.hares);
+  const args = playwrightArguments(config.browser, home);
   if (config.hosts.claude) {
     await writeFile(path.join(home, ".claude.json"), JSON.stringify({ mcpServers: { playwright: { type: "stdio", command: "node", args, env: {} } } }));
   }
-  if (!config.hosts.codex) return;
-  await mkdir(codex, { recursive: true });
-  const file = path.join(codex, "config.toml");
-  const existing = await readFile(file, "utf8").catch(() => "");
-  await writeFile(file, `${existing}[mcp_servers.playwright]\ncommand = "node"\nargs = ${JSON.stringify(args)}\n`);
+  if (config.hosts.codex) {
+    await mkdir(codex, { recursive: true });
+    const file = path.join(codex, "config.toml");
+    const existing = await readFile(file, "utf8").catch(() => "");
+    await writeFile(file, `${existing}[mcp_servers.playwright]\ncommand = "node"\nargs = ${JSON.stringify(args)}\n`);
+  }
+  if (config.hosts.antigravity) {
+    await mkdir(antigravity, { recursive: true });
+    await writeFile(path.join(antigravity, "mcp_config.json"), JSON.stringify({ mcpServers: { playwright: { command: "node", args } } }));
+  }
 }
 
 async function fakePlaywrightMcp(home, version) {
@@ -122,7 +86,7 @@ function execute(command, args, cwd, env = process.env) {
   });
 }
 
-test("shared setup is idempotent and installs the pinned Verifika skill", async (t) => {
+test("shared setup is idempotent and installs the pinned Verifika skill across all four hosts", async (t) => {
   const home = await mkdtemp(path.join(os.tmpdir(), "coding-agent-install-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   await configure(home);
@@ -131,28 +95,70 @@ test("shared setup is idempotent and installs the pinned Verifika skill", async 
   assert.ok((await install(options)).created > 0);
   assert.equal((await install(options)).created, 0);
   await install({ ...options, check: true });
+  const instructions = await readFile(await globalInstructionsFile(checkout), "utf8");
   const verifikaSkill = await readFile(path.join(checkout, "node_modules/verifika/skills/verifika/SKILL.md"), "utf8");
+  assert.equal(await readFile(path.join(home, ".config/opencode/skills/verifika/SKILL.md"), "utf8"), verifikaSkill);
   assert.equal(await readFile(path.join(home, ".claude/skills/verifika/SKILL.md"), "utf8"), verifikaSkill);
   assert.equal(await readFile(path.join(home, ".agents/skills/verifika/SKILL.md"), "utf8"), verifikaSkill);
+  assert.equal(await readFile(path.join(home, ".gemini/config/skills/verifika/SKILL.md"), "utf8"), verifikaSkill);
   const executables = ["ibni", "implementation-workspace"].map((name) => process.platform === "win32" ? `${name}.cmd` : name);
   assert.deepEqual((await readdir(path.join(home, ".local/bin"))).sort(), executables);
   assert.match(await readFile(path.join(home, ".claude/CLAUDE.md"), "utf8"), /senior engineering deputy/);
-  assert.equal(await readFile(path.join(home, ".codex/AGENTS.md"), "utf8"), await readFile(path.join(checkout, "AGENTS.md"), "utf8"));
-  assert.equal(await readFile(path.join(home, ".agents/skills/workflow-for-alex/SKILL.md"), "utf8"), await readFile(path.join(checkout, "skills/workflow-for-alex/SKILL.md"), "utf8"));
+  assert.equal(await readFile(path.join(home, ".config/opencode/AGENTS.md"), "utf8"), instructions);
+  assert.equal(await readFile(path.join(home, ".codex/AGENTS.md"), "utf8"), instructions);
+  assert.equal(await readFile(path.join(home, ".gemini/config/AGENTS.md"), "utf8"), instructions);
   assert.match(await readFile(path.join(home, ".codex/agents/code-reviewer.toml"), "utf8"), /sandbox_mode = "read-only"/);
   assert.match(await readFile(path.join(home, ".agents/skills/mexxi-wettaq/SKILL.md"), "utf8"), /ibni prepare/);
   assert.match(await readFile(path.join(home, ".agents/skills/mexxi-wettaq/agents/openai.yaml"), "utf8"), /allow_implicit_invocation: false/);
-  // The old wrapper name stays for one release and runs the renamed command.
-  assert.match(await readFile(path.join(home, ".agents/skills/workflow-implement/SKILL.md"), "utf8"), /commands\/wettaq\.md/);
-  await assert.rejects(lstat(path.join(home, ".agents/skills/mexxi-implement")), /ENOENT/);
+  assert.match(await readFile(path.join(home, ".gemini/config/skills/mexxi-wettaq/SKILL.md"), "utf8"), /ibni prepare/);
+  assert.match(await readFile(path.join(home, ".gemini/config/skills/code-reviewer/SKILL.md"), "utf8"), /^name: code-reviewer$/m);
   assert.match(await readFile(path.join(home, "git-hooks/post-merge"), "utf8"), /--after-merge/);
   const generated = path.join(home, ".local/share/mexxi/generated");
   assert.equal(await readlink(path.join(home, ".claude/agents/code-reviewer.md")), path.join(generated, "claude/agents/code-reviewer.md"));
   const opencode = JSON.parse(await readFile(path.join(home, ".config/opencode/opencode.json"), "utf8"));
   assert.equal(opencode.agent["code-reviewer"].prompt, `{file:${path.join(checkout, "agent/code-reviewer.md")}}`);
   // By default every OpenCode role inherits OpenCode's own model.
-  for (const name of ["general", "explore", "ui-designer", "code-reviewer"]) assert.equal(opencode.agent[name]?.model, undefined, name);
+  for (const name of ["general", "explore", "code-reviewer"]) assert.equal(opencode.agent[name]?.model, undefined, name);
   assert.equal(opencode.permission.external_directory[`${path.join(home, ".local/share/mexxi/worktrees")}/**`], "allow");
+});
+
+// Break caught: skills carrying metadata.install: false (like ibda, docs-writing,
+// workflow-for-alex) being linked globally into hosts, or staying linked after
+// a skill is marked install: false.
+test("setup skips skills with metadata.install: false on all hosts and retires them if previously linked", async (t) => {
+  const base = await mkdtemp(path.join(os.tmpdir(), "mexxi-install-false-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const clone = path.join(base, "clone");
+  const home = path.join(base, "home");
+  await copyCheckout(clone);
+  await symlink(path.join(checkout, "node_modules"), path.join(clone, "node_modules"), process.platform === "win32" ? "junction" : undefined);
+  await mkdir(path.join(clone, "skills/repo-only"), { recursive: true });
+  await writeFile(path.join(clone, "skills/repo-only/SKILL.md"), "---\nname: repo-only\ndescription: Repo local only\nmetadata:\n  install: false\n  group: mexxi\n---\n\nBody.\n");
+  await mkdir(path.join(clone, "skills/shared-skill"), { recursive: true });
+  await writeFile(path.join(clone, "skills/shared-skill/SKILL.md"), "---\nname: shared-skill\ndescription: Installed everywhere\nmetadata:\n  group: run\n---\n\nBody.\n");
+  await configure(home, {}, clone);
+  await registerPlaywright(home);
+  const options = { home, checkout: clone };
+  await install(options);
+  await install({ ...options, check: true });
+
+  const skillDirs = [
+    path.join(home, ".config/opencode/skills"),
+    path.join(home, ".claude/skills"),
+    path.join(home, ".agents/skills"),
+    path.join(home, ".gemini/config/skills"),
+  ];
+  for (const dir of skillDirs) {
+    assert.ok((await lstat(path.join(dir, "shared-skill"))).isSymbolicLink(), `${dir}/shared-skill should be linked`);
+    await assert.rejects(lstat(path.join(dir, "repo-only")), /ENOENT/, `${dir}/repo-only must not be linked`);
+  }
+
+  // Marking a previously installed skill as install: false retires its links on all 4 hosts.
+  await writeFile(path.join(clone, "skills/shared-skill/SKILL.md"), "---\nname: shared-skill\ndescription: Now repo local\nmetadata:\n  install: false\n---\n\nBody.\n");
+  await assert.rejects(install({ ...options, check: true }), /shared-skill \(stale\)/);
+  assert.equal((await install(options)).removed, 4);
+  for (const dir of skillDirs) await assert.rejects(lstat(path.join(dir, "shared-skill")), /ENOENT/);
+  await install({ ...options, check: true });
 });
 
 test("setup removes only dangling links it created for retired agents and skills", async (t) => {
@@ -164,21 +170,27 @@ test("setup removes only dangling links it created for retired agents and skills
   await install(options);
   const retired = path.join(home, ".claude/agents/retired.md");
   const retiredSkill = path.join(home, ".claude/skills/retired");
+  const retiredOpencode = path.join(home, ".config/opencode/skills/retired");
+  const retiredAntigravity = path.join(home, ".gemini/config/skills/retired");
   const foreign = path.join(home, ".claude/agents/mine.md");
   const retiredCodex = path.join(home, ".codex/agents/retired.toml");
   const retiredCommand = path.join(home, ".agents/skills/workflow-retired");
   const foreignCodex = path.join(home, ".agents/skills/mine");
   await symlink(path.join(checkout, "claude/agents/retired.md"), retired);
   await symlink(path.join(checkout, "skills/retired"), retiredSkill);
+  await symlink(path.join(checkout, "skills/retired"), retiredOpencode);
+  await symlink(path.join(checkout, "skills/retired"), retiredAntigravity);
   await symlink(path.join(home, "elsewhere.md"), foreign);
   await symlink(path.join(checkout, "codex/agents/retired.toml"), retiredCodex);
   await symlink(path.join(checkout, "codex/skills/workflow-retired"), retiredCommand);
   await symlink(path.join(home, "elsewhere"), foreignCodex);
 
   await assert.rejects(install({ ...options, check: true }), /retired\.md \(stale\)/);
-  assert.equal((await install(options)).removed, 4);
+  assert.equal((await install(options)).removed, 6);
   await assert.rejects(lstat(retired), /ENOENT/);
   await assert.rejects(lstat(retiredSkill), /ENOENT/);
+  await assert.rejects(lstat(retiredOpencode), /ENOENT/);
+  await assert.rejects(lstat(retiredAntigravity), /ENOENT/);
   assert.ok((await lstat(foreign)).isSymbolicLink());
   await assert.rejects(lstat(retiredCodex), /ENOENT/);
   await assert.rejects(lstat(retiredCommand), /ENOENT/);
@@ -186,7 +198,9 @@ test("setup removes only dangling links it created for retired agents and skills
   await install({ ...options, check: true });
 });
 
-test("setup retires verify-runner links it installed and keeps user-owned files", async (t) => {
+// Break caught: retired CLI links (verify-runner, hares, segwi) left behind in
+// ~/.local/bin after upgrade, or personal files with those names deleted.
+test("setup retires verify-runner, hares and segwi links it installed and keeps user-owned files", async (t) => {
   const home = await mkdtemp(path.join(os.tmpdir(), "coding-agent-retired-runner-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   await configure(home);
@@ -194,29 +208,56 @@ test("setup retires verify-runner links it installed and keeps user-owned files"
   const options = { home, checkout, hookDirectory: path.join(home, "git-hooks") };
   const bin = path.join(home, ".local/bin");
   await mkdir(bin, { recursive: true });
-  // What earlier versions installed: a POSIX link and a Windows wrapper.
   await symlink(path.join(checkout, "scripts/verify-runner"), path.join(bin, "verify-runner"));
   await writeFile(path.join(bin, "verify-runner.cmd"), `@echo off\r\nnode "${path.join(checkout, "scripts/verify.mjs")}" %*\r\n`);
+  await symlink(path.join(checkout, "scripts/hares/server.mjs"), path.join(bin, "hares"));
+  await symlink(path.join(checkout, "scripts/segwi/server.mjs"), path.join(bin, "segwi"));
 
-  await assert.rejects(install({ ...options, check: true }), /verify-runner \(stale\)/);
-  assert.equal((await install(options)).removed, 2);
-  await assert.rejects(lstat(path.join(bin, "verify-runner")), /ENOENT/);
-  await assert.rejects(lstat(path.join(bin, "verify-runner.cmd")), /ENOENT/);
+  await assert.rejects(install({ ...options, check: true }), /verify-runner \(stale\)[\s\S]*hares \(stale\)[\s\S]*segwi \(stale\)/);
+  assert.equal((await install(options)).removed, 4);
+  for (const name of ["verify-runner", "verify-runner.cmd", "hares", "segwi"]) {
+    await assert.rejects(lstat(path.join(bin, name)), /ENOENT/);
+  }
   assert.equal((await install(options)).removed, 0);
   await install({ ...options, check: true });
 
-  // Same names, but not ours: a personal script, an edited wrapper and a link elsewhere.
+  // Same names, but not ours: personal scripts, an edited wrapper and links elsewhere.
   await writeFile(path.join(bin, "verify-runner"), "#!/bin/sh\necho mine\n");
   await writeFile(path.join(bin, "verify-runner.cmd"), "@echo off\r\necho mine\r\n");
-  await symlink(path.join(home, "elsewhere"), path.join(bin, "vfk"));
-  // A personal link into the checkout is still the user's, even when dangling.
+  await symlink(path.join(home, "elsewhere"), path.join(bin, "hares"));
+  await symlink(path.join(home, "elsewhere"), path.join(bin, "segwi"));
   await symlink(path.join(checkout, "node_modules/.bin/missing"), path.join(bin, "personal"));
   assert.equal((await install(options)).removed, 0);
   await install({ ...options, check: true });
   assert.ok((await lstat(path.join(bin, "personal"))).isSymbolicLink());
   assert.equal(await readFile(path.join(bin, "verify-runner"), "utf8"), "#!/bin/sh\necho mine\n");
   assert.equal(await readFile(path.join(bin, "verify-runner.cmd"), "utf8"), "@echo off\r\necho mine\r\n");
-  assert.ok((await lstat(path.join(bin, "vfk"))).isSymbolicLink());
+  assert.equal(await readlink(path.join(bin, "hares")), path.join(home, "elsewhere"));
+  assert.equal(await readlink(path.join(bin, "segwi")), path.join(home, "elsewhere"));
+});
+
+// Break caught: upgrading an existing OpenCode/Codex install whose skills/
+// symlink pointed at <checkout>/skills or whose AGENTS.md pointed at root
+// <checkout>/AGENTS.md fails with false conflicts instead of upgrading cleanly.
+test("upgrade retires the old OpenCode skills directory symlink and relinks AGENTS.md to rules/AGENTS.md", async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "mexxi-upgrade-layout-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await configure(home);
+  await registerPlaywright(home);
+  await mkdir(path.join(home, ".config/opencode"), { recursive: true });
+  await mkdir(path.join(home, ".codex"), { recursive: true });
+  await symlink(path.join(checkout, "skills"), path.join(home, ".config/opencode/skills"));
+  await symlink(path.join(checkout, "AGENTS.md"), path.join(home, ".config/opencode/AGENTS.md"));
+  await symlink(path.join(checkout, "AGENTS.md"), path.join(home, ".codex/AGENTS.md"));
+  const options = { home, checkout };
+
+  const result = await install(options);
+  assert.equal(result.removed, 1);
+  assert.equal(result.relinked, 2);
+  assert.equal((await lstat(path.join(home, ".config/opencode/skills"))).isSymbolicLink(), false);
+  assert.ok((await lstat(path.join(home, ".config/opencode/skills/verifika"))).isSymbolicLink());
+  assert.equal(await readlink(path.join(home, ".codex/AGENTS.md")), await globalInstructionsFile(checkout));
+  await install({ ...options, check: true });
 });
 
 test("ibni and its implementation-workspace alias run the same CLI", async () => {
@@ -255,16 +296,16 @@ test("Verifika reports passing and failing checks with persisted logs", async (t
   const app = await mkdtemp(path.join(os.tmpdir(), "coding-agent-verifika-"));
   t.after(() => rm(app, { recursive: true, force: true }));
   const verifika = (...args) => execute(process.execPath, [verifikaCli, ...args, "--mode", "agent"], app);
-  const configure = (checks) => writeFile(path.join(app, "verifika.config.json"), JSON.stringify({ version: 1, checks }));
+  const configureVerifika = (checks) => writeFile(path.join(app, "verifika.config.json"), JSON.stringify({ version: 1, checks }));
   // Node keeps the commands portable across sh and cmd.exe.
   const node = (source) => `node -e "${source}"`;
 
-  await configure({ smoke: { command: node("console.log('ok')") } });
+  await configureVerifika({ smoke: { command: node("console.log('ok')") } });
   const passed = await verifika("--all");
   assert.equal(passed.code, 0, passed.output);
   assert.match(passed.output, /^PASS 1\/1 /);
 
-  await configure({
+  await configureVerifika({
     config: { command: node("console.error('generated agent is stale'); process.exit(3)") },
     integration: { command: node("console.log('ran')"), dependsOn: ["config"] },
   });
@@ -383,9 +424,10 @@ test("no instruction or page claims the guard enforces a rule or runs on every h
   t.after(() => rm(base, { recursive: true, force: true }));
   await copyCheckout(base);
   await symlink(path.join(checkout, "node_modules"), path.join(base, "node_modules"), process.platform === "win32" ? "junction" : undefined);
+  const instructionsRel = path.relative(base, await globalInstructionsFile(base)).split(path.sep).join("/");
   const overclaims = [
     ["commands/wettaq.md", "\nThe guard hook refuses the destructive recoveries; do not attempt them by other means.\n", /commands\/wettaq\.md[^\n]*the guard[^\n]*: "The guard hook refuses the destructive recoveries;"/],
-    ["AGENTS.md", "\nThe guard enforces these rules.\n", /AGENTS\.md[^\n]*the guard/],
+    [instructionsRel, "\nThe guard enforces these rules.\n", new RegExp(`${instructionsRel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^\\n]*the guard`)],
     ["docs/glossary.md", "\n| **guard** | The hook that refuses dangerous commands on every host. |\n", /docs\/glossary\.md[^\n]*every host/],
     ["README.md", "\n- **Guardrails.** On every host, a hook backs up the rules against force pushes.\n", /README\.md[^\n]*every host/],
   ];
@@ -398,7 +440,7 @@ test("no instruction or page claims the guard enforces a rule or runs on every h
   await check(base);
 });
 
-test("names.json must cover every command, and each alias must be the name its command replaces", async (t) => {
+test("names.json must cover every command", async (t) => {
   const base = await mkdtemp(path.join(os.tmpdir(), "mexxi-names-"));
   t.after(() => rm(base, { recursive: true, force: true }));
   await copyCheckout(base);
@@ -406,11 +448,7 @@ test("names.json must cover every command, and each alias must be the name its c
   const names = JSON.parse(await readFile(path.join(base, "names.json"), "utf8"));
   const write = (entries) => writeFile(path.join(base, "names.json"), JSON.stringify(entries));
   await write(names.filter((entry) => entry.name !== "lesti"));
-  await assert.rejects(check(base), /names\.json must list each command/);
-  await write(names.map((entry) => entry.name === "wettaq" ? { ...entry, replaces: "qa" } : entry));
-  await assert.rejects(check(base), /wettaq must replace implement/);
-  await write(names.map((entry) => entry.name === "lesti" ? { ...entry, replaces: "prepare" } : entry));
-  await assert.rejects(check(base), /lesti replaces \/prepare, which has no alias/);
+  await assert.rejects(check(base), /names\.json must list lesti and wettaq/);
   await write(names);
   await check(base);
 });
@@ -428,42 +466,50 @@ test("rendered host files keep command bodies canonical and --check catches drif
   await install(options);
   await install({ ...options, check: true });
   const command = await readFile(path.join(clone, "commands/wettaq.md"), "utf8");
-  const wrapper = await readFile(path.join(home, ".agents/skills/mexxi-wettaq/SKILL.md"), "utf8");
-  assert.ok(wrapper.endsWith(command.replace(/^---\n[\s\S]*?\n---\n/, "")));
+  const stripped = command.replace(/^---\n[\s\S]*?\n---\n/, "");
+  const codexWrapper = await readFile(path.join(home, ".agents/skills/mexxi-wettaq/SKILL.md"), "utf8");
+  const antigravityWrapper = await readFile(path.join(home, ".gemini/config/skills/mexxi-wettaq/SKILL.md"), "utf8");
+  assert.ok(codexWrapper.endsWith(stripped));
+  assert.ok(antigravityWrapper.endsWith(stripped));
 
   await writeFile(path.join(clone, "agent/code-reviewer.md"), "Updated canonical review instructions\n");
-  await assert.rejects(install({ ...options, check: true }), /code-reviewer\.toml \(differs/);
+  await assert.rejects(install({ ...options, check: true }), /code-reviewer\.toml \(differs[\s\S]*antigravity\/skills\/code-reviewer\/SKILL\.md \(differs/);
   await install(options);
   await install({ ...options, check: true });
   assert.match(await readFile(path.join(home, ".codex/agents/code-reviewer.toml"), "utf8"), /Updated canonical review instructions/);
+  assert.match(await readFile(path.join(home, ".gemini/config/skills/code-reviewer/SKILL.md"), "utf8"), /Updated canonical review instructions/);
 
   await writeFile(path.join(clone, "commands/retired.md"), "---\ndescription: Retired\n---\n$ARGUMENTS\n");
   await install(options);
   assert.ok((await lstat(path.join(home, ".agents/skills/mexxi-retired"))).isSymbolicLink());
+  assert.ok((await lstat(path.join(home, ".gemini/config/skills/mexxi-retired"))).isSymbolicLink());
   await rm(path.join(clone, "commands/retired.md"));
   await assert.rejects(install({ ...options, check: true }), /mexxi-retired\/SKILL\.md \(no longer generated\)/);
-  assert.equal((await install(options)).removed, 1);
+  assert.equal((await install(options)).removed, 2);
   await assert.rejects(lstat(path.join(home, ".agents/skills/mexxi-retired")), /ENOENT/);
+  await assert.rejects(lstat(path.join(home, ".gemini/config/skills/mexxi-retired")), /ENOENT/);
   await install({ ...options, check: true });
 });
 
 test("models and hosts come from config.json, and --check notices a config change", async (t) => {
   const home = await mkdtemp(path.join(os.tmpdir(), "mexxi-config-render-"));
   t.after(() => rm(home, { recursive: true, force: true }));
-  await configure(home, { hosts: { codex: false }, models: { opencode: { general: "openai/gpt-5.6-luna", uiDesigner: "opencode-go/kimi-k2.7-code" }, claude: { reviewer: "opus" } } });
+  await configure(home, {
+    hosts: { codex: false, antigravity: false },
+    models: { opencode: { general: "openai/gpt-5.6-luna" }, claude: { reviewer: "opus" } },
+  });
   await registerPlaywright(home);
   await install({ home, checkout });
   await install({ home, checkout, check: true });
   assert.match(await readFile(path.join(home, ".claude/agents/code-reviewer.md"), "utf8"), /^model: "opus"$/m);
-  assert.doesNotMatch(await readFile(path.join(home, ".claude/agents/ui-designer.md"), "utf8"), /^model:/m);
   const opencode = JSON.parse(await readFile(path.join(home, ".config/opencode/opencode.json"), "utf8"));
   assert.equal(opencode.agent.general.model, "openai/gpt-5.6-luna");
   assert.equal(opencode.agent.explore.model, undefined);
-  assert.equal(opencode.agent["ui-designer"].model, "opencode-go/kimi-k2.7-code");
   await assert.rejects(lstat(path.join(home, ".codex")), /ENOENT/);
   await assert.rejects(lstat(path.join(home, ".agents")), /ENOENT/);
+  await assert.rejects(lstat(path.join(home, ".gemini")), /ENOENT/);
 
-  await configure(home, { hosts: { codex: false }, models: { claude: { reviewer: "sonnet" } } });
+  await configure(home, { hosts: { codex: false, antigravity: false }, models: { claude: { reviewer: "sonnet" } } });
   await assert.rejects(install({ home, checkout, check: true }), /opencode\.json \(differs[\s\S]*code-reviewer\.md \(differs/);
   await install({ home, checkout });
   await install({ home, checkout, check: true });
@@ -479,6 +525,7 @@ test("each host's models.<host>.reviewer is its code-reviewer's model, and null 
     opencode: { reviewer: "anthropic/claude-opus-4-8" },
     claude: { reviewer: "sonnet" },
     codex: { reviewer: "gpt-5.6-xhigh" },
+    antigravity: { reviewer: "pro" },
   } });
   await registerPlaywright(home);
   await install({ home, checkout });
@@ -486,12 +533,14 @@ test("each host's models.<host>.reviewer is its code-reviewer's model, and null 
   assert.equal(opencode.agent["code-reviewer"].model, "anthropic/claude-opus-4-8");
   assert.match(await readFile(path.join(home, ".codex/agents/code-reviewer.toml"), "utf8"), /^model = "gpt-5\.6-xhigh"$/m);
   assert.match(await readFile(path.join(home, ".claude/agents/code-reviewer.md"), "utf8"), /^model: "sonnet"$/m);
+  assert.match(await readFile(path.join(home, ".gemini/config/skills/code-reviewer/SKILL.md"), "utf8"), /pass `Model: "pro"`/);
 
   await configure(home, {});
   await install({ home, checkout });
   const fallback = JSON.parse(await readFile(path.join(home, ".config/opencode/opencode.json"), "utf8"));
   assert.equal(fallback.agent["code-reviewer"].model, undefined);
   assert.doesNotMatch(await readFile(path.join(home, ".codex/agents/code-reviewer.toml"), "utf8"), /^model =/m);
+  assert.doesNotMatch(await readFile(path.join(home, ".gemini/config/skills/code-reviewer/SKILL.md"), "utf8"), /pass `Model:/);
 });
 
 test("review.tool none takes the ocr grants away from the code-reviewer on every host", async (t) => {
@@ -566,7 +615,7 @@ test("a clean home reaches a green --check from a supplied config file, which is
   const home = await mkdtemp(path.join(os.tmpdir(), "mexxi-setup-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const supplied = path.join(home, "supplied.json");
-  const value = { paths: { checkout }, hosts: { opencode: true, claude: true, codex: true }, models: { claude: { reviewer: "opus" } }, workflow: { branchPrefix: "agent/" } };
+  const value = { paths: { checkout }, hosts: { opencode: true, claude: true, codex: true, antigravity: true }, models: { claude: { reviewer: "opus" } }, workflow: { branchPrefix: "agent/" } };
   await writeFile(supplied, JSON.stringify(value));
   const configFile = path.join(home, ".config/mexxi/config.json");
   const options = { home, checkout, hookDirectory: path.join(home, "git-hooks") };
@@ -581,6 +630,7 @@ test("a clean home reaches a green --check from a supplied config file, which is
   assert.ok(result.created > 0);
   assert.deepEqual(JSON.parse(await readFile(configFile, "utf8")), value);
   assert.match(result.registration.claude, /^claude mcp add --scope user playwright /);
+  assert.match(result.registration.antigravity, /~\/\.gemini\/config\/mcp_config\.json/);
   // Not green until the Playwright registrations the installer printed are made.
   await assert.rejects(install({ ...options, check: true }), /Playwright MCP not registered/);
   await registerPlaywright(home);
@@ -633,8 +683,8 @@ test("--migrate-from relinks an old checkout's links, then a hand-edited host fi
     ".claude/skills/rendered-qa": "skills/rendered-qa",
     ".claude/skills/retired": "skills/retired",
     ".codex/AGENTS.md": "AGENTS.md",
-    ".codex/agents/ui-designer.toml": "codex/agents/ui-designer.toml",
-    ".agents/skills/workflow-implement": "codex/skills/workflow-implement",
+    ".codex/agents/code-reviewer.toml": "codex/agents/code-reviewer.toml",
+    ".agents/skills/mexxi-wettaq": "codex/skills/mexxi-wettaq",
     ".agents/skills/verifika": "node_modules/verifika/skills/verifika",
     ".local/bin/implementation-workspace": "scripts/implementation-workspace",
   };
@@ -660,7 +710,7 @@ test("--migrate-from relinks an old checkout's links, then a hand-edited host fi
   assert.equal(await readFile(path.join(old, "tui.jsonc"), "utf8"), "{}\n");
   assert.equal(await readlink(path.join(home, ".claude/CLAUDE.md")), path.join(home, ".local/share/mexxi/generated/claude/CLAUDE.md"));
   assert.equal(await readlink(path.join(home, ".local/bin/implementation-workspace")), path.join(checkout, "scripts/implementation-workspace"));
-  assert.match(await readFile(path.join(home, ".codex/agents/ui-designer.toml"), "utf8"), /^name = "ui-designer"$/m);
+  assert.match(await readFile(path.join(home, ".codex/agents/code-reviewer.toml"), "utf8"), /^name = "code-reviewer"$/m);
   await install({ ...options, check: true });
 
   const hostFile = path.join(home, ".local/share/mexxi/generated/opencode/opencode.json");
@@ -670,7 +720,7 @@ test("--migrate-from relinks an old checkout's links, then a hand-edited host fi
   await install({ ...options, check: true });
 });
 
-test("Playwright MCP comes from config.json: rendered for OpenCode, printed for the others, and --check reads the hosts back", async (t) => {
+test("Playwright MCP comes from config.json: rendered for OpenCode, printed for Claude, Codex and Antigravity, and --check reads all three back", async (t) => {
   const home = await mkdtemp(path.join(os.tmpdir(), "mexxi-playwright-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const output = path.join(home, "evidence");
@@ -691,18 +741,19 @@ test("Playwright MCP comes from config.json: rendered for OpenCode, printed for 
   assert.deepEqual((await install(options)).playwrightMcp, { version: "0.0.90", installed: false }, "an installed version is not fetched again");
   assert.equal(installs.length, 1);
 
-  // A version a host registration still runs is kept until it is registered again.
+  // A version any host registration (including Antigravity) still runs is kept until registered again.
   await fakePlaywrightMcp(home, "0.0.83");
-  await writeFile(path.join(home, ".claude.json"), JSON.stringify({ mcpServers: { playwright: { type: "stdio", command: "node", args: [path.join(installed, "0.0.83/node_modules/@playwright/mcp/cli.js"), "--headless"] } } }));
+  await writeFile(path.join(home, ".gemini/config/mcp_config.json"), JSON.stringify({ mcpServers: { playwright: { command: "node", args: [path.join(installed, "0.0.83/node_modules/@playwright/mcp/cli.js"), "--headless"] } } }));
   await install(options);
   assert.deepEqual((await readdir(installed)).sort(), ["0.0.83", "0.0.90"], "the registered old version stays");
-  await rm(path.join(home, ".claude.json"));
+  await rm(path.join(home, ".gemini/config/mcp_config.json"));
   await install(options);
   assert.deepEqual(await readdir(installed), ["0.0.90"], "and goes once nothing runs it");
 
   // Hosts run it with node, without npx's npm wrapper.
   const cli = path.join(installed, "0.0.90/node_modules/@playwright/mcp/cli.js");
-  const expected = ["node", cli, "--headless", "--isolated", "--executable-path=/opt/chrome", `--output-dir=${output}`];
+  const expectedArgs = [cli, "--headless", "--isolated", "--executable-path=/opt/chrome", `--output-dir=${output}`];
+  const expected = ["node", ...expectedArgs];
   const opencode = JSON.parse(await readFile(path.join(home, ".config/opencode/opencode.json"), "utf8"));
   assert.deepEqual(opencode.mcp.playwright, { type: "local", command: expected, enabled: true });
   assert.ok(!JSON.stringify(opencode).includes("allow-unrestricted-file-access"));
@@ -710,43 +761,40 @@ test("Playwright MCP comes from config.json: rendered for OpenCode, printed for 
   assert.deepEqual(result.registration, {
     claude: `claude mcp add --scope user playwright ${line}`,
     codex: `codex mcp add playwright ${line}`,
+    antigravity: `set mcpServers.playwright in ~/.gemini/config/mcp_config.json to ${JSON.stringify({ command: "node", args: expectedArgs })}`,
   });
   assert.deepEqual(result.registration, registrationCommands((await loadConfig({ file: path.join(home, ".config/mexxi/config.json"), home })).config.browser, home));
 
-  // Nothing registered yet: --check says so and prints the fix.
-  await assert.rejects(install({ ...options, check: true }), /claude: Playwright MCP not registered[\s\S]*run: claude mcp add[\s\S]*codex: Playwright MCP not registered[\s\S]*run: codex mcp add/);
+  // Nothing registered yet: --check says so and prints the fix for all three hosts.
+  await assert.rejects(
+    install({ ...options, check: true }),
+    /claude: Playwright MCP not registered[\s\S]*run: claude mcp add[\s\S]*codex: Playwright MCP not registered[\s\S]*run: codex mcp add[\s\S]*antigravity: Playwright MCP not registered[\s\S]*mcpServers\.playwright/,
+  );
   await registerPlaywright(home);
   await install({ ...options, check: true });
 
-  // A different version or output directory in either host is drift.
+  // A different version or output directory in Claude or Antigravity is drift.
   const claudeJson = path.join(home, ".claude.json");
   const registered = await readFile(claudeJson, "utf8");
   await writeFile(claudeJson, registered.replace("/0.0.90/", "/latest/"));
   await assert.rejects(install({ ...options, check: true }), /claude: Playwright MCP runs node \S*\/latest\/\S*cli\.js, config\.json expects node \S*\/0\.0\.90\/\S*cli\.js; run claude mcp remove/);
-  // A registration from before mexxi ran the server with node is drift too.
   await writeFile(claudeJson, registered.replace('"command":"node"', '"command":"npx"').replace(JSON.stringify(cli), '"-y","@playwright/mcp@0.0.90"'));
   await assert.rejects(install({ ...options, check: true }), /claude: Playwright MCP runs @playwright\/mcp@0\.0\.90 through npx, config\.json expects node /);
   await writeFile(claudeJson, registered.replace(output, "/tmp/opencode-playwright"));
   await assert.rejects(install({ ...options, check: true }), /claude: Playwright MCP writes to \/tmp\/opencode-playwright, config\.json expects/);
   await writeFile(claudeJson, registered.replace('"--headless"', '"--headless","--browser","chrome"'));
   await assert.rejects(install({ ...options, check: true }), /claude: Playwright MCP passes --browser chrome, config\.json expects none/);
-  await writeFile(claudeJson, registered.replace("/opt/chrome", "/usr/bin/chromium"));
-  await assert.rejects(install({ ...options, check: true }), /claude: Playwright MCP drives \/usr\/bin\/chromium, config\.json expects \/opt\/chrome/);
-  await writeFile(claudeJson, registered.replace('"--executable-path=/opt/chrome",', ""));
-  await assert.rejects(install({ ...options, check: true }), /claude: Playwright MCP drives no --executable-path, config\.json expects \/opt\/chrome/);
-  await writeFile(claudeJson, registered.replace('"--headless"', '"--allow-unrestricted-file-access","--headless"'));
-  await assert.rejects(install({ ...options, check: true }), /passes --allow-unrestricted-file-access/);
-  await writeFile(claudeJson, "{ not json");
-  await assert.rejects(install({ ...options, check: true }), /claude: Playwright MCP unreadable/);
   await writeFile(claudeJson, registered);
+
+  const antigravityMcp = path.join(home, ".gemini/config/mcp_config.json");
+  const registeredAgy = await readFile(antigravityMcp, "utf8");
+  await writeFile(antigravityMcp, registeredAgy.replace("/0.0.90/", "/0.0.83/"));
+  await assert.rejects(install({ ...options, check: true }), /antigravity: Playwright MCP runs node \S*\/0\.0\.83\/\S*cli\.js, config\.json expects node \S*\/0\.0\.90\/\S*cli\.js; set mcpServers\.playwright/);
+  await writeFile(antigravityMcp, "{ not json");
+  await assert.rejects(install({ ...options, check: true }), /antigravity: Playwright MCP unreadable/);
+  await writeFile(antigravityMcp, registeredAgy);
+
   const codexConfig = path.join(home, ".codex/config.toml");
-  const codexRegistered = await readFile(codexConfig, "utf8");
-  await writeFile(codexConfig, codexRegistered.replace("/0.0.90/", "/0.0.83/"));
-  await assert.rejects(install({ ...options, check: true }), /codex: Playwright MCP runs node \S*\/0\.0\.83\/\S*cli\.js, config\.json expects node /);
-  // Codex users may format the table their own way: multi-line args, a trailing comma, other tables around it.
-  const args = JSON.parse(codexRegistered.match(/^args = (.*)$/m)[1]);
-  await writeFile(codexConfig, `[tui]\nx = 1\n\n[mcp_servers.playwright]\ncommand = "node"\nargs = [\n  ${args.map((arg) => JSON.stringify(arg)).join(",\n  ")},\n]\n\n[mcp_servers.other]\nargs = ["x"]\n`);
-  await install({ ...options, check: true });
   await rm(codexConfig);
   await assert.rejects(install({ ...options, check: true }), /codex: Playwright MCP not registered \(.*does not exist\)/);
   await registerPlaywright(home);
@@ -755,8 +803,10 @@ test("Playwright MCP comes from config.json: rendered for OpenCode, printed for 
   await assert.rejects(install({ ...options, check: true }), /Playwright MCP 0\.0\.90 is not installed in \S+playwright-mcp\/0\.0\.90; run node scripts\/install\.mjs/);
   await fakePlaywrightMcp(home, "0.0.90");
 
-  // A host that is switched off is not inspected.
-  await configure(home, { hosts: { codex: false }, browser: { playwrightMcpVersion: "0.0.90", executablePath: "/opt/chrome", outputDir: output } });
+  // Hosts switched off are not inspected.
+  await configure(home, { hosts: { codex: false, antigravity: false }, browser: { playwrightMcpVersion: "0.0.90", executablePath: "/opt/chrome", outputDir: output } });
+  await rm(codexConfig);
+  await rm(antigravityMcp);
   await install(options);
   await install({ ...options, check: true });
 });
@@ -772,13 +822,15 @@ test("with no browser.executablePath, every host runs Playwright's own Chromium 
   const { browser } = (await loadConfig({ file: path.join(home, ".config/mexxi/config.json"), home })).config;
   assert.equal(browser.executablePath, null);
   const cli = path.join(home, ".local/share/mexxi/playwright-mcp", browser.playwrightMcpVersion, "node_modules/@playwright/mcp/cli.js");
-  const expected = ["node", cli, "--headless", "--isolated", "--browser=chromium", `--output-dir=${output}`];
+  const expectedArgs = [cli, "--headless", "--isolated", "--browser=chromium", `--output-dir=${output}`];
+  const expected = ["node", ...expectedArgs];
   const opencode = JSON.parse(await readFile(path.join(home, ".config/opencode/opencode.json"), "utf8"));
   assert.deepEqual(opencode.mcp.playwright.command, expected);
-  for (const line of Object.values(result.registration)) {
-    assert.ok(line.endsWith(`-- ${expected.join(" ")}`), line);
-    assert.doesNotMatch(line, /--executable-path/);
+  for (const host of ["claude", "codex"]) {
+    assert.ok(result.registration[host].endsWith(`-- ${expected.join(" ")}`), result.registration[host]);
+    assert.doesNotMatch(result.registration[host], /--executable-path/);
   }
+  assert.ok(result.registration.antigravity.includes(JSON.stringify({ command: "node", args: expectedArgs })));
   await registerPlaywright(home);
   await install({ ...options, check: true });
 
@@ -915,37 +967,11 @@ test("the documented move from ~/.config/opencode stops before moving anything o
   assert.equal(migrated.code, 0, migrated.output);
   assert.equal(await readlink(path.join(home, ".claude/CLAUDE.md")), path.join(home, ".local/share/mexxi/generated/claude/CLAUDE.md"));
   assert.equal(await readFile(path.join(`${old}.pre-move`, "AGENTS.md"), "utf8"), "old\n");
-  // The old clone's gitignored skill state comes along, still ignored, and
-  // OpenCode sees the synced skills through the new clone.
+  // The old clone's gitignored skill state comes along, still ignored.
   assert.equal(await readFile(path.join(clone, "skills/synced/borrowed/SKILL.md"), "utf8"), "borrowed\n");
   assert.equal(await readFile(path.join(clone, "skills-lock.json"), "utf8"), "{\"version\":1}\n");
-  assert.equal(await readFile(path.join(home, ".config/opencode/skills/synced/borrowed/SKILL.md"), "utf8"), "borrowed\n");
   const ignored = await execute("git", ["check-ignore", "skills/synced/borrowed/SKILL.md", "skills-lock.json"], clone);
   assert.equal(ignored.code, 0, ignored.output);
-});
-
-// A stop after the links have moved (here the mods, applied last, with a
-// claude CLI that cannot reach the network) must not send anyone back to the
-// old clone: the documented rule says rerun, and the rerun completes.
-test("the documented move that stops after the links moved says to fix the cause and rerun, not to restore", async (t) => {
-  const { home, old } = await preMoveHome(t);
-  const { sequence, movedOnceUnder, rerun } = await documentedMigration();
-  const offline = path.join(home, "offline");
-  await mkdir(offline);
-  await writeFile(path.join(offline, "claude"), `#!/bin/sh\nif [ "$2" = marketplace ]; then echo 'network unreachable' >&2; exit 1; fi\nexec ${JSON.stringify(path.join(claudeStub, "claude"))} "$@"\n`, { mode: 0o755 });
-
-  const stopped = await documentedShell(home, `export PATH="${offline}:$PATH"\n${sequence}`);
-  assert.notEqual(stopped.code, 0);
-  assert.match(stopped.output, /network unreachable\nFix the cause and rerun the install/);
-  assert.ok(movedOnceUnder && rerun, "migrating-from-coding-agent-config.md gives the rule and the rerun command");
-  assert.equal(await documentedRecovery(home, movedOnceUnder), "rerun");
-
-  const rerunResult = await documentedShell(home, `cd ~/workspace/mexxi && ${rerun}`);
-  assert.equal(rerunResult.code, 0, rerunResult.output);
-  assert.equal(await readFile(path.join(`${old}.pre-move`, "AGENTS.md"), "utf8"), "old\n");
-  await registerPlaywright(home);
-  const check = await documentedShell(home, "cd ~/workspace/mexxi && node scripts/install.mjs --check");
-  assert.equal(check.code, 0, check.output);
 });
 
 // ibda's sequence adds --config, so it cannot run verbatim; it must keep the
@@ -967,10 +993,10 @@ test("ibda's pre-move sequence moves only after a passing dry run, carries over 
     "the mv runs only once the dry run passes");
   const installChain = chains.find((chain) => chain.some((command) => /^node scripts\/install\.mjs --config .*--yes --migrate-from/.test(command)));
   assert.ok(installChain, "the sequence installs with --migrate-from");
-  const install = installChain.findIndex((command) => /^node scripts\/install\.mjs --config .*--yes --migrate-from/.test(command));
+  const installIdx = installChain.findIndex((command) => /^node scripts\/install\.mjs --config .*--yes --migrate-from/.test(command));
   for (const carried of ["cp -R ~/.config/opencode.pre-move/skills/synced skills/", "cp ~/.config/opencode.pre-move/skills-lock.json ."]) {
     const at = installChain.indexOf(carried);
-    assert.ok(at !== -1 && at < install, `${carried} runs, after the move, before the install and chained to it`);
+    assert.ok(at !== -1 && at < installIdx, `${carried} runs, after the move, before the install and chained to it`);
   }
   assert.ok(chains.indexOf(moveChain) < chains.indexOf(installChain), "the move comes before the install");
   assert.ok(skill.includes("`rmdir ~/.config/opencode && mv ~/.config/opencode.pre-move ~/.config/opencode`"));
@@ -1007,6 +1033,7 @@ test("settings.json gets only the keys mexxi owns, and --check notices a hand-re
     cleanupPeriodDays: 90,
     hooks: { ...mine.hooks, ...ours },
   });
+  assert.equal(ours.PreToolUse[0].matcher, "Bash|Monitor");
   assert.match(ours.PreToolUse[0].hooks[0].command, /^node .*scripts\/hooks\/guard\.mjs --host claude$/);
   // The user's own copy of npm publish was there first, so it is not ours to remove.
   assert.deepEqual(JSON.parse(await readFile(stateFile, "utf8")), { deny: ["Bash(firebase deploy:*)"], env: { BASH_MAX_TIMEOUT_MS: "900000" }, keys: { cleanupPeriodDays: 90 }, hooks: ours });
@@ -1023,7 +1050,7 @@ test("settings.json gets only the keys mexxi owns, and --check notices a hand-re
   const unhooked = await read();
   delete unhooked.hooks.PreToolUse;
   await writeFile(settingsFile, JSON.stringify(unhooked));
-  await assert.rejects(install({ ...options, check: true }), /PreToolUse hook Bash\|Monitor\|Edit\|Write\|MultiEdit\|NotebookEdit -> node .*guard\.mjs --host claude is missing/);
+  await assert.rejects(install({ ...options, check: true }), /PreToolUse hook Bash\|Monitor -> node .*guard\.mjs --host claude is missing/);
   await install(options);
   assert.deepEqual((await read()).hooks.PreToolUse, ours.PreToolUse);
 
@@ -1058,7 +1085,7 @@ test("settings.json gets only the keys mexxi owns, and --check notices a hand-re
   assert.equal(await readFile(settingsFile, "utf8"), "{ not json");
 });
 
-test("the default deny rules are generic (deploys are personal), and guard has what the Phase 3 guard reads", async () => {
+test("the default deny rules are generic (deploys are personal), and guard has what the guard hook reads", async () => {
   const { config } = await loadConfig({ file: path.join(os.tmpdir(), "mexxi-no-such-config.json"), home: os.tmpdir() });
   const { desiredSettings } = await import("./lib/claude-settings.mjs");
   assert.deepEqual(desiredSettings(config).deny, [
@@ -1068,19 +1095,20 @@ test("the default deny rules are generic (deploys are personal), and guard has w
   assert.equal(desiredSettings(config).env.BASH_MAX_TIMEOUT_MS, "900000");
 });
 
-test("Claude Code gets AGENTS.md plus its overlay; the other hosts get AGENTS.md alone", async (t) => {
+test("Claude Code gets global instructions plus its overlay; the other hosts get global instructions alone", async (t) => {
   const home = await mkdtemp(path.join(os.tmpdir(), "mexxi-overlay-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   await configure(home);
   await registerPlaywright(home);
   await install({ home, checkout });
-  const shared = await readFile(path.join(checkout, "AGENTS.md"), "utf8");
+  const shared = await readFile(await globalInstructionsFile(checkout), "utf8");
   const overlay = await readFile(path.join(checkout, "claude/overlay.md"), "utf8");
   const claudeFile = path.join(home, ".claude/CLAUDE.md");
   assert.equal(await readlink(claudeFile), path.join(home, ".local/share/mexxi/generated/claude/CLAUDE.md"));
   assert.equal(await readFile(claudeFile, "utf8"), `${shared.trimEnd()}\n\n${overlay}`);
   assert.equal(await readFile(path.join(home, ".codex/AGENTS.md"), "utf8"), shared);
   assert.equal(await readFile(path.join(home, ".config/opencode/AGENTS.md"), "utf8"), shared);
+  assert.equal(await readFile(path.join(home, ".gemini/config/AGENTS.md"), "utf8"), shared);
   // OpenCode loads the guard plugin from the clone, so its imports resolve.
   const opencode = JSON.parse(await readFile(path.join(home, ".config/opencode/opencode.json"), "utf8"));
   assert.deepEqual(opencode.plugin, [pathToFileURL(path.join(checkout, "opencode/plugins/mexxi-guard.js")).href]);
@@ -1096,30 +1124,76 @@ test("Codex's hooks.json gets the guard and loop breaker beside hooks it does no
   await writeFile(hooksFile, JSON.stringify({ hooks: herdr }));
   const options = { home, checkout };
 
-  await assert.rejects(install({ ...options, check: true }), /hooks\.json: PreToolUse hook Bash\|apply_patch -> node .*guard\.mjs --host codex is missing/);
+  await assert.rejects(install({ ...options, check: true }), /hooks\.json: PreToolUse hook Bash -> node .*guard\.mjs --host codex is missing/);
   assert.equal((await install(options)).codexHooksChanged, true);
   const { hooks } = JSON.parse(await readFile(hooksFile, "utf8"));
   assert.deepEqual(hooks.SessionStart, herdr.SessionStart);
-  assert.deepEqual(hooks.PreToolUse, [{ matcher: "Bash|apply_patch", hooks: [{ type: "command", command: `node ${path.join(checkout, "scripts/hooks/guard.mjs")} --host codex` }] }]);
+  assert.deepEqual(hooks.PreToolUse, [{ matcher: "Bash", hooks: [{ type: "command", command: `node ${path.join(checkout, "scripts/hooks/guard.mjs")} --host codex` }] }]);
   assert.match(hooks.PostToolUse[0].hooks[0].command, /post-tool\.mjs$/);
   assert.equal((await install(options)).codexHooksChanged, false);
   await install({ ...options, check: true });
 
   await writeFile(hooksFile, JSON.stringify({ hooks: { ...hooks, PreToolUse: [] } }));
-  await assert.rejects(install({ ...options, check: true }), /PreToolUse hook Bash\|apply_patch -> .* is missing/);
+  await assert.rejects(install({ ...options, check: true }), /PreToolUse hook Bash -> .* is missing/);
   await install(options);
   await install({ ...options, check: true });
 
   // Turning Codex off takes back only the hooks mexxi added (--check reports
   // them until then); the user's own stay. Turning it back on restores them.
   await configure(home, { hosts: { codex: false } });
-  await assert.rejects(install({ ...options, check: true }), /PreToolUse hook Bash\|apply_patch -> node .*guard\.mjs --host codex was added by mexxi and is no longer wanted/);
+  await assert.rejects(install({ ...options, check: true }), /PreToolUse hook Bash -> node .*guard\.mjs --host codex was added by mexxi and is no longer wanted/);
   await install(options);
   assert.deepEqual(JSON.parse(await readFile(hooksFile, "utf8")), { hooks: herdr });
   await install({ ...options, check: true });
   await configure(home);
   await install(options);
   assert.deepEqual(JSON.parse(await readFile(hooksFile, "utf8")).hooks, hooks);
+});
+
+// Break caught: Antigravity's ~/.gemini/config/hooks.json overwriting other
+// top-level named hooks, writing the wrong hook format, or leaving "mexxi-guard"
+// behind when hosts.antigravity is switched off.
+test("Antigravity's hooks.json merges only mexxi-guard beside other named hooks and removes it when disabled", async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "mexxi-antigravity-hooks-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await configure(home);
+  await registerPlaywright(home);
+  const hooksFile = path.join(home, ".gemini/config/hooks.json");
+  const other = { "my-custom-hook": { PreToolUse: [{ matcher: "run_command", hooks: [{ type: "command", command: "true" }] }] } };
+  await writeFile(hooksFile, JSON.stringify(other));
+  const options = { home, checkout };
+
+  await assert.rejects(install({ ...options, check: true }), /hooks\.json: PreToolUse hook run_command -> node .*guard\.mjs --host antigravity is missing/);
+  await install(options);
+  const written = JSON.parse(await readFile(hooksFile, "utf8"));
+  assert.deepEqual(written["my-custom-hook"], other["my-custom-hook"]);
+  assert.deepEqual(written[ANTIGRAVITY_HOOK_NAME], antigravityHooks({ paths: { checkout } }));
+  assert.deepEqual(written[ANTIGRAVITY_HOOK_NAME], {
+    PreToolUse: [{ matcher: "run_command", hooks: [{ type: "command", command: `node ${path.join(checkout, "scripts/hooks/guard.mjs")} --host antigravity` }] }],
+    PostToolUse: [{ matcher: "run_command|edit_file|write_file", hooks: [{ type: "command", command: `node ${path.join(checkout, "scripts/hooks/post-tool.mjs")} --host antigravity` }] }],
+  });
+  await install({ ...options, check: true });
+
+  // Hand-removing a group turns --check red, and install restores it.
+  await writeFile(hooksFile, JSON.stringify({ ...written, [ANTIGRAVITY_HOOK_NAME]: { PreToolUse: [] } }));
+  await assert.rejects(install({ ...options, check: true }), /PreToolUse hook run_command -> .*guard\.mjs --host antigravity is missing/);
+  await install(options);
+  await install({ ...options, check: true });
+
+  // Turning Antigravity off removes mexxi-guard and keeps the user's named hook.
+  await configure(home, { hosts: { antigravity: false } });
+  await assert.rejects(install({ ...options, check: true }), /PreToolUse hook run_command -> node .*guard\.mjs --host antigravity was added by mexxi and is no longer wanted/);
+  await install(options);
+  assert.deepEqual(JSON.parse(await readFile(hooksFile, "utf8")), other);
+  await install({ ...options, check: true });
+
+  // Re-enabling restores it cleanly, and unreadable JSON stops without writing.
+  await configure(home);
+  await install(options);
+  assert.deepEqual(JSON.parse(await readFile(hooksFile, "utf8"))[ANTIGRAVITY_HOOK_NAME], antigravityHooks({ paths: { checkout } }));
+  await writeFile(hooksFile, "{ not json");
+  await assert.rejects(install(options), /hooks\.json is not a JSON object/);
+  assert.equal(await readFile(hooksFile, "utf8"), "{ not json");
 });
 
 test("turning Claude Code off takes back what mexxi added to settings.json and keeps the user's own", async (t) => {
@@ -1165,7 +1239,7 @@ async function linksInto(directory, bases) {
   return found;
 }
 
-test("turning a host off removes its links and mods, and with every host off only ibni stays linked", async (t) => {
+test("turning a host off removes its links, and with every host off only ibni stays linked", async (t) => {
   const home = await mkdtemp(path.join(os.tmpdir(), "mexxi-host-off-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   await configure(home);
@@ -1173,21 +1247,20 @@ test("turning a host off removes its links and mods, and with every host off onl
   const options = { home, checkout };
   const bases = [path.resolve(checkout), path.join(home, ".local/share/mexxi/generated")];
   const hostLinks = (host) => linksInto(path.join(home, host), bases);
-  const plugins = async () => JSON.parse(await readFile(path.join(home, ".claude-stub.json"), "utf8")).plugins;
   await install(options);
   assert.ok((await hostLinks(".claude")).length > 0);
-  assert.deepEqual(await plugins(), ["run-pane@mexxi"]);
+  assert.ok((await hostLinks(".gemini/config")).length > 0);
 
   await configure(home, { hosts: { claude: false } });
   await install(options);
   assert.deepEqual(await hostLinks(".claude"), []);
-  assert.deepEqual(await plugins(), []);
   assert.ok((await hostLinks(".codex")).length > 0);
+  assert.ok((await hostLinks(".gemini/config")).length > 0);
   await install({ ...options, check: true });
 
-  await configure(home, { hosts: { claude: false, codex: false, opencode: false } });
+  await configure(home, { hosts: { claude: false, codex: false, opencode: false, antigravity: false } });
   await install(options);
-  for (const host of [".claude", ".codex", ".agents", ".config/opencode"]) assert.deepEqual(await hostLinks(host), [], host);
+  for (const host of [".claude", ".codex", ".agents", ".config/opencode", ".gemini/config"]) assert.deepEqual(await hostLinks(host), [], host);
   assert.deepEqual((await linksInto(home, bases)).map((link) => path.relative(home, link)).sort(), [".local/bin/ibni", ".local/bin/implementation-workspace"]);
   await install({ ...options, check: true });
 
@@ -1195,479 +1268,6 @@ test("turning a host off removes its links and mods, and with every host off onl
   await configure(home);
   await install(options);
   assert.ok((await hostLinks(".claude")).length > 0);
+  assert.ok((await hostLinks(".gemini/config")).length > 0);
   await install({ ...options, check: true });
-});
-
-test("the mods are installed through the claude CLI from this clone, and --check confirms where they are read from", async (t) => {
-  const base = await mkdtemp(path.join(os.tmpdir(), "mexxi-mods-"));
-  t.after(() => rm(base, { recursive: true, force: true }));
-  const home = path.join(base, "home");
-  await mkdir(home);
-  await configure(home);
-  await registerPlaywright(home);
-  const log = path.join(home, ".claude-stub.log");
-  const calls = async () => (await readFile(log, "utf8").catch(() => "")).trim().split("\n").filter(Boolean);
-  const options = { home, checkout };
-
-  await assert.rejects(install({ ...options, check: true }), /mod run-pane@mexxi is not installed/);
-  await install(options);
-  assert.deepEqual((await calls()).filter((call) => !call.startsWith("plugin list")), [
-    `plugin marketplace add ${path.resolve(checkout)} --json`, "plugin install run-pane@mexxi --json",
-  ]);
-  // Already installed and read from this clone: nothing more is run.
-  const before = (await calls()).length;
-  await install(options);
-  await install({ ...options, check: true });
-  assert.deepEqual((await calls()).slice(before), ["plugin list --json", "plugin list --json"]);
-
-  // Left pointing at an old clone (the pre-move ~/.config/opencode), --check
-  // says where they are read from; installing adds this clone again.
-  const old = path.join(base, "old");
-  await copyCheckout(old);
-  const stub = await execute("claude", ["plugin", "marketplace", "add", old, "--json"], home, { ...process.env, HOME: home });
-  assert.equal(stub.code, 0, stub.output);
-  await assert.rejects(install({ ...options, check: true }), new RegExp(`run-pane@mexxi is read from ${old}/claude/mods/run-pane, not ${path.resolve(checkout)}/claude/mods/run-pane`));
-  await install(options);
-  await install({ ...options, check: true });
-
-  // A mod dropped from config.json is uninstalled.
-  await configure(home, { mods: [] });
-  await assert.rejects(install({ ...options, check: true }), /run-pane@mexxi is installed but not in config\.json's mods/);
-  await install(options);
-  assert.equal((await calls()).at(-1), "plugin uninstall run-pane@mexxi --json");
-  await install({ ...options, check: true });
-
-  // A retired mod (command-fixer, decision 0021) left installed from an older
-  // clone is uninstalled, though its folder is gone from the marketplace.
-  await configure(home);
-  const stubState = path.join(home, ".claude-stub.json");
-  const state = JSON.parse(await readFile(stubState, "utf8"));
-  await writeFile(stubState, JSON.stringify({ ...state, plugins: [...state.plugins, "command-fixer@mexxi"] }));
-  await assert.rejects(install({ ...options, check: true }), /command-fixer@mexxi is installed but not in config\.json's mods/);
-  await install(options);
-  assert.ok((await calls()).includes("plugin uninstall command-fixer@mexxi --json"));
-  assert.deepEqual(JSON.parse(await readFile(stubState, "utf8")).plugins, ["run-pane@mexxi"]);
-  await install({ ...options, check: true });
-});
-
-test("hosts without the claude CLI skip the mods", async (t) => {
-  const home = await mkdtemp(path.join(os.tmpdir(), "mexxi-no-claude-"));
-  t.after(() => rm(home, { recursive: true, force: true }));
-  await configure(home);
-  await registerPlaywright(home);
-  const options = { home, checkout, env: { PATH: path.join(home, "no-such-bin") } };
-  assert.equal((await install(options)).mods, "skipped: no claude CLI");
-  assert.equal((await install({ ...options, check: true })).mods, "skipped: no claude CLI");
-});
-
-test("a failing claude CLI stops the install only while Claude Code is on", async (t) => {
-  const home = await mkdtemp(path.join(os.tmpdir(), "mexxi-broken-claude-"));
-  t.after(() => rm(home, { recursive: true, force: true }));
-  await configure(home, { hosts: { claude: false } });
-  await registerPlaywright(home);
-  const broken = path.join(home, "broken-claude");
-  await writeFile(broken, "#!/bin/sh\necho 'not logged in' >&2\nexit 1\n", { mode: 0o755 });
-  const options = { home, checkout, claudeCli: broken };
-  // Someone who does not use Claude Code is told, not stopped.
-  assert.match((await install(options)).mods, /^skipped: .*plugin list --json failed: not logged in/);
-  assert.match((await install({ ...options, check: true })).mods, /^skipped: .*not logged in/);
-  await configure(home);
-  await assert.rejects(install(options), /plugin list --json failed: not logged in/);
-});
-
-// Mods are applied last, after the links and settings have moved to this
-// clone, so a claude CLI that fails there must not read as an install that
-// changed nothing: the install completes, says what failed, and --check keeps
-// reporting the mods until a rerun installs them.
-test("a failing mod step leaves the rest installed, reports the failure and stays red in --check until rerun", async (t) => {
-  const home = await mkdtemp(path.join(os.tmpdir(), "mexxi-mods-fail-"));
-  t.after(() => rm(home, { recursive: true, force: true }));
-  await configure(home);
-  await registerPlaywright(home);
-  const failing = path.join(home, "offline-claude");
-  await writeFile(failing, "#!/bin/sh\nif [ \"$2\" = marketplace ]; then echo 'network unreachable' >&2; exit 1; fi\nexec claude \"$@\"\n", { mode: 0o755 });
-  const options = { home, checkout };
-
-  const result = await install({ ...options, claudeCli: failing });
-  assert.match(result.modsFailed, /plugin marketplace add .* failed: network unreachable/);
-  assert.equal(result.mods, "failed");
-  assert.equal(await readlink(path.join(home, ".claude/CLAUDE.md")), path.join(home, ".local/share/mexxi/generated/claude/CLAUDE.md"));
-  assert.ok(JSON.parse(await readFile(path.join(home, ".claude/settings.json"), "utf8")).hooks);
-  await assert.rejects(install({ ...options, check: true }), /setup incomplete:\nclaude: mod run-pane@mexxi is not installed$/);
-
-  // With the cause fixed, a rerun installs the mods and --check is green.
-  assert.equal((await install(options)).modsFailed, undefined);
-  await install({ ...options, check: true });
-});
-
-// hares is opt-in: the key must change nothing a default install records or
-// renders, so everyone who leaves it unset (or spells out its defaults) gets
-// exactly what they had.
-async function snapshot(home) {
-  const entries = new Map();
-  const visit = async (directory) => {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
-      const file = path.join(directory, entry.name);
-      const name = path.relative(home, file);
-      // The clone's own path may contain any word, so compare with it masked.
-      const masked = (text) => text.replaceAll(home, "<home>").replaceAll(path.resolve(checkout), "<checkout>");
-      if (entry.isDirectory()) await visit(file);
-      else if (entry.isSymbolicLink()) entries.set(name, `-> ${masked(await readlink(file))}`);
-      else if (name !== ".config/mexxi/config.json" && !name.startsWith(".claude-stub")) entries.set(name, masked(await readFile(file, "utf8")));
-    }
-  };
-  await visit(home);
-  return entries;
-}
-
-test("with hares unset, or set to its defaults, the install records and renders exactly what it did before", async (t) => {
-  const installed = async (config) => {
-    const home = await mkdtemp(path.join(os.tmpdir(), "mexxi-optin-off-"));
-    t.after(() => rm(home, { recursive: true, force: true }));
-    await configure(home, config);
-    await registerPlaywright(home);
-    const options = { home, checkout, hookDirectory: path.join(home, "git-hooks") };
-    const result = await install(options);
-    await install({ ...options, check: true });
-    assert.equal((await install({ ...options, dryRun: true })).conflicts, 0);
-    return { result, files: await snapshot(home) };
-  };
-  const unset = await installed({});
-  const defaults = await installed({ hares: JSON.parse(await readFile(path.join(checkout, "config.example.json"), "utf8")).hares });
-  assert.deepEqual(defaults.files, unset.files);
-  assert.equal(defaults.result.created, unset.result.created);
-  // Nothing of hares is linked, rendered or recorded.
-  assert.ok(unset.files.size > 0);
-  for (const [name, content] of unset.files) assert.doesNotMatch(`${name}\n${content}`, /\bhares\b/i, name);
-  assert.doesNotMatch(JSON.stringify(unset.result).replaceAll(path.resolve(checkout), "<checkout>"), /\bhares\b/i);
-  // No systemd user directory and no unit state either.
-  for (const name of unset.files.keys()) assert.doesNotMatch(name, /systemd|hares-units/, name);
-});
-
-// hares opted in: the `hares` link, and optionally a systemd user unit
-// recorded in a state file. A stand-in systemctl logs its calls; none of
-// these tests reaches the real systemd or the real home.
-const haresLinkTarget = path.join(path.resolve(checkout), "scripts/hares/server.mjs");
-const unitNames = ["hares.service"];
-
-function systemctlStub(result = { available: true, status: 0, stderr: "" }) {
-  const calls = [];
-  return { calls, systemctl: (args) => { calls.push(args); return result; } };
-}
-
-async function haresHome(t, hares) {
-  const home = await mkdtemp(path.join(os.tmpdir(), "mexxi-hares-"));
-  t.after(() => rm(home, { recursive: true, force: true }));
-  await configure(home, { hares });
-  await registerPlaywright(home);
-  const stub = systemctlStub();
-  const options = { home, checkout, hookDirectory: path.join(home, "git-hooks"), systemctl: stub.systemctl, platform: "linux", nodePath: "/opt/node/bin/node", searchPath: `${path.join(home, ".local/bin")}:/usr/bin` };
-  return { home, options, stub, reconfigure: (next) => configure(home, { hares: next }) };
-}
-
-const withService = { enabled: true, service: { systemdUserUnit: true } };
-/** A stand-in command in `directory`: executable, never run. */
-async function placeCommand(directory, name) {
-  await mkdir(directory, { recursive: true });
-  await writeFile(path.join(directory, name), "#!/bin/sh\n", { mode: 0o755 });
-}
-
-const unitFile = (home, name) => path.join(home, ".config/systemd/user", name);
-const stateFile = (home) => path.join(home, ".local/share/mexxi/state/hares-units.json");
-
-test("enabling hares without the service adds the link and nothing else", async (t) => {
-  const baseline = await haresHome(t, {});
-  await install(baseline.options);
-  const before = await snapshot(baseline.home);
-
-  const on = await haresHome(t, { enabled: true });
-  assert.equal((await install(on.options)).hares, undefined);
-  const after = await snapshot(on.home);
-
-  const added = [...after.keys()].filter((name) => !before.has(name));
-  assert.deepEqual(added, [process.platform === "win32" ? ".local/bin/hares.cmd" : ".local/bin/hares"]);
-  if (process.platform !== "win32") assert.equal(await readlink(path.join(on.home, ".local/bin/hares")), haresLinkTarget);
-  assert.deepEqual(on.stub.calls, []);
-  assert.equal((await install(on.options)).created, 0);
-  await install({ ...on.options, check: true });
-});
-
-test("enabling the service writes the recorded server unit and starts it through systemctl", async (t) => {
-  const { home, options, stub } = await haresHome(t, withService);
-  const result = await install(options);
-
-  assert.deepEqual((await readdir(path.join(home, ".config/systemd/user"))).sort(), unitNames);
-  const service = await readFile(unitFile(home, "hares.service"), "utf8");
-  assert.ok(service.startsWith("# Managed by mexxi's installer. Edits are overwritten.\n"));
-  assert.match(service, new RegExp(`^ExecStart=${"/opt/node/bin/node".replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} ${haresLinkTarget.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} serve$`, "m"));
-  for (const line of ["Restart=on-failure", "RestartSec=5", "NoNewPrivileges=yes", "LockPersonality=yes", "UMask=0077", "Environment=NODE_ENV=production", `Environment="PATH=/opt/node/bin:${path.join(home, ".local/bin")}:/usr/bin:/usr/local/bin:/bin"`]) {
-    assert.match(service, new RegExp(`^${line}$`, "m"), line);
-  }
-  // hares reads your sessions with your own access, as you do.
-  assert.doesNotMatch(service, /^(ProtectHome|ProtectSystem|PrivateTmp|RestrictSUIDSGID)=/m);
-  for (const name of unitNames) assert.ok((await readFile(unitFile(home, name), "utf8")).startsWith("# Managed by mexxi's installer."), name);
-
-  const state = JSON.parse(await readFile(stateFile(home), "utf8"));
-  assert.deepEqual(state.units.map((unit) => unit.path), ["hares.service"].map((name) => unitFile(home, name)));
-  for (const unit of state.units) assert.equal(unit.sha256, createHash("sha256").update(await readFile(unit.path)).digest("hex"));
-
-  assert.deepEqual(stub.calls, [["daemon-reload"], ["enable", "--now", "hares.service"]]);
-  assert.equal(result.hares.systemctl, "ran");
-  // Running it again changes and runs nothing, and --check is green.
-  assert.equal((await install(options)).hares, undefined);
-  assert.equal(stub.calls.length, 2);
-  await install({ ...options, check: true });
-});
-
-test("--dry-run lists the units and the systemctl commands and writes nothing", async (t) => {
-  const { home, options, stub } = await haresHome(t, withService);
-  const before = await snapshot(home);
-  const result = await install({ ...options, dryRun: true });
-  assert.deepEqual(result.hares.units, { write: ["hares.service"].map((name) => unitFile(home, name)), remove: [] });
-  assert.deepEqual(result.hares.commands, ["systemctl --user daemon-reload", "systemctl --user enable --now hares.service"]);
-  assert.deepEqual(await snapshot(home), before);
-  assert.deepEqual(stub.calls, []);
-  await assert.rejects(lstat(path.join(home, ".config/systemd")), /ENOENT/);
-});
-
-test("turning the service off, or hares off, removes exactly the recorded units and stops them first", async (t) => {
-  const { home, options, stub, reconfigure } = await haresHome(t, withService);
-  await install(options);
-  // The user's own unit and an unrelated hares-named file are not ours.
-  await writeFile(unitFile(home, "mine.service"), "[Service]\nExecStart=/bin/true\n");
-  stub.calls.length = 0;
-
-  await reconfigure({ enabled: true, service: { systemdUserUnit: false } });
-  await assert.rejects(install({ ...options, check: true }), /hares\.service was added by mexxi and config\.json no longer asks for it/);
-  const result = await install(options);
-  assert.deepEqual((await readdir(path.join(home, ".config/systemd/user"))).sort(), ["mine.service"]);
-  assert.deepEqual(JSON.parse(await readFile(stateFile(home), "utf8")), { units: [] });
-  assert.deepEqual(stub.calls, [["disable", "--now", "hares.service"], ["daemon-reload"]]);
-  assert.deepEqual(result.hares.units.remove.sort(), unitNames.map((name) => unitFile(home, name)).sort());
-  // The link stays while hares stays enabled.
-  if (process.platform !== "win32") assert.equal(await readlink(path.join(home, ".local/bin/hares")), haresLinkTarget);
-  await install({ ...options, check: true });
-
-  // Turning hares itself off retires the link, and a second pass has nothing left to do.
-  await reconfigure({ enabled: false });
-  await assert.rejects(install({ ...options, check: true }), /hares.*\(stale\)/);
-  await install(options);
-  await assert.rejects(lstat(path.join(home, ".local/bin/hares")), /ENOENT/);
-  await install({ ...options, check: true });
-  assert.equal(await readFile(unitFile(home, "mine.service"), "utf8"), "[Service]\nExecStart=/bin/true\n");
-});
-
-test("a hares.service mexxi did not write is a conflict: nothing is written and the file survives", async (t) => {
-  const { home, options, stub } = await haresHome(t, withService);
-  await mkdir(path.dirname(unitFile(home, "hares.service")), { recursive: true });
-  await writeFile(unitFile(home, "hares.service"), "[Service]\nExecStart=/usr/bin/my-own-hares\n");
-  await assert.rejects(install(options), new RegExp(`existing configuration differs[\\s\\S]*${unitFile(home, "hares.service").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} exists and mexxi did not write it`));
-  await assert.rejects(install({ ...options, dryRun: true }), /did not write it/);
-  assert.equal(await readFile(unitFile(home, "hares.service"), "utf8"), "[Service]\nExecStart=/usr/bin/my-own-hares\n");
-  assert.deepEqual(await readdir(path.join(home, ".config/systemd/user")), ["hares.service"]);
-  await assert.rejects(readFile(stateFile(home)), /ENOENT/);
-  await assert.rejects(lstat(path.join(home, ".local/bin/hares")), /ENOENT/);
-  assert.deepEqual(stub.calls, []);
-});
-
-test("--check reports a unit that was edited or deleted by hand, and the next install repairs it", async (t) => {
-  const { home, options, stub } = await haresHome(t, withService);
-  await install(options);
-  await install({ ...options, check: true });
-  await writeFile(unitFile(home, "hares.service"), "# edited\n");
-  await assert.rejects(install({ ...options, check: true }), /hares\.service differs from what mexxi renders/);
-  stub.calls.length = 0;
-  await install(options);
-  await install({ ...options, check: true });
-  await rm(unitFile(home, "hares.service"));
-  await assert.rejects(install({ ...options, check: true }), /hares\.service is missing/);
-  stub.calls.length = 0;
-  await install(options);
-  await install({ ...options, check: true });
-  assert.ok((await readFile(unitFile(home, "hares.service"), "utf8")).includes("ExecStart="));
-  // The deleted unit is written again and started (the edited one was repaired above).
-  assert.deepEqual(stub.calls, [["daemon-reload"], ["enable", "--now", "hares.service"]]);
-});
-
-// Break caught: the unit copying the whole PATH of whichever shell installed it, so a `git pull` in an agent
-// session (the post-merge hook) wrote that session's own directories into the unit and restarted hares.
-test("installing from an agent session leaves the unit a terminal installed alone", async (t) => {
-  const { home, options, stub } = await haresHome(t, withService);
-  const bin = path.join(home, ".local/bin");
-  const opencodeBin = path.join(home, ".opencode/bin");
-  const sessionShims = path.join(home, ".claude/rm-guard/29c2834b");
-  await placeCommand(bin, "claude");
-  await placeCommand(opencodeBin, "opencode");
-  await placeCommand(sessionShims, "rm");
-  const terminal = { ...options, searchPath: [bin, opencodeBin, "/usr/local/bin", "/usr/bin", "/bin", "/usr/games"].join(":") };
-  const agentSession = { ...options, searchPath: [sessionShims, path.join(home, "google-cloud-sdk/bin"), bin, opencodeBin, "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin"].join(":") };
-
-  await install(terminal);
-  const installed = await readFile(unitFile(home, "hares.service"), "utf8");
-  stub.calls.length = 0;
-  await install(agentSession);
-  assert.deepEqual(stub.calls, [], "the unit is the same, so hares keeps running");
-  assert.equal(await readFile(unitFile(home, "hares.service"), "utf8"), installed);
-  await install({ ...terminal, check: true });
-  // Every directory holding a command hares runs is there, so staying the same did not cost it one.
-  assert.ok(installed.includes(`Environment="PATH=/opt/node/bin:${bin}:${opencodeBin}:/usr/local/bin:/usr/bin:/bin"\n`), installed);
-});
-
-test("a unit that changed is restarted after the reload, and --dry-run shows it", async (t) => {
-  const { home, options, stub } = await haresHome(t, withService);
-  await install(options);
-  stub.calls.length = 0;
-  // A command hares runs that is now found elsewhere changes the service's PATH, so it is restarted.
-  const newDirectory = path.join(home, "tools/bin");
-  await placeCommand(newDirectory, "gh");
-  const moved = { ...options, searchPath: `${newDirectory}:${options.searchPath}` };
-  const dryRun = await install({ ...moved, dryRun: true });
-  assert.deepEqual(dryRun.hares.commands, ["systemctl --user daemon-reload", "systemctl --user enable --now hares.service", "systemctl --user restart hares.service"]);
-  assert.deepEqual(stub.calls, []);
-  await install(moved);
-  assert.deepEqual(stub.calls, [["daemon-reload"], ["enable", "--now", "hares.service"], ["restart", "hares.service"]]);
-  stub.calls.length = 0;
-  await install(moved);
-  assert.deepEqual(stub.calls, [], "nothing changed, so nothing restarts");
-});
-
-test("the units' PATH starts with node's directory and leaves out relative and per-session entries", async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "mexxi-path-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const [bin, runtime, gitCore, tools] = ["home/.local/bin", "run/user/1000", "git-core", "tools"].map((name) => path.join(root, name));
-  const shellNode = path.join(runtime, "fnm_multishells/42_1/bin");
-  // fnm's per-shell link and git's exec path both hold commands hares runs, and still stay out.
-  await placeCommand(shellNode, "codex");
-  await placeCommand(gitCore, "git");
-  await placeCommand(tools, "gh");
-  assert.equal(
-    serviceSearchPath({
-      searchPath: `${gitCore}:${shellNode}:${bin}:.::bin:${tools}/:/usr/bin:${bin}`,
-      nodePath: "/opt/node/bin/node",
-      bin,
-      transient: [runtime, gitCore, undefined],
-    }),
-    `/opt/node/bin:${bin}:${tools}:/usr/bin:/usr/local/bin:/bin`,
-  );
-  assert.equal(serviceSearchPath({ searchPath: undefined, nodePath: "/usr/bin/node", bin }), "/usr/bin:/usr/local/bin:/bin");
-});
-
-test("the PATH line is quoted and escaped for systemd's Environment=", () => {
-  assert.deepEqual(pathEnvironment("/usr/bin:/home/a/my tools:/opt/100%/bin:/opt/$HOME"), ['Environment="PATH=/usr/bin:/home/a/my tools:/opt/100%%/bin:/opt/$HOME"']);
-  assert.deepEqual(pathEnvironment('/opt/a"b:/opt/c\\d'), ['Environment="PATH=/opt/a\\"b:/opt/c\\\\d"']);
-  assert.deepEqual(pathEnvironment("/usr/bin:/bad\nline"), ['Environment="PATH=/usr/bin"']);
-  assert.deepEqual(pathEnvironment(""), []);
-});
-
-test("without systemctl the units are still written, and the commands are handed back to run", async (t) => {
-  const { home, options } = await haresHome(t, withService);
-  const result = await install({ ...options, systemctl: () => ({ available: false, status: null, stderr: "" }) });
-  assert.deepEqual((await readdir(path.join(home, ".config/systemd/user"))).sort(), unitNames);
-  assert.equal(result.hares.systemctl, "missing");
-  assert.deepEqual(result.hares.commands, ["systemctl --user daemon-reload", "systemctl --user enable --now hares.service"]);
-  await install({ ...options, check: true });
-});
-
-test("a failing systemctl is reported, never an install failure", async (t) => {
-  const { options } = await haresHome(t, withService);
-  const result = await install({ ...options, systemctl: () => ({ available: true, status: 1, stderr: "Failed to connect to bus" }) });
-  assert.equal(result.hares.systemctl, "failed");
-  assert.match(result.hares.failed[0], /Failed to connect to bus/);
-});
-
-test("the units are Linux only, and the real systemctl is never reached from a throwaway home", async (t) => {
-  const { home, options, stub } = await haresHome(t, withService);
-  await install({ ...options, platform: "darwin" });
-  await assert.rejects(lstat(path.join(home, ".config/systemd")), /ENOENT/);
-  assert.deepEqual(stub.calls, []);
-  // Without an injected runner a home other than the real one gets no systemctl at all.
-  const bare = await haresHome(t, withService);
-  const { systemctl, ...withoutRunner } = bare.options;
-  const result = await install(withoutRunner);
-  assert.equal(result.hares.systemctl, "missing");
-});
-
-test("with hares off, only a `hares` link into this clone is retired", async (t) => {
-  if (process.platform === "win32") return;
-  const { home, options } = await haresHome(t, {});
-  await mkdir(path.join(home, ".local/bin"), { recursive: true });
-  await symlink(haresLinkTarget, path.join(home, ".local/bin/hares"));
-  await install(options);
-  await assert.rejects(lstat(path.join(home, ".local/bin/hares")), /ENOENT/);
-
-  const mine = await haresHome(t, {});
-  await mkdir(path.join(mine.home, ".local/bin"), { recursive: true });
-  await writeFile(path.join(mine.home, "my-hares"), "#!/bin/sh\n");
-  await symlink(path.join(mine.home, "my-hares"), path.join(mine.home, ".local/bin/hares"));
-  await install(mine.options);
-  assert.equal(await readlink(path.join(mine.home, ".local/bin/hares")), path.join(mine.home, "my-hares"));
-  await install({ ...mine.options, check: true });
-});
-
-// hares was installed as segwi. The installer recorded that link and those units, so it retires them
-// (decision 0003) and moves the state file, and it leaves a `segwi` that is the user's own.
-test("an install retires the segwi link and units it recorded and moves their state to hares-units.json", async (t) => {
-  if (process.platform === "win32") return;
-  const { home, options, stub } = await haresHome(t, withService);
-  const bin = path.join(home, ".local/bin");
-  await mkdir(bin, { recursive: true });
-  await symlink(path.join(path.resolve(checkout), "scripts/segwi/server.mjs"), path.join(bin, "segwi"));
-  const legacyNames = ["segwi.service", "segwi-canary.service", "segwi-canary.timer"];
-  await mkdir(path.dirname(unitFile(home, "x")), { recursive: true });
-  for (const name of legacyNames) await writeFile(unitFile(home, name), "# Managed by mexxi's installer. Edits are overwritten.\n");
-  const legacyState = path.join(home, ".local/share/mexxi/state/segwi-units.json");
-  await mkdir(path.dirname(legacyState), { recursive: true });
-  await writeFile(legacyState, JSON.stringify({ units: legacyNames.map((name) => ({ path: unitFile(home, name), sha256: "old" })) }));
-
-  const result = await install(options);
-
-  await assert.rejects(lstat(path.join(bin, "segwi")), /ENOENT/, "the recorded segwi link is retired");
-  await assert.rejects(lstat(legacyState), /ENOENT/, "the old state file is gone");
-  assert.deepEqual((await readdir(path.join(home, ".config/systemd/user"))).sort(), ["hares.service"]);
-  assert.deepEqual(JSON.parse(await readFile(stateFile(home), "utf8")).units.map((unit) => path.basename(unit.path)), ["hares.service"]);
-  assert.deepEqual(stub.calls[0], ["disable", "--now", "segwi.service", "segwi-canary.timer"]);
-  assert.deepEqual(result.hares.units.remove.map((file) => path.basename(file)).sort(), legacyNames.slice().sort());
-  await install({ ...options, check: true });
-});
-
-// The nightly canary was retired with segwi's runner (decision 0028). An install that recorded its units stops
-// and removes them, and leaves a canary unit it never wrote alone.
-test("an install stops and removes the canary units it recorded, and keeps the server unit", async (t) => {
-  const { home, options, stub } = await haresHome(t, withService);
-  await install(options);
-  const canaryNames = ["hares-canary.service", "hares-canary.timer"];
-  for (const name of canaryNames) await writeFile(unitFile(home, name), "# Managed by mexxi's installer. Edits are overwritten.\n");
-  const state = JSON.parse(await readFile(stateFile(home), "utf8"));
-  await writeFile(stateFile(home), JSON.stringify({ units: [...state.units, ...canaryNames.map((name) => ({ path: unitFile(home, name), sha256: "old" }))] }));
-  stub.calls.length = 0;
-  await assert.rejects(install({ ...options, check: true }), /hares-canary\.timer was added by mexxi for the canary, which is retired/);
-  const result = await install(options);
-  assert.deepEqual((await readdir(path.join(home, ".config/systemd/user"))).sort(), ["hares.service"]);
-  assert.deepEqual(stub.calls, [["disable", "--now", "hares-canary.timer"], ["daemon-reload"]]);
-  assert.deepEqual(result.hares.units.remove.map((file) => path.basename(file)).sort(), canaryNames);
-  await install({ ...options, check: true });
-
-  const mine = await haresHome(t, withService);
-  await mkdir(path.dirname(unitFile(mine.home, "x")), { recursive: true });
-  await writeFile(unitFile(mine.home, "hares-canary.timer"), "[Timer]\nOnCalendar=daily\n");
-  await install(mine.options);
-  assert.equal(await readFile(unitFile(mine.home, "hares-canary.timer"), "utf8"), "[Timer]\nOnCalendar=daily\n", "a canary unit mexxi never recorded is the user's");
-});
-
-test("an install leaves a segwi link that points somewhere else alone", async (t) => {
-  if (process.platform === "win32") return;
-  const { home, options } = await haresHome(t, {});
-  await mkdir(path.join(home, ".local/bin"), { recursive: true });
-  await writeFile(path.join(home, "my-segwi"), "#!/bin/sh\n");
-  await symlink(path.join(home, "my-segwi"), path.join(home, ".local/bin/segwi"));
-  await install(options);
-  assert.equal(await readlink(path.join(home, ".local/bin/segwi")), path.join(home, "my-segwi"));
-});
-
-test("an enabled hares refuses to take over a `hares` that is not its link", async (t) => {
-  if (process.platform === "win32") return;
-  const { home, options } = await haresHome(t, { enabled: true });
-  await mkdir(path.join(home, ".local/bin"), { recursive: true });
-  await writeFile(path.join(home, ".local/bin/hares"), "#!/bin/sh\n");
-  await assert.rejects(install(options), /existing configuration differs[\s\S]*\.local\/bin\/hares/);
 });

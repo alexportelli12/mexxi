@@ -12,6 +12,7 @@ import { loadConfig } from "../lib/config.mjs";
 import { COMMANDS } from "./ibni.mjs";
 import { MEDIA_EXTENSIONS } from "./lib/media.mjs";
 import { parseLsofListeners, parseSsListeners } from "./lib/ports.mjs";
+import { summarizeTimings } from "./lib/timings.mjs";
 import { layoutMap } from "./lib/tour-map.mjs";
 import { scopedSpawn } from "./lib/scope.mjs";
 
@@ -123,13 +124,7 @@ async function verify(fixture, prepared, allowedExitCodes = [0]) {
 }
 
 async function recordEvidence(fixture, prepared) {
-  await verify(fixture, prepared);
-  return lifecycle(
-    fixture,
-    prepared.json.worktreePath,
-    "record-evidence",
-    { session: prepared.json.sessionId },
-  );
+  return verify(fixture, prepared);
 }
 
 async function advanceRemote(fixture, filename = "upstream.txt") {
@@ -183,7 +178,7 @@ test("keeps workspaces retained under a legacy root available while new ones use
   assert.equal(info.json.worktreePath, prepared.json.worktreePath);
   const listed = await lifecycle(fixture, fixture.control, "list");
   assert.deepEqual(listed.json.workspaces.map((workspace) => workspace.worktreePath), [prepared.json.worktreePath]);
-  await lifecycle(fixture, fixture.control, "record-evidence", { session: prepared.json.sessionId });
+  await lifecycle(fixture, fixture.control, "verify", { session: prepared.json.sessionId });
   assert.equal(await pathExists(path.join(gitDirectory, "implementation-workspace.json")), false);
   const next = await lifecycle(fixture, fixture.control, "prepare", { slug: "next" });
   assert.equal(next.json.worktreePath, path.join(fixture.worktrees, `control-${identity}`, "next"));
@@ -306,13 +301,13 @@ test("refuses a session from another repository inside a different session's wor
   const result = await lifecycle(
     fixture,
     mine.json.worktreePath,
-    "record-evidence",
+    "sync",
     { session: theirs.json.sessionId },
     [2],
   );
   assert.match(result.stderr, /session token does not own/);
-  const fromOutside = await lifecycle(fixture, other.control, "record-evidence", { session: theirs.json.sessionId });
-  assert.equal(fromOutside.json.operation, "record-evidence");
+  const fromOutside = await lifecycle(fixture, other.control, "sync", { session: theirs.json.sessionId });
+  assert.equal(fromOutside.json.operation, "sync");
 });
 
 test("refuses to rewrite a branch published outside the owning lifecycle", async (t) => {
@@ -668,13 +663,14 @@ test("lifecycle operations resolve the owned worktree from session metadata in a
   assert.equal(synchronized.json.operation, "sync");
   assert.equal(synchronized.json.strategy, "rebase");
 
-  const recorded = await lifecycle(
+  const verified = await lifecycle(
     fixture,
     fixture.control,
-    "record-evidence",
+    "verify",
     { session: prepared.json.sessionId },
   );
-  assert.equal(recorded.json.operation, "record-evidence");
+  assert.equal(verified.json.operation, "verify");
+  assert.equal(verified.json.passed, true);
 });
 
 test("an unknown session fails deterministically from any location", async (t) => {
@@ -684,7 +680,7 @@ test("an unknown session fails deterministically from any location", async (t) =
   const result = await lifecycle(
     fixture,
     fixture.control,
-    "record-evidence",
+    "sync",
     { session: "does-not-exist" },
     [2],
   );
@@ -1458,8 +1454,8 @@ test("session commands find their workspace from evidenceDir and from outside an
   assert.equal(info.json.worktreePath, worktreePath);
   const outside = await mkdtemp(path.join(os.tmpdir(), "ibni-outside-"));
   t.after(() => rm(outside, { recursive: true, force: true }));
-  const recorded = await lifecycle(fixture, outside, "record-evidence", { session: sessionId });
-  assert.equal(recorded.json.operation, "record-evidence");
+  const synced = await lifecycle(fixture, outside, "sync", { session: sessionId });
+  assert.equal(synced.json.operation, "sync");
   const unknown = await lifecycle(fixture, outside, "info", { session: "does-not-exist" }, [2]);
   assert.match(unknown.stderr, /no implementation worktree for this session/);
 });
@@ -1752,10 +1748,10 @@ test("verify runs in a systemd scope, stops what the command left running and re
   assert.deepEqual((await readFile(limits, "utf8")).trim().split("\n"), [String(512 * 1024 * 1024), "30"]);
   assert.ok(result.json.resources.memoryPeakBytes > 0, "peak memory from the cgroup");
   assert.equal(typeof result.json.resources.cpuMs, "number");
-  const stats = await lifecycle(fixture, fixture.control, "stats", { session: prepared.json.sessionId });
-  const [attempt] = stats.json.verify.history;
+  const metadata = JSON.parse(await metadataFile(prepared.json.worktreePath));
+  const [attempt] = summarizeTimings(metadata).verify.history;
   assert.deepEqual([attempt.memoryPeakBytes, attempt.cpuMs], [result.json.resources.memoryPeakBytes, result.json.resources.cpuMs]);
-  assert.deepEqual(stats.json.verification.resources, result.json.resources);
+  assert.deepEqual(metadata.verification.resources, result.json.resources);
 });
 
 // Break: a scope that held nothing at the end reports leftovers (systemd
@@ -1812,12 +1808,12 @@ test("where no scope can start, setup and verify run as plain children and say w
 });
 
 // Break: caches are copied before setup (so an install that replaces
-// node_modules drops the Vitest cache), copied over what the worktree has,
-// or taken from outside the known cache paths.
+// node_modules drops the Vite/Vitest cache), copied over what the worktree has,
+// miss .angular/cache or node_modules/.vite, or take from outside the known cache paths.
 test("prepare copies the control checkout's known caches after setup, never over existing paths", async (t) => {
   const fixture = await createFixture(t);
   await commitToDefaultBranch(fixture, {
-    ".gitignore": ".next/\n*.tsbuildinfo\n.eslintcache\nnode_modules/\nbuild/\n",
+    ".gitignore": ".next/\n.angular/\n*.tsbuildinfo\n.eslintcache\nnode_modules/\nbuild/\n",
     // Like npm ci: replaces node_modules, and leaves a tsbuildinfo of its own.
     ".mexxi.json": `${JSON.stringify({ setup: "rm -rf node_modules && mkdir node_modules && echo fresh > app.tsbuildinfo" })}\n`,
   }, "caches");
@@ -1825,8 +1821,11 @@ test("prepare copies the control checkout's known caches after setup, never over
   const files = {
     ".next/cache/webpack/chunk": "cached build\n",
     ".next/server/page.js": "build output, not a cache\n",
+    ".angular/cache/19.0.0/vite/deps.json": "{\"ng\":true}\n",
+    ".angular/other.txt": "not a cache\n",
     "app.tsbuildinfo": "control tsbuildinfo\n",
     ".eslintcache": "lint cache\n",
+    "node_modules/.vite/deps/chunk.js": "vite dep\n",
     "node_modules/.vite/vitest/results.json": "{}\n",
     "node_modules/left-pad/index.js": "a dependency, not a cache\n",
     "build/cache.tsbuildinfo": "inside an ignored folder that is not a cache\n",
@@ -1838,13 +1837,15 @@ test("prepare copies the control checkout's known caches after setup, never over
 
   const prepared = await lifecycle(fixture, fixture.control, "prepare", { slug: "warm" });
   const { worktreePath, warmCaches } = prepared.json;
-  assert.deepEqual(warmCaches.copied.sort(), [".eslintcache", ".next/cache", "node_modules/.vite/vitest"]);
+  assert.deepEqual(warmCaches.copied.sort(), [".angular/cache", ".eslintcache", ".next/cache", "node_modules/.vite"]);
   assert.ok(warmCaches.bytes > 0);
   const read = (name) => readFile(path.join(worktreePath, name), "utf8").catch(() => null);
   assert.equal(await read(".next/cache/webpack/chunk"), "cached build\n");
+  assert.equal(await read(".angular/cache/19.0.0/vite/deps.json"), "{\"ng\":true}\n");
+  assert.equal(await read("node_modules/.vite/deps/chunk.js"), "vite dep\n");
   assert.equal(await read("node_modules/.vite/vitest/results.json"), "{}\n", "copied after the install replaced node_modules");
   assert.equal(await read("app.tsbuildinfo"), "fresh\n", "what setup wrote stays");
-  for (const name of [".next/server/page.js", "node_modules/left-pad/index.js", "build/cache.tsbuildinfo"]) assert.equal(await read(name), null, `${name} is not copied`);
+  for (const name of [".next/server/page.js", ".angular/other.txt", "node_modules/left-pad/index.js", "build/cache.tsbuildinfo"]) assert.equal(await read(name), null, `${name} is not copied`);
   assert.equal((await git(worktreePath, "status", "--porcelain")).stdout, "", "the worktree stays clean");
 
   await writeFile(fixture.config, JSON.stringify({ paths: { worktreeRoot: fixture.worktrees }, workflow: { warmCaches: false } }));
@@ -1854,16 +1855,18 @@ test("prepare copies the control checkout's known caches after setup, never over
 
 // Break: a huge cache slows every prepare, a relative link in a cache comes
 // out pointing into the control checkout, or a worktree with no install gets
-// a node_modules holding only the Vitest cache.
+// a node_modules holding only the Vite/Vitest cache.
 test("warm caches skip what is over the limit, keep links as they are and never invent node_modules", async (t) => {
   const { copyWarmCaches } = await import("./lib/caches.mjs");
   const fixture = await createFixture(t);
-  await commitToDefaultBranch(fixture, { ".gitignore": ".next/\n.eslintcache\nnode_modules/\n" }, "ignore caches");
+  await commitToDefaultBranch(fixture, { ".gitignore": ".next/\n.angular/cache/\n.eslintcache\nnode_modules/\n" }, "ignore caches");
   await git(fixture.control, "pull", "--quiet", "--ff-only");
   await mkdir(path.join(fixture.control, ".next/cache/images"), { recursive: true });
   await writeFile(path.join(fixture.control, ".next/cache/images/big.bin"), Buffer.alloc(4096));
   await writeFile(path.join(fixture.control, ".next/cache/target.txt"), "target\n");
   await symlink("target.txt", path.join(fixture.control, ".next/cache/link"));
+  await mkdir(path.join(fixture.control, ".angular/cache/babel"), { recursive: true });
+  await writeFile(path.join(fixture.control, ".angular/cache/babel/entry.json"), "{}\n");
   await writeFile(path.join(fixture.control, ".eslintcache"), "lint\n");
   await mkdir(path.join(fixture.control, "node_modules/.vite/vitest"), { recursive: true });
   await writeFile(path.join(fixture.control, "node_modules/.vite/vitest/results.json"), "{}\n");
@@ -1871,14 +1874,15 @@ test("warm caches skip what is over the limit, keep links as they are and never 
   await mkdir(worktree);
 
   const small = await copyWarmCaches(fixture.control, worktree, { limit: 1024 });
-  assert.deepEqual(small.copied, [".eslintcache"]);
+  assert.deepEqual(small.copied.sort(), [".angular/cache", ".eslintcache"]);
   assert.deepEqual(small.skipped, [{ cache: ".next/cache", reason: "larger than 0 MB" }]);
   assert.equal(await pathExists(path.join(worktree, "node_modules")), false, "no install, so no node_modules");
 
   await rm(path.join(worktree, ".eslintcache"));
+  await rm(path.join(worktree, ".angular"), { recursive: true, force: true });
   await mkdir(path.join(worktree, "node_modules"));
   const all = await copyWarmCaches(fixture.control, worktree);
-  assert.deepEqual(all.copied.sort(), [".eslintcache", ".next/cache", "node_modules/.vite/vitest"]);
+  assert.deepEqual(all.copied.sort(), [".angular/cache", ".eslintcache", ".next/cache", "node_modules/.vite"]);
   const { readlink } = await import("node:fs/promises");
   assert.equal(await readlink(path.join(worktree, ".next/cache/link")), "target.txt", "the link stays relative");
 });
@@ -1929,7 +1933,7 @@ test("setup warns when lockfiles below the root are left uninstalled because .me
   assert.equal(named.json.setup.warning, undefined);
 });
 
-test("lifecycle steps, verify attempts and finding counts are recorded and reported by stats", async (t) => {
+test("lifecycle steps, verify attempts and finding counts are recorded in metadata", async (t) => {
   const fixture = await createFixture(t);
   // Unscoped, so the recording below has the same shape on every machine.
   const config = JSON.parse(await readFile(fixture.config, "utf8"));
@@ -1953,53 +1957,45 @@ test("lifecycle steps, verify attempts and finding counts are recorded and repor
   await writeFile(path.join(worktreePath, "dirty.txt"), "dirty\n");
   await lifecycle(fixture, worktreePath, "sync", { session: sessionId }, [2]);
   await rm(path.join(worktreePath, "dirty.txt"));
-  await recordEvidence(fixture, prepared);
+  await verify(fixture, prepared);
   await lifecycle(fixture, worktreePath, "publish", { session: sessionId });
 
-  const stats = await lifecycle(fixture, fixture.root, "stats", { session: sessionId });
-  assert.equal(stats.json.operation, "stats");
+  const timings = summarizeTimings(JSON.parse(await metadataFile(worktreePath)));
   assert.deepEqual(
-    stats.json.steps.map(({ step, outcome }) => [step, outcome]),
-    [["prepare", "succeeded"], ["publish", "requires-evidence"], ["sync", "failed"], ["verify", "succeeded"], ["record-evidence", "succeeded"], ["publish", "succeeded"]],
+    timings.steps.map(({ step, outcome }) => [step, outcome]),
+    [["prepare", "succeeded"], ["publish", "requires-evidence"], ["sync", "failed"], ["verify", "succeeded"], ["publish", "succeeded"]],
   );
-  for (const step of stats.json.steps) {
+  for (const step of timings.steps) {
     assert.equal(step.sessionId, sessionId);
     assert.ok(step.durationMs >= 0 && Date.parse(step.endedAt) >= Date.parse(step.startedAt));
   }
-  assert.match(stats.json.steps[2].error, /uncommitted or untracked work/);
+  assert.match(timings.steps[2].error, /uncommitted or untracked work/);
   // Two recorded by hand, one by ibni verify.
-  assert.deepEqual({ ...stats.json.verify, history: undefined }, { attempts: 3, passed: 2, failed: 1, history: undefined });
-  assert.deepEqual(stats.json.verify.history.map((entry) => entry.outcome), ["fail", "pass", "pass"]);
+  assert.deepEqual({ ...timings.verify, history: undefined }, { attempts: 3, passed: 2, failed: 1, history: undefined });
+  assert.deepEqual(timings.verify.history.map((entry) => entry.outcome), ["fail", "pass", "pass"]);
   // A review recorded without --accepted counts in rounds and findings only.
-  assert.deepEqual([stats.json.review.rounds, stats.json.review.findings, stats.json.review.accepted], [2, 4, 2]);
-  assert.deepEqual([stats.json.qa.rounds, stats.json.qa.findings], [2, 2]);
+  assert.deepEqual([timings.review.rounds, timings.review.findings, timings.review.accepted], [2, 4, 2]);
+  assert.deepEqual([timings.qa.rounds, timings.qa.findings], [2, 2]);
   // Each pass keeps its grade and open counts; a pass recorded without them leaves them out, not zero.
   // A review recorded on a clean worktree keeps the commit it looked at.
   const reviewed = (await git(worktreePath, "rev-parse", "HEAD")).stdout.trim();
-  assert.deepEqual(stats.json.review.history.map(({ at: _at, ...counts }) => counts), [
+  assert.deepEqual(timings.review.history.map(({ at: _at, ...counts }) => counts), [
     { findings: 3, severity: { blocker: 1, major: 0, minor: 2, nit: 0 }, open: 1, accepted: 2, headSha: reviewed },
     { findings: 1, headSha: reviewed },
   ]);
-  assert.deepEqual(stats.json.qa.history.map(({ at: _at, ...counts }) => counts), [
+  assert.deepEqual(timings.qa.history.map(({ at: _at, ...counts }) => counts), [
     { findings: 0 },
     { findings: 2, severity: { blocker: 0, major: 1, minor: 0, nit: 1 }, open: 2 },
   ]);
 
-  // The run pane mod's tests draw from a recording of this scenario; it must
-  // keep the shape ibni prints, or those tests prove nothing.
   await lifecycle(fixture, worktreePath, "mark-pr", { session: sessionId, url: "https://github.com/alexportelli12/example/pull/42" });
   await setGhState(fixture.gh, 42, "OPEN");
   await setGhHead(fixture.gh, 42, prepared.json.branch, (await git(worktreePath, "rev-parse", "HEAD")).stdout.trim());
   await setGhChecks(fixture.gh, 42, [ghCheck("verify", "pass")]);
   await lifecycle(fixture, worktreePath, "ci-wait", { session: sessionId });
-  const recorded = await import("../../claude/mods/run-pane/tests/recorded.mjs");
-  const shape = (value) => Array.isArray(value) ? [shape(value[0])]
-    : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, shape(value[key])]))
-      : typeof value;
-  for (const [operation, json] of [["info", recorded.info], ["stats", recorded.stats]]) {
-    const live = await lifecycle(fixture, fixture.root, operation, { session: sessionId });
-    assert.deepEqual(shape(json), shape(live.json), `claude/mods/run-pane/tests/recorded.mjs no longer matches ibni ${operation}; record it again`);
-  }
+  const live = await lifecycle(fixture, fixture.root, "info", { session: sessionId });
+  assert.equal(live.json.operation, "info");
+  assert.equal(live.json.prUrl, "https://github.com/alexportelli12/example/pull/42");
 });
 
 async function metadataFile(worktreePath) {
@@ -2055,16 +2051,15 @@ test("a fresh session adopts an open pull request's workspace and delivers a fol
 
   await commit(worktreePath, "follow-up.txt", "follow-up\n", "follow-up");
   await lifecycle(fixture, worktreePath, "verify", { session: sessionB });
-  await lifecycle(fixture, worktreePath, "record-evidence", { session: sessionB });
   const published = await lifecycle(fixture, worktreePath, "publish", { session: sessionB });
   assert.equal(published.json.published, true);
   const followUpSha = (await git(worktreePath, "rev-parse", "HEAD")).stdout.trim();
   assert.equal((await run("git", ["--git-dir", fixture.remote, "rev-parse", `refs/heads/${branch}`])).stdout.trim(), followUpSha);
   await lifecycle(fixture, worktreePath, "mark-pr", { session: sessionB, url: prUrl });
 
-  const stats = await lifecycle(fixture, fixture.control, "stats", { session: sessionB });
-  assert.deepEqual(stats.json.adoptions.map(({ previousSessionId, sessionId }) => [previousSessionId, sessionId]), [[sessionA.json.sessionId, sessionB]]);
-  assert.deepEqual(stats.json.steps.filter((step) => step.step === "adopt").map((step) => step.sessionId), [sessionB]);
+  const metadata = JSON.parse(await metadataFile(worktreePath));
+  assert.deepEqual(metadata.adoptions.map(({ previousSessionId, sessionId }) => [previousSessionId, sessionId]), [[sessionA.json.sessionId, sessionB]]);
+  assert.deepEqual(metadata.steps.filter((step) => step.step === "adopt").map((step) => step.sessionId), [sessionB]);
 });
 
 const runLog = async (fixture) => (await readFile(path.join(fixture.worktrees, ".ibni", "runs.jsonl"), "utf8").catch(() => ""))
@@ -2142,9 +2137,9 @@ test("ci-wait reports green, each failure with its redacted log tail, no checks 
   assert.equal(stale.json.state, "stale");
   assert.match(stale.json.nextAction, /ibni publish/);
 
-  const stats = await lifecycle(fixture, fixture.control, "stats", { session: sessionId });
-  assert.deepEqual({ ...stats.json.ci, history: undefined }, { waits: 7, rounds: 1, state: "stale", history: undefined });
-  assert.deepEqual(stats.json.steps.filter((step) => step.step === "ci-wait").map((step) => step.outcome),
+  const timings = summarizeTimings(JSON.parse(await metadataFile(worktreePath)));
+  assert.deepEqual({ ...timings.ci, history: undefined }, { waits: 7, rounds: 1, state: "stale", history: undefined });
+  assert.deepEqual(timings.steps.filter((step) => step.step === "ci-wait").map((step) => step.outcome),
     ["ci-none", "ci-pending", "ci-failed", "ci-cancelled", "ci-pending", "succeeded", "ci-stale"]);
   await lifecycle(fixture, fixture.control, "ci-wait", { session: sessionId, "timeout-minutes": "0" }, [2]);
 });
@@ -2723,9 +2718,9 @@ test("prepare installs from the root lockfile after env provisioning and records
   assert.equal(metadata.setup.passed, true);
   assert.deepEqual(Object.keys(metadata.setup.lockfiles), ["package-lock.json"]);
   assert.equal(metadata.verification, null);
-  const stats = await lifecycle(fixture, fixture.control, "stats", { session: prepared.json.sessionId });
-  assert.equal(stats.json.setup.source, "package-lock.json");
-  assert.equal(stats.json.setup.lockfiles, undefined, "lockfile ids stay in the metadata");
+  const info = await lifecycle(fixture, fixture.control, "info", { session: prepared.json.sessionId });
+  assert.equal(info.json.setup.source, "package-lock.json");
+  assert.equal(info.json.setup.lockfiles, undefined, "lockfile ids stay in the metadata");
 
   await commitToDefaultBranch(fixture, { "package-lock.json": null, "pnpm-lock.yaml": "lockfileVersion: 9\n" }, "pnpm");
   const pnpm = await lifecycle(fixture, fixture.control, "prepare", { slug: "pnpm setup" }, [0], stub.env(fixture));
@@ -2812,7 +2807,7 @@ test("ibni setup reinstalls a session's dependencies and records it, printing a 
   assert.equal(JSON.parse(await metadataFile(worktreePath)).setup.logTail, undefined, "the tail is printed, not stored");
 });
 
-test("ibni verify runs the verify command on the committed tree and gates record-evidence and publish", async (t) => {
+test("ibni verify runs the verify command on the committed tree and gates publish", async (t) => {
   const fixture = await createFixture(t);
   const prepared = await lifecycle(fixture, fixture.control, "prepare", { slug: "verified" });
   const { sessionId, worktreePath, evidenceDir, baseSha } = prepared.json;
@@ -2831,10 +2826,11 @@ test("ibni verify runs the verify command on the committed tree and gates record
   await git(worktreePath, "add", "feature.txt");
   await git(worktreePath, "commit", "--quiet", "-m", "feature");
   // Only the baseline tree was verified, so the commit's tree has no result.
-  const unverified = await lifecycle(fixture, worktreePath, "record-evidence", { session: sessionId });
-  assert.equal(unverified.json.recorded, false);
+  const unverified = await lifecycle(fixture, worktreePath, "publish", { session: sessionId });
+  assert.equal(unverified.json.published, false);
+  assert.equal(unverified.json.requiresVerify, true);
   assert.match(unverified.json.reason, /another tree/);
-  assert.match(unverified.json.nextAction, new RegExp(`^Run ibni verify --session ${sessionId} in the background.*run record-evidence again\\.$`));
+  assert.match(unverified.json.nextAction, new RegExp(`^Run ibni verify --session ${sessionId} in the background.*publish again\\.$`));
 
   await commit(worktreePath, "FAIL", "\n", "break verify");
   const failed = await verify(fixture, prepared, [1]);
@@ -2851,14 +2847,11 @@ test("ibni verify runs the verify command on the committed tree and gates record
   );
   assert.equal(failed.stdout.trim().split("\n").length, 1, "stdout is one line of JSON; the output went to the log");
   assert.match(await readFile(failed.json.logPath, "utf8"), /> verify/);
-  const refusedEvidence = await lifecycle(fixture, worktreePath, "record-evidence", { session: sessionId });
-  assert.equal(refusedEvidence.json.recorded, false);
-  assert.equal(refusedEvidence.json.requiresVerify, true);
-  assert.match(refusedEvidence.json.reason, /last ibni verify failed on this tree/);
-  assert.match(refusedEvidence.json.nextAction, new RegExp(`^Fix the failure \\(see .*verify-.*\\.log\\) and commit, then run ibni verify --session ${sessionId}`));
   const refusedPublish = await lifecycle(fixture, worktreePath, "publish", { session: sessionId });
   assert.equal(refusedPublish.json.published, false);
   assert.equal(refusedPublish.json.requiresVerify, true);
+  assert.match(refusedPublish.json.reason, /last ibni verify failed on this tree/);
+  assert.match(refusedPublish.json.nextAction, new RegExp(`^Fix the failure \\(see .*verify-.*\\.log\\) and commit, then run ibni verify --session ${sessionId}`));
 
   await git(worktreePath, "rm", "--quiet", "FAIL");
   await git(worktreePath, "commit", "--quiet", "-m", "fix verify");
@@ -2869,20 +2862,20 @@ test("ibni verify runs the verify command on the committed tree and gates record
   const passed = await verify(fixture, prepared);
   assert.equal(passed.json.passed, true);
 
-  // Evidence recorded, then another commit: publish refuses the unverified tree.
-  assert.equal((await lifecycle(fixture, worktreePath, "record-evidence", { session: sessionId })).json.recorded, true);
+  // Verified, then another commit: publish refuses the unverified tree.
   await commit(worktreePath, "later.txt", "later\n", "later change");
   const mismatch = await lifecycle(fixture, worktreePath, "publish", { session: sessionId });
   assert.equal(mismatch.json.published, false);
   assert.equal(mismatch.json.requiresVerify, true);
   assert.match(mismatch.json.reason, /another tree/);
-  await recordEvidence(fixture, prepared);
+  await verify(fixture, prepared);
   assert.equal((await lifecycle(fixture, worktreePath, "publish", { session: sessionId })).json.published, true);
 
-  const stats = await lifecycle(fixture, fixture.control, "stats", { session: sessionId });
-  assert.deepEqual(stats.json.verify.history.map((entry) => entry.outcome), ["pass", "fail", "pass", "pass"]);
-  assert.equal(stats.json.verification.passed, true);
-  assert.deepEqual(stats.json.steps.filter((step) => step.step === "verify").map((step) => step.outcome), ["succeeded", "failed", "failed", "succeeded", "succeeded"]);
+  const metadata = JSON.parse(await metadataFile(worktreePath));
+  const timings = summarizeTimings(metadata);
+  assert.deepEqual(timings.verify.history.map((entry) => entry.outcome), ["pass", "fail", "pass", "pass"]);
+  assert.equal(metadata.verification.passed, true);
+  assert.deepEqual(timings.steps.filter((step) => step.step === "verify").map((step) => step.outcome), ["succeeded", "failed", "failed", "succeeded", "succeeded"]);
 });
 
 test("ibni verify holds no lock while it runs and records nothing for a tree that changed meanwhile", async (t) => {
@@ -3254,77 +3247,177 @@ test("port holders are read from ss and lsof output, and verify names what holds
   assert.match(refused.stderr, new RegExp(`holders: \\[\\{"port":${first + 1},"pid":${process.pid},"command":"[^"]+"\\}\\]`));
 });
 
-// ibni review (decision 0029): a review's worktree is detached at the pull
-// request's head, owned by no session, and swept once the pull request is done.
-async function pushPullHead(fixture, number, filename, from = "trunk") {
-  await git(fixture.seed, "switch", "--quiet", "-c", `contrib-${filename}`, from);
-  const sha = await commit(fixture.seed, filename, `${filename}\n`, `contribute ${filename}`);
-  await git(fixture.seed, "push", "--quiet", "origin", `HEAD:refs/pull/${number}/head`);
-  await git(fixture.seed, "switch", "--quiet", "trunk");
-  return sha;
-}
-
-// Break: a review worktree on a branch (something to commit to and push), at
-// the wrong commit, or one a lifecycle command such as adopt can take over.
-test("review checks out an open pull request's head in a detached worktree no session owns, and reuses it at the new head", async (t) => {
+// Break: a legacy review worktree left behind after its pull request is done,
+// removed while still open, or counted as a run in the run log.
+test("cleanup keeps a legacy review worktree while its pull request is open and removes it, with no run-log line, once it merges or closes", async (t) => {
   const fixture = await createFixture(t);
-  const url = "https://github.com/acme/widgets/pull/12";
-  const first = await pushPullHead(fixture, 12, "one.txt");
-  await setGhState(fixture.gh, 12, "OPEN");
-  await setGhHead(fixture.gh, 12, "contrib", first);
-
-  const review = await lifecycle(fixture, fixture.control, "review", { pr: `${url}/files` });
-  assert.deepEqual({ ...review.json, worktreePath: undefined }, { operation: "review", worktreePath: undefined, slug: "acme/widgets", number: 12, headSha: first, prUrl: url, reused: false });
-  const worktree = review.json.worktreePath;
-  assert.ok(worktree.startsWith(fixture.worktrees), worktree);
-  assert.equal((await git(worktree, "rev-parse", "HEAD")).stdout.trim(), first);
-  assert.equal((await git(worktree, "branch", "--show-current")).stdout.trim(), "", "HEAD is detached");
-  assert.equal((await git(fixture.control, "branch", "--list")).stdout.trim(), "* trunk", "no branch was made");
-  const metadata = JSON.parse(await metadataFile(worktree));
-  assert.deepEqual(metadata.review, { slug: "acme/widgets", number: 12, headSha: first, prUrl: url });
-  assert.equal(metadata.sessionId, undefined);
-
-  // Only a mark-pr'd workspace is adopted; a review worktree never is.
-  const adopt = await lifecycle(fixture, fixture.control, "adopt", { pr: url }, [2]);
-  assert.match(adopt.stderr, /no retained workspace records this pull request/);
-
-  const second = await pushPullHead(fixture, 12, "two.txt", "contrib-one.txt");
-  await setGhHead(fixture.gh, 12, "contrib", second);
-  const again = await lifecycle(fixture, fixture.control, "review", { pr: url });
-  assert.deepEqual([again.json.worktreePath, again.json.headSha, again.json.reused], [worktree, second, true]);
-  assert.equal((await git(worktree, "rev-parse", "HEAD")).stdout.trim(), second);
-});
-
-// Break: reviewing a closed pull request, or a pull request of another
-// repository from this clone.
-test("review refuses a pull request that is not open, and one from a repository this clone has no remote for", async (t) => {
-  const fixture = await createFixture(t);
-  await setGhState(fixture.gh, 3, "CLOSED");
-  await setGhHead(fixture.gh, 3, "contrib", await pushPullHead(fixture, 3, "three.txt"));
-  const closed = await lifecycle(fixture, fixture.control, "review", { pr: "https://github.com/acme/widgets/pull/3" }, [2]);
-  assert.match(closed.stderr, /the pull request is closed, not open/);
-  const elsewhere = await lifecycle(fixture, fixture.control, "review", { pr: "https://github.com/other/repo/pull/3" }, [2]);
-  assert.match(elsewhere.stderr, /this repository has no remote for other\/repo/);
-  assert.deepEqual(await readdir(fixture.worktrees).catch(() => []), []);
-});
-
-// Break: a review worktree left behind after its pull request is done, removed
-// while it is still open, or counted as a run in the run log.
-test("cleanup keeps a review worktree while its pull request is open and removes it, with no run-log line, once it merges or closes", async (t) => {
-  const fixture = await createFixture(t);
-  for (const number of [21, 22]) {
-    await setGhState(fixture.gh, number, "OPEN");
-    await setGhHead(fixture.gh, number, "contrib", await pushPullHead(fixture, number, `f${number}.txt`));
-  }
-  const open = await lifecycle(fixture, fixture.control, "review", { pr: "https://github.com/acme/widgets/pull/21" });
-  const done = await lifecycle(fixture, fixture.control, "review", { pr: "https://github.com/acme/widgets/pull/22" });
+  const head = (await git(fixture.control, "rev-parse", "HEAD")).stdout.trim();
+  const makeLegacyReview = async (number) => {
+    const worktreePath = path.join(fixture.worktrees, `review-${number}`);
+    await mkdir(fixture.worktrees, { recursive: true });
+    await git(fixture.control, "worktree", "add", "--quiet", "--lock", "--reason", `Coding agent implementation review-${number}`, "--detach", worktreePath, head);
+    const gitDirectory = (await git(worktreePath, "rev-parse", "--absolute-git-dir")).stdout.trim();
+    const commonDirectory = (await git(fixture.control, "rev-parse", "--absolute-git-dir")).stdout.trim();
+    await writeFile(path.join(gitDirectory, "implementation-workspace.json"), JSON.stringify({
+      version: 1,
+      remote: "origin",
+      baseSha: head,
+      commonDirectory,
+      worktreePath,
+      review: { slug: "acme/widgets", number, headSha: head, prUrl: `https://github.com/acme/widgets/pull/${number}` },
+    }));
+    return worktreePath;
+  };
+  await setGhState(fixture.gh, 21, "OPEN");
   await setGhState(fixture.gh, 22, "CLOSED");
+  const openPath = await makeLegacyReview(21);
+  const donePath = await makeLegacyReview(22);
 
   const cleanup = await lifecycle(fixture, fixture.control, "cleanup", { "dry-run": "false" });
   const byPath = new Map(cleanup.json.results.map((row) => [row.worktreePath, row]));
-  assert.deepEqual([byPath.get(open.json.worktreePath).decision, byPath.get(open.json.worktreePath).reason], ["protect", "the pull request under review is open"]);
-  assert.equal(byPath.get(done.json.worktreePath).removed, true);
-  assert.equal(await pathExists(open.json.worktreePath), true);
-  assert.equal(await pathExists(done.json.worktreePath), false);
+  assert.deepEqual([byPath.get(openPath).decision, byPath.get(openPath).reason], ["protect", "the pull request under review is open"]);
+  assert.equal(byPath.get(donePath).removed, true);
+  assert.equal(await pathExists(openPath), true);
+  assert.equal(await pathExists(donePath), false);
   assert.equal(await pathExists(path.join(fixture.worktrees, ".ibni", "runs.jsonl")), false, "a review is no run");
+});
+
+// Break: omitting --session inside an owned worktree or its evidenceDir fails,
+// records steps under undefined, or erroneously infers a session outside an owned worktree.
+test("session commands infer --session from cwd inside an owned worktree or evidenceDir and refuse outside one", async (t) => {
+  const fixture = await createFixture(t);
+  const prepared = await lifecycle(fixture, fixture.control, "prepare", { slug: "inferred" });
+  const { sessionId, worktreePath, evidenceDir } = prepared.json;
+  const nested = path.join(worktreePath, "sub");
+  await mkdir(nested);
+  await commit(worktreePath, "sub/feature.txt", "feature\n", "feature");
+  await mkdir(path.join(evidenceDir, "shots"), { recursive: true });
+  await writeFile(path.join(evidenceDir, "shots", "after.png"), "png");
+
+  // Inside the worktree (root and nested dir) and its evidenceDir, --session can be omitted.
+  const infoFromWorktree = await lifecycle(fixture, nested, "info");
+  assert.equal(infoFromWorktree.json.sessionId, sessionId);
+  const infoFromEvidence = await lifecycle(fixture, path.join(evidenceDir, "shots"), "info");
+  assert.equal(infoFromEvidence.json.sessionId, sessionId);
+  const media = await lifecycle(fixture, path.join(evidenceDir, "shots"), "publish-media");
+  assert.deepEqual(media.json.files.map((file) => file.file), ["shots/after.png"]);
+  const verified = await lifecycle(fixture, nested, "verify");
+  assert.equal(verified.json.sessionId, sessionId);
+  assert.equal(verified.json.passed, true);
+  const recorded = await lifecycle(fixture, worktreePath, "record", { qa: "0" });
+  assert.equal(recorded.json.sessionId, sessionId);
+  const published = await lifecycle(fixture, worktreePath, "publish");
+  assert.equal(published.json.published, true);
+  const marked = await lifecycle(fixture, worktreePath, "mark-pr", { url: "https://github.com/acme/widgets/pull/55" });
+  assert.equal(marked.json.prUrl, "https://github.com/acme/widgets/pull/55");
+
+  const metadata = JSON.parse(await metadataFile(worktreePath));
+  assert.deepEqual(
+    metadata.steps.map(({ step, sessionId: sid }) => [step, sid]),
+    [["prepare", sessionId], ["publish-media", sessionId], ["verify", sessionId], ["publish", sessionId], ["mark-pr", sessionId]],
+  );
+
+  // Outside an owned worktree (control checkout or unrelated directory), omitting --session is refused.
+  const fromControl = await lifecycle(fixture, fixture.control, "info", {}, [2]);
+  assert.match(fromControl.stderr, /the operation requires --session <session-id>/);
+  const outside = await mkdtemp(path.join(os.tmpdir(), "ibni-no-session-"));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  const fromOutside = await lifecycle(fixture, outside, "verify", {}, [2]);
+  assert.match(fromOutside.stderr, /the operation requires --session <session-id>/);
+});
+
+// Break: prepare silently omits missing .env.example keys or leaks secret values in envWarnings.
+test("prepare reports envWarnings for .env.example keys missing from .env and .env.local without leaking values", async (t) => {
+  const fixture = await createFixture(t);
+  await commitToDefaultBranch(fixture, {
+    ".gitignore": ".env\n.env.local\n",
+    ".env.example": "# Database\nDATABASE_URL=postgres://example-placeholder\nAPI_KEY=secret-example-val\nexport FEATURE_FLAG=true\n",
+  }, "add env example");
+  await git(fixture.control, "pull", "--quiet", "--ff-only");
+  await writeFile(path.join(fixture.control, ".env"), "DATABASE_URL=postgres://real-secret-value\n");
+
+  const partial = await lifecycle(fixture, fixture.control, "prepare", { slug: "env parity partial" });
+  assert.equal(partial.json.envWarnings.length, 1);
+  assert.match(partial.json.envWarnings[0], /API_KEY/);
+  assert.match(partial.json.envWarnings[0], /FEATURE_FLAG/);
+  assert.doesNotMatch(partial.json.envWarnings[0], /DATABASE_URL/);
+  assert.doesNotMatch(partial.json.envWarnings[0], /real-secret-value|secret-example-val|example-placeholder/);
+
+  // Adding the remaining keys in .env.local satisfies parity and yields an empty envWarnings array.
+  await writeFile(path.join(fixture.control, ".env.local"), "API_KEY=actual-api-secret\nFEATURE_FLAG=1\n");
+  const complete = await lifecycle(fixture, fixture.control, "prepare", { slug: "env parity complete" });
+  assert.deepEqual(complete.json.envWarnings, []);
+
+  // Without .env.example, envWarnings is empty.
+  await commitToDefaultBranch(fixture, { ".env.example": null }, "remove env example");
+  await git(fixture.control, "pull", "--quiet", "--ff-only");
+  const absent = await lifecycle(fixture, fixture.control, "prepare", { slug: "env parity none" });
+  assert.deepEqual(absent.json.envWarnings, []);
+});
+
+// Break: stray Playwright dump files pile up in worktreeRoot, get deleted during
+// dry-run, or cleanup deletes fresh or unrelated files.
+test("cleanup sweeps stale top-level Playwright dump files under worktreeRoot and preserves fresh or unrelated files", async (t) => {
+  const fixture = await createFixture(t);
+  await mkdir(fixture.worktrees, { recursive: true });
+  const oldTime = new Date(Date.now() - 3 * 86_400_000);
+  const freshTime = new Date(Date.now() - 12 * 3_600_000);
+
+  const staleFiles = [
+    path.join(fixture.worktrees, "page-2026-04-01T10-00-00.yml"),
+    path.join(fixture.worktrees, "page-2026-04-01T10-00-00.png"),
+    path.join(fixture.worktrees, "console-2026-04-01T10-00-00.log"),
+  ];
+  const keptFiles = [
+    path.join(fixture.worktrees, "page-2026-12-28T10-00-00.png"),
+    path.join(fixture.worktrees, "unrelated.log"),
+  ];
+  for (const file of staleFiles) {
+    await writeFile(file, "stale\n");
+    await utimes(file, oldTime, oldTime);
+  }
+  await writeFile(keptFiles[0], "fresh\n");
+  await utimes(keptFiles[0], freshTime, freshTime);
+  await writeFile(keptFiles[1], "keep\n");
+  await utimes(keptFiles[1], oldTime, oldTime);
+
+  const dry = await lifecycle(fixture, fixture.control, "cleanup");
+  assert.equal(dry.json.looseMedia.count, 3);
+  assert.equal(dry.json.looseMedia.removed, 0);
+  assert.deepEqual(dry.json.looseMedia.paths, [...staleFiles].sort());
+  for (const file of staleFiles) assert.equal(await pathExists(file), true, "dry-run deletes nothing");
+
+  const swept = await lifecycle(fixture, fixture.control, "cleanup", { "dry-run": "false" });
+  assert.equal(swept.json.looseMedia.count, 3);
+  assert.equal(swept.json.looseMedia.removed, 3);
+  assert.deepEqual(swept.json.looseMedia.paths, [...staleFiles].sort());
+  for (const file of staleFiles) assert.equal(await pathExists(file), false, `${file} was removed`);
+  for (const file of keptFiles) assert.equal(await pathExists(file), true, `${file} was preserved`);
+});
+
+// Break: an oversized tour image fails to auto-compress, mutates the original
+// file in evidenceDir, or an incompressible oversized tour silently bypasses MAX_TOUR_BYTES.
+test("publish-tour auto-compresses oversized images without modifying evidenceDir and still refuses incompressible oversized tours", async (t) => {
+  const { prepared, run: runIbni, writeTour } = await openPullRequest(t, "tour compress");
+  const { evidenceDir } = prepared.json;
+
+  // An incompressible bogus 3 MB file still hits the size limit error.
+  await writeFile(path.join(evidenceDir, "bogus.png"), Buffer.alloc(3 * 1024 * 1024, 65));
+  await writeTour(tourWith({ screens: [{ caption: "Too big", after: { image: "bogus.png", alt: "Too big" } }] }));
+  assert.match((await runIbni("publish-tour", { "dry-run": "true" }, [2])).stderr, /GitHub stops loading artifacts/);
+
+  // A real high-resolution noisy PNG (> 2.4 MB so base64 exceeds 3 MB) shrinks via ffmpeg when available.
+  const hasFfmpeg = (await run("ffmpeg", ["-version"], { cwd: evidenceDir, allowedExitCodes: [0, 1] }).catch(() => ({ code: 1 }))).code === 0;
+  if (hasFfmpeg) {
+    const bigPng = path.join(evidenceDir, "big.png");
+    await run("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "rgbtestsrc=size=2200x1600,noise=alls=80:allf=t", "-frames:v", "1", "-compression_level", "0", bigPng], { cwd: evidenceDir });
+    const original = await readFile(bigPng);
+    assert.ok(original.length > 2.4 * 1024 * 1024, `generated PNG is large enough to exceed 3 MB in base64 (got ${original.length} bytes)`);
+    await writeTour(tourWith({ screens: [{ caption: "Shrunk", after: { image: "big.png", alt: "Big shot" } }] }));
+    const dry = await runIbni("publish-tour", { "dry-run": "true" });
+    assert.ok(dry.json.bytes <= 3 * 1024 * 1024);
+    const html = await readFile(dry.json.previewPath, "utf8");
+    assert.match(html, /<img src="data:image\/(webp|jpeg);base64,/);
+    assert.deepEqual(await readFile(bigPng), original, "original file in evidenceDir is untouched");
+  }
 });

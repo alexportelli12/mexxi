@@ -10,7 +10,7 @@ sources:
   - skills/rendered-qa/SKILL.md
   - scripts/lib/browser.mjs
   - scripts/ibni/lib/scope.mjs
-reviewed: 2026-12-23
+reviewed: 2026-12-28
 ---
 
 # Getting started
@@ -19,7 +19,7 @@ Setting up mexxi takes two pastes into the agent you already use: one installs m
 
 ## What you need, and what each one is for
 
-mexxi runs inside the coding agent you already use, so it needs one of Claude Code, Codex or OpenCode, with its own subscription or API key. mexxi adds no cost of its own. The pasted install prompt below checks the rest for you. To set up by hand, install these first:
+mexxi runs inside the coding agent you already use, so it needs Claude Code, Codex, OpenCode or Antigravity, with its own subscription or API key. mexxi adds no cost of its own. The pasted install prompt below checks the rest for you. To set up by hand, install these first:
 
 - **Node.js 22.13 or newer**, which runs mexxi's installer and its tools.
 - **[Git](https://git-scm.com/)**, which gives each task its own copy of the repository.
@@ -35,7 +35,7 @@ Four more are optional or host-specific:
 
 ## Set up by pasting a prompt
 
-Paste this into Claude Code, Codex or OpenCode. The agent follows mexxi's setup instructions, the `ibda` skill: it checks the prerequisites, asks only what it cannot detect, and shows what it will change before it changes anything. The prompt has your agent follow the instructions in that file, so read it first if you want to know exactly what it will do, or [set up by hand](#set-up-by-hand).
+Paste this into Claude Code, Codex, OpenCode or Antigravity. The agent follows mexxi's setup instructions, the `ibda` skill: it checks the prerequisites, asks only what it cannot detect, and shows what it will change before it changes anything. The prompt has your agent follow the instructions in that file, so read it first if you want to know exactly what it will do, or [set up by hand](#set-up-by-hand).
 
 **Install mexxi**
 
@@ -71,7 +71,7 @@ Everything you might want different lives in one file: `~/.config/mexxi/config.j
 
 ### What the installer does
 
-Claude Code, Codex and OpenCode each expect their commands, agents, skills and hooks in their own folders and formats. The installer lets one set of files serve all three, so a change to the workflow reaches every agent, and updates arrive with a `git pull`.
+Claude Code, Codex, OpenCode and Antigravity each expect their commands, agents, skills and hooks in their own folders and formats. The installer lets one set of files serve all four, so a change to the workflow reaches every agent, and updates arrive with a `git pull`.
 
 It renders the host files from `config.json` into `~/.local/share/mexxi/generated/`, then links them and the shared files into each host's home. [Configuration](configuration/index.md) lists every link. It never overwrites existing configuration: on a conflict it stops and lists the paths. It also:
 
@@ -112,6 +112,6 @@ From the repository's default branch, type this in your agent's chat to ask [`/w
 /wettaq show the last sync time on the settings page
 ```
 
-The agent works on its own, makes the choices a later pull request could undo, and lists them for you. It stops to ask only about a change that is hard to undo, or what the product should do. It hands the pull request over once CI passes. On GitHub it also attaches a [visual tour](glossary.md#visual-tour) of the change; [turn on the preview](reviewing-a-pull-request.md#the-visual-tour) once to see it. To follow your Claude Code sessions and answer them from your phone instead, set up [ħares](hares.md). [How a run works](how-a-run-works.md) walks through what happens next, and [Reviewing a mexxi pull request](reviewing-a-pull-request.md) covers what you check when the pull request arrives.
+The agent works on its own, makes the choices a later pull request could undo, and lists them for you. It stops to ask only about a change that is hard to undo, or what the product should do. It hands the pull request over once CI passes. On GitHub it also attaches a [visual tour](glossary.md#visual-tour) of the change; [turn on the preview](reviewing-a-pull-request.md#the-visual-tour) once to see it. [How a run works](how-a-run-works.md) walks through what happens next, and [Reviewing a mexxi pull request](reviewing-a-pull-request.md) covers what you check when the pull request arrives.
 
-You rarely run `ibni` yourself. Each task's worktree is kept after its pull request opens, for follow-up changes. A kept worktree and its record are called a [workspace](glossary.md#workspace). Once the pull request merges, the next task you start removes it; one that closed without merging, or never opened a pull request, goes after two idle weeks. An agent working outside `/wettaq` uses `ibni` too when it opens a pull request from your default branch, so its worktree is kept and removed the same way. A review worktree, which `ibni review` makes for [`/irrevedi`](../commands/irrevedi.md), goes once its pull request merges or closes. `ibni list` shows the kept workspaces, and `ibni cleanup` shows what it would remove. The [CLI reference](cli/index.md) lists the few subcommands you might run, and why each exists.
+You rarely run `ibni` yourself. Each task's worktree is kept after its pull request opens, for follow-up changes. A kept worktree and its record are called a [workspace](glossary.md#workspace). Once the pull request merges, the next task you start removes it; one that closed without merging, or never opened a pull request, goes after two idle weeks. An agent working outside `/wettaq` uses `ibni` too when it opens a pull request from your default branch, so its worktree is kept and removed the same way. `ibni list` shows the kept workspaces, and `ibni cleanup` shows what it would remove. The [CLI reference](cli/index.md) lists the few subcommands you might run, and why each exists.

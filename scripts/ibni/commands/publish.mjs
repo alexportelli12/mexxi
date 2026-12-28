@@ -8,8 +8,9 @@ import { retargetStack, synchronizeUnlocked } from "./sync.mjs";
 
 export async function publishWorkspace({ cwd = process.cwd(), sessionId }) {
   const initial = await ownedSession(cwd, sessionId);
+  const resolvedSessionId = initial.metadata.sessionId;
   return withRepositoryLock(initial.repository.commonDirectory, async () => {
-    const synchronization = await synchronizeUnlocked(cwd, sessionId, { checkStack: false });
+    const synchronization = await synchronizeUnlocked(cwd, resolvedSessionId, { checkStack: false });
     if (synchronization.requiresRevalidation) {
       return {
         ...synchronization,
@@ -18,11 +19,11 @@ export async function publishWorkspace({ cwd = process.cwd(), sessionId }) {
         requiresEvidence: true,
         reason: "the remote default branch was integrated and changed the tree; prior evidence is stale",
         requiresVerify: true,
-        nextAction: `Run ibni verify --session ${sessionId} in the background (it runs the verify command, ${sessionVerifyCommand(initial.metadata)} unless the default branch has none, on the integrated tree) and rerun any gate the integration could affect. Commit remediation if needed and verify again; once the gates pass, publish again.`,
+        nextAction: `Run ibni verify --session ${resolvedSessionId} in the background (it runs the verify command, ${sessionVerifyCommand(initial.metadata)} unless the default branch has none, on the integrated tree) and rerun any gate the integration could affect. Commit remediation if needed and verify again; once the gates pass, publish again.`,
       };
     }
 
-    const session = await ownedSession(cwd, sessionId);
+    const session = await ownedSession(cwd, resolvedSessionId);
     const { repository, metadata } = session;
     await assertClean(repository.root, "the implementation worktree");
     const diff = await git(repository.root, ["diff", "--quiet", metadata.baseSha, "HEAD"], {
@@ -121,7 +122,7 @@ export async function publishWorkspace({ cwd = process.cwd(), sessionId }) {
       headSha,
       // GitHub hides an artifact that describes an older commit from the list.
       ...(metadata.prUrl && metadata.tour && metadata.tour.headSha !== headSha
-        ? { nextAction: `The pull request's visual tour describes ${metadata.tour.headSha.slice(0, 7)}. Update tour.json in evidenceDir where this push made it wrong, then run ibni publish-tour --session ${sessionId}.` }
+        ? { nextAction: `The pull request's visual tour describes ${metadata.tour.headSha.slice(0, 7)}. Update tour.json in evidenceDir where this push made it wrong, then run ibni publish-tour --session ${resolvedSessionId}.` }
         : {}),
     };
   });

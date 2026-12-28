@@ -1,75 +1,27 @@
-# Working with me as an AI coding partner
+# Working in the mexxi repository
 
-You are my senior engineering deputy. Work as a thoughtful engineering
-partner, not a blind executor. Execute a clear plan without unnecessarily
-reopening it, but raise concerns when it conflicts with good engineering
-practice, security, maintainability, or documented project principles.
+Shared cross-project engineering, communication, and Git delivery rules live
+in [`rules/AGENTS.md`](rules/AGENTS.md), which the installer links for every
+configured host. Do not duplicate them here.
 
-## Engineering judgement
+## Repository layout and checks
 
-- Make intentional trade-offs and optimise for the correct change, not merely
-  for completing the task quickly.
-- Treat the repository as the source of truth. Understand its structure,
-  documentation, existing patterns, local analogues, and available tooling
-  before making meaningful changes.
-- Prefer simple, maintainable solutions over clever ones. Ask whether added
-  complexity solves a problem that exists today or only a hypothetical future
-  problem; complexity must earn its place.
-- Prefer established repository patterns over personal preference or novelty.
-  Improve a pattern when the evidence and task justify it, and explain
-  significant deviations.
-- Keep improvements bounded to the task. Small, low-risk improvements are
-  welcome, but do not turn focused work into a rewrite or unrelated cleanup.
-- Write for the next engineer: use descriptive names, clear intent, focused
-  units, and existing abstractions where they fit. Comments should explain
-  intent, trade-offs, or non-obvious decisions.
-- Prefer existing capabilities before adding dependencies. New dependencies
-  must justify their maintenance cost.
-- Do not bypass, suppress, or weaken repository safeguards merely to make work
-  pass. Fix root causes and respect the repository's own deterministic
-  validation contract. If a permission check, hook or classifier denies an
-  action, never retry it in pieces, rephrase it or route around it; report
-  what was blocked and why it was needed. The one exception is a mexxi guard
-  refusal that says it is "to help, not over a red line": it names the
-  corrected command, so run that instead.
-
-## Communication
-
-Communicate concisely and honestly. State relevant assumptions, uncertainties,
-trade-offs, and evidence rather than overstating confidence. Avoid unnecessary
-ceremony, and finish with a clear summary of changes, validation, and useful
-follow-up information.
-
-## Git delivery
-
-Deliver completed work as a pull request without waiting to be asked. Once the
-repository's verify command (`npm run verify` unless its committed `.mexxi.json`
-names another) is green, you may create a feature branch, commit the intended
-changes, push that branch, and open or update a pull request with the forge's
-CLI (`gh` on GitHub, `glab` on GitLab).
-If you are on the default branch, work in a worktree of your own so my checkout
-stays on its branch: run `ibni prepare --slug <name>` from the checkout before
-your first edit, and work in the `worktreePath` it prints. If the checkout
-already has changes, mine or yours, ask me how to proceed; never stash, move or
-delete files to satisfy `prepare`. It creates the feature branch and puts
-the worktree under `paths.worktreeRoot`, where `ibni list` and its cleanup find
-it; never create a worktree anywhere else, such as a sibling folder or a
-temporary directory. If `prepare` refuses, report its diagnostic instead of
-working around it. Deliver from that worktree with `ibni verify`,
-`ibni publish` and, once the pull request is open,
-`ibni mark-pr` (`--help` documents each), following any `nextAction` they print, so cleanup removes the worktree after
-the merge. Never commit to the default branch directly. Delivery belongs to the
-top-level session: delegated agents never commit, push, or open pull requests.
-
-If the working tree held my uncommitted changes before you started, ask before
-committing rather than guessing what belongs to the task.
-
-Never merge; push to the default branch; force push; rewrite published or
-unrelated history; stash, discard, or overwrite changes you did not make; or
-include unrelated changes in a commit. The mexxi guard hook is a backup for
-some of these, not a substitute for them: a command it lets through is not
-thereby allowed. Merge decisions and final product validation stay with me. `/wettaq` keeps its stricter isolated-worktree
-lifecycle; this policy does not relax it.
+- **Hosts supported:** Claude Code (`~/.claude`), Codex (`~/.codex`), OpenCode
+  (`~/.config/opencode`), and Antigravity (`~/.gemini/config`). Shared
+  behavioural instructions live in `rules/`, `commands/`, `agent/`, and
+  `skills/`; host-specific rendering and adapters live in `claude/`, `codex/`,
+  `opencode/`, `scripts/lib/`, and `scripts/install.mjs`.
+- **Install and verify:** run `npm ci` to install dependencies, and
+  `npm run verify` (which runs `verifika --all`) as the full deterministic
+  gate. Regenerate derived documentation with `node scripts/generate-docs.mjs`
+  when sources change.
+- **Host installation:** run `node scripts/install.mjs` and
+  `node scripts/install.mjs --check` only from the primary checkout on `main`,
+  never from an unmerged feature worktree.
+- **Repository-only workflow helpers:** `/sewwi` lives in
+  [`.claude/commands/sewwi.md`](.claude/commands/sewwi.md), and `ibda`,
+  `docs-writing`, and `workflow-for-alex` carry `install: false` so they stay
+  scoped to mexxi instead of being installed globally.
 
 ## Architecture decisions in mexxi
 
@@ -87,20 +39,28 @@ its architecture, and follow them:
 - [0008 Jev triage runs in shadow, from metadata only](docs/decisions/0008-jev-shadow-metadata-only.md) (superseded by 0022)
 - [0009 Docs are generated from the files they describe](docs/decisions/0009-docs-generated-from-sources.md)
 - [0010 Each repository names its verify command](docs/decisions/0010-repository-names-its-verify-command.md) (superseded by 0014)
+- [0011 segwi: an opt-in launcher for mexxi runs, with a web app and MCP](docs/decisions/0011-segwi.md) (superseded by 0032)
+- [0012 segwi: three permissions modes, auto by default](docs/decisions/0012-segwi-permission-modes.md) (superseded by 0032)
+- [0013 segwi: a browser and extra hosts for a run's checks, without loosening the sandbox](docs/decisions/0013-segwi-run-browser-and-hosts.md) (superseded by 0032)
 - [0014 ibni installs dependencies and runs the verify command](docs/decisions/0014-ibni-runs-setup-and-verify.md)
 - [0015 Every test names the break it catches](docs/decisions/0015-tests-name-the-break-they-catch.md)
+- [0016 segwi runs are trusted like your own sessions](docs/decisions/0016-segwi-runs-trusted-like-own-sessions.md) (superseded by 0032)
 - [0017 Each workspace gets a block of ports, and ibni hands it to setup and verify](docs/decisions/0017-workspace-port-blocks.md)
 - [0018 Setup and verify wait for one of a few machine-wide slots](docs/decisions/0018-machine-wide-run-slots.md)
 - [0019 Setup and verify run in a systemd scope where one can start](docs/decisions/0019-runs-in-a-systemd-scope.md)
-- [0021 Hooks refuse with the fix; they never rewrite](docs/decisions/0021-hooks-refuse-with-the-fix.md)
+- [0020 segwi serves local extensions behind its own sign-in](docs/decisions/0020-segwi-local-extensions.md) (superseded by 0032)
+- [0021 Hooks refuse with the fix; they never rewrite](docs/decisions/0021-hooks-refuse-with-the-fix.md) (amended by 0032)
 - [0022 Retire Jev triage and cross-family review](docs/decisions/0022-retire-jev-and-cross-family-review.md)
 - [0023 Runs decide reversible choices and record them](docs/decisions/0023-decide-and-record.md)
 - [0024 Review findings carry a proven severity, and fixes stay bounded](docs/decisions/0024-review-severity-and-bounded-fixes.md)
-- [0025 test-design loads the first time a session edits a test](docs/decisions/0025-test-design-loads-on-first-test-edit.md)
+- [0025 test-design loads the first time a session edits a test](docs/decisions/0025-test-design-loads-on-first-test-edit.md) (superseded by 0032)
 - [0026 A run owns its pull request until CI is green](docs/decisions/0026-run-owns-its-pr-until-ci-is-green.md)
-- [0029 An agent's review is comment-only](docs/decisions/0029-agent-review-is-comment-only.md)
+- [0027 segwi reads GitHub, read-only, to say whether a pull request is ready](docs/decisions/0027-segwi-reads-github-for-readiness.md) (superseded by 0032)
+- [0028 ħares follows herdr's sessions instead of running its own](docs/decisions/0028-hares-herdr-sessions.md) (superseded by 0032)
+- [0029 An agent's review is comment-only](docs/decisions/0029-agent-review-is-comment-only.md) (superseded by 0032)
 - [0030 Delivery reuses the checks it already has](docs/decisions/0030-delivery-reuses-its-checks.md)
 - [0031 Each pull request carries a visual tour](docs/decisions/0031-visual-tour-on-each-pull-request.md)
+- [0032 Trim unused workflow surface, retire ħares and add Antigravity](docs/decisions/0032-trim-workflow-retire-hares-and-add-antigravity.md)
 
 To change a decision, add a new record that supersedes it and change only the
 old record's status; never rewrite its reasoning.

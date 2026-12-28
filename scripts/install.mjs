@@ -6,12 +6,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { installPlaywrightMcp, npmInstall, registeredPlaywrightVersions, registrationCommands, registrationDrift } from "./lib/browser.mjs";
-import { applyMods, planMods } from "./lib/claude-mods.mjs";
 import { desiredSettings, planSettingsMerge, writeSettingsMerge } from "./lib/claude-settings.mjs";
 import { ConfigError, abbreviateHome, configPath, loadConfig, minimalConfig, resolveConfig, withoutRetiredKeys } from "./lib/config.mjs";
-import { codexHooks, planCodexHooks, writeCodexHooks } from "./lib/host-hooks.mjs";
-import { codexCommandSkill, renderDrift, renderHostFiles, writeRendered } from "./lib/render.mjs";
-import { applyUnits, commandLine, haresLink, legacySegwiLink, noSystemctl, planUnits, retiredHaresLink, serviceSearchPath, userSystemctl } from "./lib/hares-install.mjs";
+import { antigravityHooks, codexHooks, planAntigravityHooks, planCodexHooks, writeAntigravityHooks, writeCodexHooks } from "./lib/host-hooks.mjs";
+import { agentRoles, antigravityCommandSkill, codexCommandSkill, globalInstructionsFile, renderDrift, renderHostFiles, writeRendered } from "./lib/render.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const postMergeHook = `#!/bin/sh
@@ -42,12 +40,32 @@ function hookDirectory() {
   if (custom) throw new Error("custom core.hooksPath is configured; integrate the post-merge hook deliberately");
   return path.join(git(["rev-parse", "--path-format=absolute", "--git-common-dir"]), "hooks");
 }
+
 export function generatedDirectory(home = os.homedir()) {
   return path.join(home, ".local/share/mexxi/generated");
 }
 
 function within(target, base) {
   return target === base || target.startsWith(`${base}${path.sep}`);
+}
+
+// Skills that carry `install: false` under `metadata:` in SKILL.md frontmatter
+// stay repository-local (e.g. ibda, docs-writing, workflow-for-alex) and are
+// not linked globally into any host.
+export function isInstallableSkill(text) {
+  const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1];
+  if (!frontmatter) return true;
+  let inMetadata = false;
+  for (const line of frontmatter.split(/\r?\n/)) {
+    if (/^metadata:\s*$/.test(line)) {
+      inMetadata = true;
+      continue;
+    }
+    if (!inMetadata) continue;
+    if (/^[A-Za-z0-9_-]+:/.test(line)) inMetadata = false;
+    else if (/^\s+install:\s*false\s*(?:#.*)?$/.test(line)) return false;
+  }
+  return true;
 }
 
 // Each entry is [destination, source, host]; "shared" entries install whatever
@@ -58,40 +76,49 @@ export async function links({
   claude = path.join(home, ".claude"),
   codex = path.join(home, ".codex"),
   codexSkills = path.join(home, ".agents/skills"),
+  antigravity = path.join(home, ".gemini/config"),
   bin = path.join(home, ".local/bin"),
   checkout = root,
   generated = generatedDirectory(home),
-  hosts = { opencode: true, claude: true, codex: true },
-  hares = false,
+  hosts = { opencode: true, claude: true, codex: true, antigravity: true },
 } = {}) {
+  const instructions = await globalInstructionsFile(checkout);
   const entries = [
     [path.join(opencode, "opencode.json"), path.join(generated, "opencode/opencode.json"), "opencode"],
-    [path.join(opencode, "AGENTS.md"), path.join(checkout, "AGENTS.md"), "opencode"],
+    [path.join(opencode, "AGENTS.md"), instructions, "opencode"],
     [path.join(opencode, "commands"), path.join(checkout, "commands"), "opencode"],
-    [path.join(opencode, "skills"), path.join(checkout, "skills"), "opencode"],
     [path.join(opencode, "agent"), path.join(checkout, "agent"), "opencode"],
     [path.join(claude, "CLAUDE.md"), path.join(generated, "claude/CLAUDE.md"), "claude"],
     [path.join(claude, "commands"), path.join(checkout, "commands"), "claude"],
-    [path.join(codex, "AGENTS.md"), path.join(checkout, "AGENTS.md"), "codex"],
+    [path.join(codex, "AGENTS.md"), instructions, "codex"],
+    [path.join(antigravity, "AGENTS.md"), instructions, "antigravity"],
   ];
   const skillNames = (await readdir(path.join(checkout, "skills"), { withFileTypes: true }))
     .filter((entry) => entry.isDirectory() && entry.name !== "synced")
-    .map((entry) => entry.name);
+    .map((entry) => entry.name)
+    .sort();
   for (const name of skillNames) {
+    let text;
     try {
-      await access(path.join(checkout, "skills", name, "SKILL.md"));
+      text = await readFile(path.join(checkout, "skills", name, "SKILL.md"), "utf8");
     } catch (error) {
       if (error.code === "ENOENT") continue;
       throw error;
     }
-    entries.push([path.join(claude, "skills", name), path.join(checkout, "skills", name), "claude"]);
-    entries.push([path.join(codexSkills, name), path.join(checkout, "skills", name), "codex"]);
+    if (!isInstallableSkill(text)) continue;
+    const source = path.join(checkout, "skills", name);
+    entries.push([path.join(opencode, "skills", name), source, "opencode"]);
+    entries.push([path.join(claude, "skills", name), source, "claude"]);
+    entries.push([path.join(codexSkills, name), source, "codex"]);
+    entries.push([path.join(antigravity, "skills", name), source, "antigravity"]);
   }
   // Verifika's agent skill ships with the pinned npm package, so hosts track
   // the installed CLI version instead of a copy maintained here.
   const verifikaSkill = path.join(checkout, "node_modules/verifika/skills/verifika");
+  entries.push([path.join(opencode, "skills", "verifika"), verifikaSkill, "opencode"]);
   entries.push([path.join(claude, "skills", "verifika"), verifikaSkill, "claude"]);
   entries.push([path.join(codexSkills, "verifika"), verifikaSkill, "codex"]);
+  entries.push([path.join(antigravity, "skills", "verifika"), verifikaSkill, "antigravity"]);
   for (const name of Object.keys(JSON.parse(await readFile(path.join(checkout, "claude/agents.json"), "utf8")))) {
     entries.push([path.join(claude, "agents", `${name}.md`), path.join(generated, "claude/agents", `${name}.md`), "claude"]);
   }
@@ -101,14 +128,18 @@ export async function links({
     const source = path.join(checkout, "scripts", process.platform === "win32" ? `${executable}.cmd` : executable);
     entries.push([path.join(bin, path.basename(source)), source, "shared"]);
   }
-  // hares is opt-in: the link exists only while config.json turns it on.
-  if (hares) entries.push(haresLink({ bin, checkout }));
-  for (const name of Object.keys(JSON.parse(await readFile(path.join(checkout, "codex/agents.json"), "utf8")))) {
+  const codexAgents = Object.keys(JSON.parse(await readFile(path.join(checkout, "codex/agents.json"), "utf8")));
+  for (const name of codexAgents) {
     entries.push([path.join(codex, "agents", `${name}.toml`), path.join(generated, "codex/agents", `${name}.toml`), "codex"]);
+    if (name in agentRoles) {
+      entries.push([path.join(antigravity, "skills", name), path.join(generated, "antigravity/skills", name), "antigravity"]);
+    }
   }
-  for (const file of (await readdir(path.join(checkout, "commands"))).filter((name) => name.endsWith(".md"))) {
-    const name = codexCommandSkill(file);
-    entries.push([path.join(codexSkills, name), path.join(generated, "codex/skills", name), "codex"]);
+  for (const file of (await readdir(path.join(checkout, "commands"))).filter((name) => name.endsWith(".md")).sort()) {
+    const codexName = codexCommandSkill(file);
+    entries.push([path.join(codexSkills, codexName), path.join(generated, "codex/skills", codexName), "codex"]);
+    const antigravityName = antigravityCommandSkill(file);
+    entries.push([path.join(antigravity, "skills", antigravityName), path.join(generated, "antigravity/skills", antigravityName), "antigravity"]);
   }
   return entries.filter(([, , host]) => host === "shared" || hosts[host]);
 }
@@ -120,14 +151,16 @@ export async function links({
 // any of them the new installation does not recreate is retired.
 export async function staleLinks({
   home = os.homedir(),
+  opencode = path.join(home, ".config/opencode"),
   claude = path.join(home, ".claude"),
   codex = path.join(home, ".codex"),
   codexSkills = path.join(home, ".agents/skills"),
+  antigravity = path.join(home, ".gemini/config"),
   bin = path.join(home, ".local/bin"),
   checkout = root,
   generated = generatedDirectory(home),
   migrateFrom = null,
-  expected = new Set(),
+  expected = null,
   rendered = null,
 } = {}) {
   const owned = [path.resolve(checkout), path.resolve(generated)];
@@ -139,24 +172,63 @@ export async function staleLinks({
     return [...rendered.keys()].some((name) => name === relative || name.startsWith(`${relative}/`));
   };
   const stale = [];
-  // ~/.local/bin is shared with the user's own tools, so only the retired
-  // verify-runner is considered there: the link we created, or on Windows the
-  // wrapper we generated, while its content is exactly what we wrote.
+  // ~/.local/bin is shared with the user's own tools, so only links we
+  // previously installed for retired CLIs (verify-runner, hares, segwi) are
+  // considered there: the symlink pointing into this checkout, or on Windows
+  // the wrapper we generated while its content is exactly what we wrote.
   for (const installed of [checkout, migrateFrom].filter(Boolean)) {
-    const retiredLink = path.join(bin, "verify-runner");
-    try {
-      if (path.resolve(bin, await readlink(retiredLink)) === path.join(installed, "scripts", "verify-runner")) stale.push(retiredLink);
-    } catch (error) {
-      if (!["ENOENT", "EINVAL", "UNKNOWN"].includes(error.code)) throw error;
+    for (const [name, relative] of [
+      ["verify-runner", "scripts/verify-runner"],
+      ["hares", "scripts/hares/server.mjs"],
+      ["segwi", "scripts/segwi/server.mjs"],
+    ]) {
+      const retiredLink = path.join(bin, name);
+      if (stale.includes(retiredLink)) continue;
+      try {
+        if (path.resolve(bin, await readlink(retiredLink)) === path.join(installed, relative)) stale.push(retiredLink);
+      } catch (error) {
+        if (!["ENOENT", "EINVAL", "UNKNOWN"].includes(error.code)) throw error;
+      }
     }
-    const retiredWrapper = path.join(bin, "verify-runner.cmd");
-    try {
-      if (await readFile(retiredWrapper, "utf8") === windowsWrapper(path.join(installed, "scripts", "verify.mjs"))) stale.push(retiredWrapper);
-    } catch (error) {
-      if (error.code !== "ENOENT" && error.code !== "EISDIR") throw error;
+    for (const [name, relative] of [
+      ["verify-runner.cmd", "scripts/verify.mjs"],
+      ["hares.cmd", "scripts/hares/server.mjs"],
+      ["segwi.cmd", "scripts/segwi/server.mjs"],
+    ]) {
+      const retiredWrapper = path.join(bin, name);
+      if (stale.includes(retiredWrapper)) continue;
+      try {
+        if (await readFile(retiredWrapper, "utf8") === windowsWrapper(path.join(installed, relative))) stale.push(retiredWrapper);
+      } catch (error) {
+        if (error.code !== "ENOENT" && error.code !== "EISDIR") throw error;
+      }
     }
   }
-  for (const directory of [path.join(claude, "agents"), path.join(claude, "skills"), path.join(codex, "agents"), codexSkills]) {
+  // Earlier installs linked ~/.config/opencode/skills to <checkout>/skills as
+  // one directory; OpenCode now links individual installable skills like the
+  // other hosts, so retire that old directory link when it still points here.
+  const opencodeSkills = path.join(opencode, "skills");
+  let retiredOpencodeSkillsDir = false;
+  try {
+    if ((await lstat(opencodeSkills)).isSymbolicLink()) {
+      const target = path.resolve(opencode, await readlink(opencodeSkills));
+      if ([checkout, migrateFrom].filter(Boolean).some((installed) => target === path.join(path.resolve(installed), "skills"))) {
+        stale.push(opencodeSkills);
+        retiredOpencodeSkillsDir = true;
+      }
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  const directories = [
+    ...(retiredOpencodeSkillsDir ? [] : [opencodeSkills]),
+    path.join(claude, "agents"),
+    path.join(claude, "skills"),
+    path.join(codex, "agents"),
+    codexSkills,
+    path.join(antigravity, "skills"),
+  ];
+  for (const directory of directories) {
     let names;
     try {
       names = await readdir(directory);
@@ -169,10 +241,14 @@ export async function staleLinks({
       if (!(await lstat(link)).isSymbolicLink()) continue;
       const target = path.resolve(directory, await readlink(link));
       if (migrateFrom && within(target, path.resolve(migrateFrom))) {
-        if (!expected.has(link)) stale.push(link);
+        if (!expected?.has(link)) stale.push(link);
         continue;
       }
       if (!owned.some((base) => target.startsWith(`${base}${path.sep}`))) continue;
+      if (expected && !expected.has(link)) {
+        stale.push(link);
+        continue;
+      }
       if (rendered && target.startsWith(`${generatedBase}${path.sep}`)) {
         if (!stillRendered(target)) stale.push(link);
         continue;
@@ -254,11 +330,12 @@ export async function install(options = {}) {
   const checkout = path.resolve(options.checkout ?? root);
   const configFile = options.configFile ?? path.join(home, ".config/mexxi/config.json");
   const generated = options.generated ?? generatedDirectory(home);
+  const antigravity = options.antigravity ?? path.join(home, ".gemini/config");
   const migrateFrom = options.migrateFrom ? path.resolve(options.migrateFrom) : null;
   if (migrateFrom && within(checkout, migrateFrom)) throw new Error("--migrate-from must name the old checkout, not this one");
   const { config, exists, write: configToWrite, retired: retiredConfig } = await installationConfig({ home, checkout, configFile, configSource: options.configSource });
   const rendered = await renderHostFiles({ checkout, config, home });
-  const linkOptions = { ...options, home, checkout, generated, hosts: config.hosts, hares: config.hares.enabled };
+  const linkOptions = { ...options, home, checkout, generated, antigravity, hosts: config.hosts };
   const entries = await links(linkOptions);
   const stale = await staleLinks({ ...linkOptions, migrateFrom, rendered, expected: new Set(entries.map(([destination]) => destination)) });
   // A host switched off in config.json keeps none of its links: each one it
@@ -267,23 +344,13 @@ export async function install(options = {}) {
   for (const [destination, source, host] of await links({ ...linkOptions, hosts: hostsOff })) {
     if (host === "shared" || stale.includes(destination)) continue;
     try {
-      if (path.resolve(path.dirname(destination), await readlink(destination)) === source) stale.push(destination);
+      const target = path.resolve(path.dirname(destination), await readlink(destination));
+      const retiredSelfTarget = source === path.join(checkout, "rules/AGENTS.md") && target === path.join(checkout, "AGENTS.md");
+      if (target === source || retiredSelfTarget) stale.push(destination);
     } catch (error) {
       if (!["ENOENT", "EINVAL", "UNKNOWN"].includes(error.code)) throw error;
     }
   }
-  // With hares off, a `hares` link that still points into this checkout is ours to retire.
-  if (!config.hares.enabled) {
-    const retired = await retiredHaresLink({
-      bin: options.bin ?? path.join(home, ".local/bin"), checkouts: [checkout, migrateFrom].filter(Boolean), wrapper: windowsWrapper,
-    });
-    if (retired && !stale.includes(retired)) stale.push(retired);
-  }
-  // hares was installed as `segwi`; that link is one the installer recorded, so it goes whether or not hares is on.
-  const retiredSegwi = await retiredHaresLink({
-    bin: options.bin ?? path.join(home, ".local/bin"), checkouts: [checkout, migrateFrom].filter(Boolean), wrapper: windowsWrapper, linkFor: legacySegwiLink,
-  });
-  if (retiredSegwi && !stale.includes(retiredSegwi)) stale.push(retiredSegwi);
   const pending = [];
   const relinks = [];
   const conflicts = [];
@@ -301,6 +368,13 @@ export async function install(options = {}) {
         throw error;
       });
     }
+    // A destination under a directory symlink we are about to retire (such as
+    // the old ~/.config/opencode/skills -> <checkout>/skills) will be freshly
+    // created once that symlink is unlinked; do not lstat through it.
+    if (stale.some((removed) => destination !== removed && within(destination, removed))) {
+      pending.push([destination, source]);
+      continue;
+    }
     const previous = migrateFrom ? path.join(migrateFrom, path.relative(checkout, source)) : null;
     try {
       const info = await lstat(destination);
@@ -316,7 +390,10 @@ export async function install(options = {}) {
       } else {
         const target = path.resolve(path.dirname(destination), await readlink(destination));
         if (target === source) continue;
-        if (migrateFrom && within(target, migrateFrom)) relinks.push([destination, source]);
+        // Global instructions moved from root AGENTS.md to rules/AGENTS.md;
+        // a link still pointing to this checkout's old AGENTS.md is ours to update.
+        const retiredSelfTarget = source === path.join(checkout, "rules/AGENTS.md") && target === path.join(checkout, "AGENTS.md");
+        if (retiredSelfTarget || (migrateFrom && within(target, migrateFrom))) relinks.push([destination, source]);
         else conflicts.push(`${destination} (links to ${target})`);
       }
     } catch (error) {
@@ -346,8 +423,8 @@ export async function install(options = {}) {
     : await fileExists(settingsFiles.stateFile) ? { deny: [], env: {}, keys: {}, hooks: {} } : null;
   const settingsPlan = settingsDesired ? await planSettingsMerge({ ...settingsFiles, desired: settingsDesired }) : null;
   conflicts.push(...(settingsPlan?.conflicts ?? []));
-  // Codex's hooks.json is shared with the user and other tools (herdr), so
-  // only the guard and post-tool (loop breaker and test-design nudge) groups are merged in, by ownership.
+  // Codex's hooks.json is shared with the user and other tools, so only the
+  // guard and post-tool loop-breaker groups are merged in, by ownership.
   const codexHooksFiles = {
     hooksFile: path.join(options.codex ?? path.join(home, ".codex"), "hooks.json"),
     stateFile: path.join(home, ".local/share/mexxi/state/codex-hooks.json"),
@@ -356,25 +433,16 @@ export async function install(options = {}) {
     : await fileExists(codexHooksFiles.stateFile) ? {} : null;
   const codexHooksPlan = codexHooksDesired ? await planCodexHooks({ ...codexHooksFiles, desired: codexHooksDesired }) : null;
   conflicts.push(...(codexHooksPlan?.conflicts ?? []));
-  // hares's systemd user units are recorded in their own state file, so they
-  // go the way they came: only on Linux, only while both keys are on.
-  const nodePath = options.nodePath ?? process.execPath;
-  const haresUnits = await planUnits({
-    unitsDir: options.systemdUser ?? path.join(home, ".config/systemd/user"),
-    stateFile: path.join(home, ".local/share/mexxi/state/hares-units.json"),
-    wanted: config.hares.enabled && config.hares.service.systemdUserUnit && (options.platform ?? process.platform) === "linux",
-    checkout, nodePath,
-    searchPath: serviceSearchPath({
-      searchPath: options.searchPath ?? process.env.PATH, nodePath, bin: options.bin ?? path.join(home, ".local/bin"),
-      transient: [process.env.XDG_RUNTIME_DIR, process.env.GIT_EXEC_PATH],
-    }),
-  });
-  conflicts.push(...haresUnits.conflicts);
-  // The claude CLI runs with this home, so a test's throwaway home is the
-  // only one it can touch.
-  const claudeCli = { cli: options.claudeCli ?? "claude", env: { ...(options.env ?? process.env), HOME: home } };
-  // With Claude Code off, every mexxi mod is planned for removal, as its settings are.
-  const modsPlan = planMods({ checkout, mods: config.hosts.claude ? config.mods : [], claudeOn: config.hosts.claude, ...claudeCli });
+  // Antigravity's hooks.json holds top-level named hooks; mexxi owns only
+  // "mexxi-guard" and preserves every other named hook.
+  const antigravityHooksFiles = {
+    hooksFile: path.join(antigravity, "hooks.json"),
+    stateFile: path.join(home, ".local/share/mexxi/state/antigravity-hooks.json"),
+  };
+  const antigravityHooksDesired = config.hosts.antigravity ? antigravityHooks(config)
+    : await fileExists(antigravityHooksFiles.stateFile) ? {} : null;
+  const antigravityHooksPlan = antigravityHooksDesired ? await planAntigravityHooks({ ...antigravityHooksFiles, desired: antigravityHooksDesired }) : null;
+  conflicts.push(...(antigravityHooksPlan?.conflicts ?? []));
   // A dry run before the move asks whether the install that follows it would
   // stop. The old clone's own files are expected there, since moving it aside
   // is what clears them, so only the other conflicts count.
@@ -390,32 +458,28 @@ export async function install(options = {}) {
     }
     throw new Error(`existing configuration differs; no changes made:\n${blocking.join("\n")}${advice}`);
   }
-  const unitSummary = {
-    units: { write: haresUnits.write.map((unit) => unit.path), remove: haresUnits.remove.map((unit) => unit.path) },
-    commands: haresUnits.commands.map(commandLine),
-  };
-  const hasUnitWork = haresUnits.write.length > 0 || haresUnits.remove.length > 0;
-  if (options.dryRun) return { dryRun: true, conflicts: 0, checked: entries.length, ...(hasUnitWork && { hares: { ...unitSummary, systemctl: "dry-run" } }) };
+  if (options.dryRun) return { dryRun: true, conflicts: 0, checked: entries.length };
   const drift = await renderDrift(generated, rendered);
+  const antigravityMcp = options.antigravityMcp ?? path.join(antigravity, "mcp_config.json");
   if (options.check) {
     const incomplete = [
       ...(exists ? [] : [`${configFile} (missing)`]),
       ...drift,
       ...pending.map(([destination]) => destination),
-      ...relinks.map(([destination]) => `${destination} (points into the old checkout)`),
+      ...relinks.map(([destination]) => `${destination} (${migrateFrom ? "points into the old checkout" : "points to an outdated target"})`),
       ...stale.map((link) => `${link} (stale)`),
       ...(settingsPlan?.drift ?? []),
       ...(codexHooksPlan?.drift ?? []),
-      ...(modsPlan?.drift ?? []),
-      ...haresUnits.drift,
+      ...(antigravityHooksPlan?.drift ?? []),
       ...await registrationDrift({
-        browser: config.browser, hosts: config.hosts, home, hares: config.hares,
+        browser: config.browser, hosts: config.hosts, home,
         claudeJson: options.claudeJson ?? path.join(home, ".claude.json"),
         codexConfig: path.join(options.codex ?? path.join(home, ".codex"), "config.toml"),
+        antigravityMcp,
       }),
     ];
     if (incomplete.length) throw new Error(`setup incomplete:\n${incomplete.join("\n")}`);
-    return { created: 0, relinked: 0, removed: 0, rendered: 0, checked: entries.length, ...modsSummary(modsPlan) };
+    return { created: 0, relinked: 0, removed: 0, rendered: 0, checked: entries.length };
   }
   if (!exists) {
     await mkdir(path.dirname(configFile), { recursive: true });
@@ -424,10 +488,8 @@ export async function install(options = {}) {
   await writeRendered(generated, rendered);
   if (settingsPlan) await writeSettingsMerge(settingsFiles, settingsPlan);
   if (codexHooksPlan) await writeCodexHooks(codexHooksFiles, codexHooksPlan);
+  if (antigravityHooksPlan) await writeAntigravityHooks(antigravityHooksFiles, antigravityHooksPlan);
   for (const link of stale) await unlink(link);
-  // The shared home guard: only the real home talks to the real systemd.
-  const systemctl = options.systemctl ?? (home === os.homedir() ? userSystemctl : noSystemctl);
-  const unitOutcome = await applyUnits(haresUnits, { systemctl });
   // Relinks go first, in links() order, so in the pre-move layout
   // ~/.claude/CLAUDE.md is the first link moved:
   // docs/migrating-from-coding-agent-config.md tells
@@ -445,21 +507,8 @@ export async function install(options = {}) {
       await symlink(source, destination, process.platform === "win32" && !source.endsWith(".md") && !source.endsWith(".json") && !source.endsWith(".toml") ? "junction" : undefined);
     }
   }
-  // Mods go last, through a CLI that can fail on its own (offline, logged
-  // out). By then the links and settings already point at this clone, so a
-  // failure here is reported, not thrown: throwing would read as "nothing
-  // changed" and invite undoing a move that has happened. The mods stay in
-  // --check's drift until a rerun installs them.
-  let modsFailed;
-  if (modsPlan?.available) {
-    try {
-      applyMods(modsPlan, { checkout, ...claudeCli });
-    } catch (error) {
-      modsFailed = error.message;
-    }
-  }
-  // Like the mods: a failed npm install is reported, not thrown, and stays in
-  // --check's drift until a rerun installs it. Only the real home runs npm.
+  // A failed npm install is reported, not thrown, and stays in --check's drift
+  // until a rerun installs it. Only the real home runs npm.
   let playwrightMcp;
   if (Object.values(config.hosts).some(Boolean)) {
     const npm = options.npmInstall ?? (home === os.homedir() ? npmInstall : null);
@@ -471,14 +520,15 @@ export async function install(options = {}) {
           hosts: config.hosts,
           claudeJson: options.claudeJson ?? path.join(home, ".claude.json"),
           codexConfig: path.join(options.codex ?? path.join(home, ".codex"), "config.toml"),
+          antigravityMcp,
         }),
       }).catch((error) => ({ version: config.browser.playwrightMcpVersion, failed: error.message }))
       : { version: config.browser.playwrightMcpVersion, skipped: "not the real home" };
   }
-  const registration = Object.fromEntries(Object.entries(registrationCommands(config.browser, home, config.hares)).filter(([host]) => config.hosts[host]));
+  const registration = Object.fromEntries(Object.entries(registrationCommands(config.browser, home)).filter(([host]) => config.hosts[host]));
   return {
     created: pending.length, relinked: relinks.length, removed: stale.length, rendered: drift.length, checked: entries.length,
-    settings: settingsPlan?.drift.length ?? 0, ...(playwrightMcp && { playwrightMcp }), ...(hasUnitWork && { hares: { ...unitSummary, systemctl: unitOutcome.systemctl, failed: unitOutcome.failed } }), ...modsSummary(modsPlan), ...(modsFailed && { mods: "failed", modsFailed }), registration,
+    settings: settingsPlan?.drift.length ?? 0, ...(playwrightMcp && { playwrightMcp }), registration,
     // Codex skips a new or changed hook until it is trusted in /hooks.
     codexHooksChanged: Boolean(codexHooksPlan?.file),
     retiredConfig,
@@ -493,24 +543,6 @@ async function fileExists(file) {
     if (error.code === "ENOENT") return false;
     throw error;
   }
-}
-
-function modsSummary(plan) {
-  if (!plan) return {};
-  return { mods: plan.available ? plan.install.length + plan.uninstall.length + (plan.marketplace ? 1 : 0) : plan.skipped };
-}
-
-// What happened to hares's systemd units, in words. systemd being absent or
-// failing is a notice, never an error: the files are already as config.json asks.
-function reportHaresUnits({ units, commands, systemctl, failed = [] }) {
-  const lines = [
-    ...units.write.map((file) => `${systemctl === "dry-run" ? "Would write" : "Wrote"} ${file}`),
-    ...units.remove.map((file) => `${systemctl === "dry-run" ? "Would remove" : "Removed"} ${file}`),
-  ];
-  if (systemctl === "dry-run") lines.push(...commands.map((command) => `Would run: ${command}`));
-  if (systemctl === "missing") lines.push("systemctl was not found, so the units are in place but not started. Run these on a machine with systemd:", ...commands.map((command) => `  ${command}`));
-  if (systemctl === "failed") lines.push("systemctl did not accept every command; the units are in place. Run them yourself:", ...commands.map((command) => `  ${command}`), ...failed.map((line) => `  (${line})`));
-  process.stdout.write(`${lines.join("\n")}\n`);
 }
 
 function windowsWrapper(module) {
@@ -534,13 +566,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       codex: process.env.CODEX_HOME ? path.resolve(process.env.CODEX_HOME) : undefined,
       configFile: configPath(),
     });
-    const { registration = {}, codexHooksChanged, modsFailed, hares: haresUnits, retiredConfig = [], ...summary } = result;
+    const { registration = {}, codexHooksChanged, retiredConfig = [], ...summary } = result;
     process.stdout.write(`${JSON.stringify(summary)}\n`);
     if (retiredConfig.length) {
       process.stdout.write(`${configPath()} still sets keys mexxi no longer reads, so they were ignored; delete them: ${retiredConfig.join(", ")}\n`);
     }
     if (result.dryRun) process.stdout.write("Nothing would stop an install, and nothing was changed.\n");
-    if (haresUnits) reportHaresUnits(haresUnits);
     if (codexHooksChanged) {
       process.stdout.write("Codex hooks changed: start codex and trust the mexxi guard and post-tool hooks once in /hooks (Codex skips untrusted hooks).\n");
     }
@@ -548,11 +579,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     // `install --check` fails until each registered server matches them.
     if (Object.keys(registration).length) {
       process.stdout.write(`Register the Playwright MCP server on each host (not run by the installer):\n${Object.values(registration).map((line) => `  ${line}`).join("\n")}\n`);
-    }
-    if (modsFailed) {
-      process.stderr.write(`Everything else is installed and linked to this clone, but the Claude Code mods are not: ${modsFailed}\n`
-        + "Fix the cause and rerun the install; install --check reports the mods until then.\n");
-      process.exitCode = 1;
     }
   } catch (error) {
     process.stderr.write(`${error.message}\n`);

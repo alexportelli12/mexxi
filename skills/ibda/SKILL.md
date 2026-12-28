@@ -1,8 +1,9 @@
 ---
 name: ibda
-description: Install, set up, repair or upgrade mexxi, the coding-agent workflow in github.com/alexportelli12/mexxi, on this machine. Use when asked to install or set up mexxi, to fix a broken mexxi install, to upgrade or update it, or when a pasted prompt points at this file. Do not use to prepare a repository for mexxi (that is /lesti) or to change the workflow's own rules (that is /sewwi).
+description: Install, set up, repair or upgrade mexxi, the coding-agent workflow in github.com/alexportelli12/mexxi, on this machine. Use when asked to install or set up mexxi, to fix a broken mexxi install, to upgrade or update it, or when a pasted prompt points at this file. Do not use to prepare a repository for mexxi (that is /lesti) or to change the workflow's own rules (that is /sewwi in the mexxi repository).
 metadata:
-  why: "Installing one workflow into three different agents by hand is fiddly and easy to get wrong."
+  install: false
+  why: "Installing one workflow into four different agents by hand is fiddly and easy to get wrong."
   group: setup
 ---
 
@@ -22,10 +23,11 @@ Rules that hold throughout:
   clone and `~/.config/mexxi`, without asking first. Say what a command does
   before running it.
 - Never hand-edit a host's existing configuration (`~/.claude`, `~/.codex`,
-  `~/.config/opencode`). Only the installer changes it, in the ways "What the
-  installer changes" lists, and only after the user's explicit yes to that
-  list. It refuses on a conflict. When it reports one, show the user the paths,
-  explain what differs, and ask; do not delete, move or force anything.
+  `~/.config/opencode`, `~/.gemini/config`). Only the installer changes it, in
+  the ways "What the installer changes" lists, and only after the user's
+  explicit yes to that list. It refuses on a conflict. When it reports one,
+  show the user the paths, explain what differs, and ask; do not delete, move
+  or force anything.
 - Ask only what cannot be detected. Everything else takes the defaults in
   `config.schema.json`.
 - Never write an API key or token into any file.
@@ -43,8 +45,9 @@ Check each and report the results in one table before going on:
 | `ffmpeg` (optional) | `ffmpeg -version` | Only for turning rendered-QA recordings into GIFs; skip if unwanted |
 | `~/.local/bin` on `PATH` | `echo $PATH` | The installer links `ibni` there; offer to add it to the shell profile and wait for a yes |
 
-Also detect which hosts are installed: `claude`, `codex` and `opencode` on
-`PATH`. Stop and ask when a required tool is missing; do not continue past it.
+Also detect which hosts are installed: `claude`, `codex`, `opencode`, and
+Antigravity (`agy` on `PATH` or `~/.gemini/config/` present). Stop and ask when
+a required tool is missing; do not continue past it.
 
 ## 2. Find out whether this is a first install
 
@@ -68,11 +71,12 @@ you would pick:
 
 1. **Clone location.** Default `~/workspace/mexxi`. If a non-mexxi directory
    already exists there, ask for another path.
-2. **Hosts.** Offer the detected ones; each undetected host is set to `false`.
-3. **Models per role,** for each chosen host: the `reviewer` and `uiDesigner`
-   agents. OpenCode also has `general` and `explore`. "Host default" (`null`)
-   is a fine answer, and for OpenCode the schema defaults apply unless told
-   otherwise.
+2. **Hosts.** Offer the detected ones (`hosts.claude`, `hosts.codex`,
+   `hosts.opencode`, `hosts.antigravity`); each undetected host is set to
+   `false`.
+3. **Models per role,** for each chosen host: the `reviewer` agent (and for
+   OpenCode, `general` and `explore`). "Host default" (`null`) is a fine
+   answer, and for OpenCode the schema defaults apply unless told otherwise.
 
 ## What the installer changes
 
@@ -80,9 +84,9 @@ Show the user this list before the installer first runs, on a first install
 and on an upgrade alike:
 
 - **Links** for each chosen host into `~/.claude`, `~/.codex`,
-  `~/.agents/skills` and `~/.config/opencode` (instructions, commands, skills,
-  agents), and `ibni` into `~/.local/bin`. Rendered files go to
-  `~/.local/share/mexxi/generated`.
+  `~/.agents/skills`, `~/.config/opencode`, and `~/.gemini/config/`
+  (Antigravity global rules, skills, and commands/workflows), plus `ibni` into
+  `~/.local/bin`. Rendered files go to `~/.local/share/mexxi/generated`.
 - **Claude Code's `~/.claude/settings.json`,** merged rather than replaced;
   everything else in it stays the user's:
   - a `permissions.deny` rule, `Bash(<prefix>:*)`, for each `guard.deny`
@@ -92,19 +96,20 @@ and on an upgrade alike:
     minutes), the longest a foreground Bash command may run;
   - `cleanupPeriodDays: 90` from `retro.transcriptRetentionDays`. Claude Code
     then keeps session transcripts on disk for 90 days instead of deleting
-    them after its default 30, so a retro can read them. Transcripts hold
-    everything a session saw, so this is longer retention of that data;
-  - the guard hook as a `PreToolUse` group, and the post-tool hook (the loop
-    breaker, and a one-time reminder to load `test-design` when a session first
-    edits a test) as `PostToolUse` and `PostToolUseFailure` groups.
+    them after its default 30. Transcripts hold everything a session saw, so
+    this is longer retention of that data;
+  - the guard hook as a `PreToolUse` group, and the post-tool loop-breaker hook
+    as `PostToolUse` and `PostToolUseFailure` groups.
 
   A key the user set to a different value is a conflict: the installer stops
   and changes nothing.
-- **Claude Code mods** (`mods`): `claude plugin` adds the `mexxi` marketplace
-  and installs each mod, which writes `extraKnownMarketplaces` and
-  `enabledPlugins` into the same `settings.json`.
-- **Codex's `~/.codex/hooks.json`:** the guard and post-tool groups, merged
-  in beside the user's own hooks.
+- **Codex's `~/.codex/hooks.json`:** the guard (backup to the rules) and
+  post-tool groups, merged beside existing hooks.
+- **Antigravity's `~/.gemini/config/hooks.json` and
+  `~/.gemini/config/mcp_config.json`:** when `hosts.antigravity` is enabled,
+  merges the mexxi guard hook (backup to the rules) into
+  `~/.gemini/config/hooks.json` without overwriting existing entries, and
+  checks Playwright MCP registration in `~/.gemini/config/mcp_config.json`.
 - A `post-merge` Git hook in the clone, so every `git pull` there reruns the
   installer.
 - Ownership records in `~/.local/share/mexxi/state/`, so a later change to
@@ -120,20 +125,20 @@ First install, in order:
 2. Install dependencies from the clone: `npm ci`.
 3. Write the config to a scratch file outside `~/.config`, with only the keys
    that differ from the defaults. It must set `paths.checkout` to the clone,
-   and may set `hosts` and `models`. Example:
+   and may set `hosts` (including `hosts.antigravity`) and `models`. Example:
 
    ```json
    {
      "paths": { "checkout": "~/workspace/mexxi" },
-     "hosts": { "opencode": false },
+     "hosts": { "opencode": false, "antigravity": true },
      "models": { "claude": { "reviewer": "opus" } }
    }
    ```
 
    `config.schema.json` in the clone documents every key.
 4. Run the installer from the clone. It validates the file against the schema
-   before writing anything, copies it to `~/.config/mexxi/config.json`, links
-   the hosts and installs the Claude Code mods:
+   before writing anything, copies it to `~/.config/mexxi/config.json`, and
+   links and merges configuration for the chosen hosts:
 
    ```bash
    node scripts/install.mjs --config <scratch-file> --yes
@@ -155,9 +160,9 @@ First install, in order:
    ```
 
    Then copy back the runtime-only files from `~/.config/opencode.pre-move`
-   (`tui.jsonc`, herdr files, personal plugins; nothing mexxi installs), and
-   install, carrying over the old clone's gitignored skill state; drop a `cp`
-   whose source does not exist:
+   (`tui.jsonc`, personal plugins; nothing mexxi installs), and install,
+   carrying over the old clone's gitignored skill state; drop a `cp` whose
+   source does not exist:
 
    ```bash
    cp -R ~/.config/opencode.pre-move/skills/synced skills/ &&
@@ -178,9 +183,11 @@ First install, in order:
 
 ## 5. Add Playwright, then prove it
 
-The installer prints, for each chosen host, the Playwright MCP command to run
-(`claude mcp add ...`, `codex mcp add ...`); OpenCode needs none. It never runs
-them. Show each line, and run it only when the user agrees.
+The installer prints, for each host that needs manual registration, the
+Playwright MCP setup step (`claude mcp add ...`, `codex mcp add ...`, or the
+Playwright entry for Antigravity's `~/.gemini/config/mcp_config.json`);
+OpenCode renders Playwright in its own config and needs none. Show each printed
+step, and run or apply it only when the user agrees.
 
 Then run `node scripts/install.mjs --check`. It must exit 0 with no output
 about drift or missing registrations; it fails, listing every gap, until each

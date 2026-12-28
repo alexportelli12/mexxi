@@ -588,31 +588,30 @@ export function simpleCommands(text, depth = 0, line = text) {
   return found;
 }
 
-// A command with what feeds it, for the guard's
-// help rules and review mode: `upstream` is the argv of each earlier pipeline stage, nearest
-// first; `nested` is whether the command sits in a script another shell reads.
+// A command with what feeds it, for the guard's help rules: `upstream` is the
+// argv of each earlier pipeline stage, nearest first; `nested` is whether the
+// command sits in a script another shell reads.
 function described(command, words, depth) {
   const upstream = [];
   for (let producer = words.pipedFrom; producer && producer !== UNKNOWN_PRODUCER; producer = producer.pipedFrom) {
     upstream.push(effectiveArgv(producer).argv);
   }
-  // stdin is the text of a heredoc or herestring the command reads, which
-  // review mode reads as the body of gh api --input -.
   return {
     ...command, upstream, nested: depth > 0,
     ...(words.stdin !== undefined ? { stdin: words.stdin, stdinExpanded: Boolean(words.stdinExpanded) } : {}),
   };
 }
 
-// The while and until loops in the text whose body runs sleep, each
-// { condition, body }: the argv of every command in its condition and body.
-// Only the text itself is read, not a -c script inside it. Keywords are read
-// at the start of each command, which is enough for the loops agents write.
-export function sleepLoops(text) {
+// Every while and until loop in the text, each { condition, body, sleeps }:
+// the argv of every command in its condition and body, and whether its body
+// runs sleep. Only the text itself is read, not a -c script inside it.
+// Keywords are read at the start of each command, which is enough for the
+// loops agents write.
+export function waitLoops(text) {
   const loops = [];
   const stack = [];
   const close = (frame) => {
-    if (frame.sleeps) loops.push({ condition: frame.condition, body: frame.body });
+    loops.push({ condition: frame.condition, body: frame.body, sleeps: frame.sleeps });
   };
   for (const words of read(text, 0, false).commands) {
     let at = 0;
@@ -627,7 +626,10 @@ export function sleepLoops(text) {
       } else if (keyword === "do") {
         if (stack.length) stack.at(-1).inBody = true;
       } else if (keyword === "done") {
-        if (stack.length) close(stack.pop());
+        if (stack.length) {
+          const frame = stack.pop();
+          if (frame.waits) close(frame);
+        }
       } else if (!RESERVED.has(keyword)) break;
     }
     if (header || at >= words.length) continue;
@@ -639,4 +641,10 @@ export function sleepLoops(text) {
   }
   for (const frame of stack.reverse()) if (frame.waits) close(frame);
   return loops;
+}
+
+// The while and until loops in the text whose body runs sleep, each
+// { condition, body }.
+export function sleepLoops(text) {
+  return waitLoops(text).filter((loop) => loop.sleeps).map(({ condition, body }) => ({ condition, body }));
 }

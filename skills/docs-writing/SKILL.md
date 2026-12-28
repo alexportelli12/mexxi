@@ -2,6 +2,7 @@
 name: docs-writing
 description: Write or edit the Markdown that people read in the mexxi repository, such as its README, hand-written docs pages and landing page copy. Use when creating or changing any of them there, or when mexxi's prose check fails. Do not use in other repositories, or for agent instructions in commands, skills or agents.
 metadata:
+  install: false
   why: "Docs written for insiders lose newcomers, so mexxi's pages need one plain voice that says why before how."
   group: mexxi
 ---

@@ -52,8 +52,9 @@ export async function mediaFiles(evidenceDir, requested) {
 
 export async function publishMedia({ cwd = process.cwd(), sessionId, files: requested = [] }) {
   const initial = await ownedSession(cwd, sessionId);
+  const resolvedSessionId = initial.metadata.sessionId;
   return withRepositoryLock(initial.repository.commonDirectory, async () => {
-    const { repository, metadata } = await ownedSession(cwd, sessionId);
+    const { repository, metadata } = await ownedSession(cwd, resolvedSessionId);
     const forge = await detectForge({ root: repository.root, remote: metadata.remote, baseSha: metadata.baseSha, config: await workspaceConfig() });
     if (!forge.name) {
       throw new WorkspaceError(

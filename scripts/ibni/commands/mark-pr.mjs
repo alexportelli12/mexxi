@@ -9,8 +9,9 @@ export async function markPullRequest({ cwd = process.cwd(), sessionId, url }) {
     throw new WorkspaceError("mark-pr requires --url <pull-request-url>");
   }
   const initial = await ownedSession(cwd, sessionId);
+  const resolvedSessionId = initial.metadata.sessionId;
   return withRepositoryLock(initial.repository.commonDirectory, async () => {
-    const session = await ownedSession(cwd, sessionId);
+    const session = await ownedSession(cwd, resolvedSessionId);
     if (!session.metadata.publishedSha) {
       throw new WorkspaceError("the implementation branch must be published before recording a pull request");
     }
@@ -23,7 +24,7 @@ export async function markPullRequest({ cwd = process.cwd(), sessionId, url }) {
       prUrl: url,
       // Said here because every delivery passes through mark-pr, /wettaq or not.
       ...(hasArtifacts(url) && !session.metadata.tour
-        ? { nextAction: `Publish the pull request's visual tour with ibni publish-tour --session ${sessionId}, unless the change is one commit-pr-writing's references/visual-tour.md says to skip.` }
+        ? { nextAction: `Publish the pull request's visual tour with ibni publish-tour --session ${resolvedSessionId}, unless the change is one commit-pr-writing's references/visual-tour.md says to skip.` }
         : {}),
     };
   });

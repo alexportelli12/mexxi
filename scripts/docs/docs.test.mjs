@@ -146,7 +146,7 @@ test("the build publishes only allowlisted tracked files, and search finds every
   for (const file of trackedPaths(root).filter((name) => /^skills\/[^/]+\/SKILL\.md$/.test(name))) {
     skills.push({ name: file.split("/")[1], description: parseFrontmatter(await readFile(path.join(root, file), "utf8")).data.description });
   }
-  assert.ok(skills.length >= 10);
+  assert.ok(skills.length >= 6);
   const wordsOf = (text) => new Set(text.toLowerCase().match(/[a-z]{7,}/g));
   for (const skill of skills) {
     const others = new Set(skills.filter((other) => other !== skill).flatMap((other) => [...wordsOf(other.description)]));
@@ -203,7 +203,6 @@ test("a command page leads with its summary and folds the agent instructions; a 
   assert.match(wettaq, /^# \/wettaq\n\n\*\*wettaq\*\* · verb · “to carry out”  \nTakes a request/);
   assert.doesNotMatch(wettaq, /\{\.dictionary\}/);
   assert.match(await readFile(path.join(built.out, "commands/wettaq.md"), "utf8"), /pull request\. \{\.dictionary\}\n/);
-  assert.match(wettaq, /\*Old name: `\/implement`, which still works for one release\.\*\n*$/);
   // The names page has an entry for every name.
   const namesPage = await readFile(path.join(built.out, "names.md"), "utf8");
   for (const entry of JSON.parse(await readFile(path.join(root, "names.json"), "utf8"))) {
@@ -218,15 +217,13 @@ test("a command page leads with its summary and folds the agent instructions; a 
   assert.deepEqual(sidebar.at(-1).items.map((group) => group.text), ["Principles", "Decisions", "History"]);
   assert.equal(sidebar[0].items[2].link, "/reviewing-a-pull-request");
   // Commands run in names.json's order, by how often people use them.
-  assert.deepEqual(sidebar[1].items.slice(1, 4).map((item) => item.text), ["/wettaq", "/lesti", "/ittestja"]);
+  assert.deepEqual(sidebar[1].items.slice(1, 3).map((item) => item.text), ["/wettaq", "/lesti"]);
 
   // Skills are grouped by purpose, an optional one says so, and every page
   // says first what problem it solves.
   const skills = await readFile(path.join(built.out, "skills/index.md"), "utf8");
   assert.match(skills.split("## UI work")[1].split("## Setup")[0], /\[angular\]\(angular\.md\) \(optional: Angular repositories only\)/);
   assert.match(skills.split("## Setup")[1], /\[ibda\]/);
-  // A skill adapted from another project credits it and links its licence.
-  assert.match(await readFile(path.join(built.out, "public/skills/frontend-design.md"), "utf8"), /\*Adapted from Anthropic's frontend-design skill.+\[its licence\]\(https:\/\/github\.com\/alexportelli12\/mexxi\/blob\/main\/skills\/frontend-design\/LICENSE\.txt\)\.\*\n*$/);
   const wettaqWhy = parseFrontmatter(await readFile(path.join(root, "commands/wettaq.md"), "utf8")).data.why;
   assert.ok(wettaq.includes(`\n${wettaqWhy}\n\nUse it for any change`), "the why is the unlabelled lead sentence");
   assert.ok((await readFile(path.join(built.out, "commands/wettaq.md"), "utf8")).includes(`${wettaqWhy} {.why}\n`), "the built page styles the why");
@@ -237,7 +234,7 @@ test("a command page leads with its summary and folds the agent instructions; a 
   assert.match(await readFile(path.join(built.out, "public/agents/code-reviewer.md"), "utf8"), /\*\*What it cannot do:\*\* .+\n[\s\S]*::: details Full agent instructions/);
   const configuration = await readFile(path.join(built.out, "public/configuration/index.md"), "utf8");
   assert.ok(configuration.indexOf("## Common changes") < configuration.indexOf("## Settings in config.json"));
-  assert.match(configuration, /### hares\n\n::: info Experimental/);
+  assert.match(configuration, /`hosts\.antigravity`/);
   assert.match(configuration, /## Settings in \.mexxi\.json[\s\S]*`ciCheck`/);
 
   const bad = await copyRepo({ edit: { "commands/lesti.md": (text) => text.replace(/^summary: >-\n(?: {2}.+\n)+/m, "") } });

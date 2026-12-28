@@ -198,5 +198,5 @@ export async function synchronizeUnlocked(cwd, sessionId, { checkStack = true } 
 
 export async function synchronizeWorkspace({ cwd = process.cwd(), sessionId }) {
   const initial = await ownedSession(cwd, sessionId);
-  return withRepositoryLock(initial.repository.commonDirectory, () => synchronizeUnlocked(cwd, sessionId));
+  return withRepositoryLock(initial.repository.commonDirectory, () => synchronizeUnlocked(cwd, initial.metadata.sessionId));
 }

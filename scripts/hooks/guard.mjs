@@ -1,12 +1,15 @@
 #!/usr/bin/env node
-// The shared guard: every host runs it before a shell command. Claude Code and
-// Codex call this file as a PreToolUse command hook with the tool call as JSON
-// on stdin and `--host claude` or `--host codex` on the command line;
-// OpenCode's plugin (opencode/plugins/mexxi-guard.js) imports guardToolCall
-// from guard-rules.mjs and passes host "opencode". A refused call exits 2
-// with the reason on stderr, which both hosts hand back to the agent as the
-// tool's error. A hook never rewrites the command (decision 0021): a changed
-// call is one the host's permission review never saw.
+// The shared guard: every host runs it before a shell command. Claude Code,
+// Codex and Antigravity call this file as a PreToolUse command hook with the
+// tool call as JSON on stdin and `--host claude`, `--host codex` or
+// `--host antigravity` on the command line; OpenCode's plugin
+// (opencode/plugins/mexxi-guard.js) imports guardToolCall from guard-rules.mjs
+// and passes host "opencode". On Claude Code and Codex a refused call exits 2
+// with the reason on stderr; on Antigravity it exits 0 with
+// `{"decision":"deny","reason":...}` on stdout (or `{}` when allowed), since
+// Antigravity treats non-zero hook exits as fail-open. A hook never rewrites
+// the command (decision 0021): a changed call is one the host's permission
+// review never saw.
 //
 // It refuses what AGENTS.md says an agent never does and a permission prefix
 // rule cannot hold on its own, because `cd x && <command>` sidesteps a prefix:
@@ -40,23 +43,20 @@
 //     as an argument (bash -c "cd $DIR && npm test"), is allowed.
 // npm publish --dry-run is allowed: it publishes nothing.
 //
-// In review mode (decision 0029, review-mode.mjs), a session working in a
-// review worktree that ibni review made may only read and post one COMMENT
-// review on that pull request: every other git or GitHub write, a read of
-// another repository and any file edit tool is refused. This is why the hosts
-// also run the guard before their edit tools; outside review mode an edit
-// passes untouched.
-//
 // Once a line crosses no red line, it is refused to help, with the corrected
 // command in the reason, when it would fail or mislead in a known way. These
 // back up written rules too, and say so in their message:
 //   - unquoted --include=/--exclude= globs and find -name/-path globs, which
 //     zsh expands and aborts the line on when nothing matches (braces become
-//     one option per entry);
+//     one option per entry), skipped when the shell is not zsh or enables
+//     nonomatch;
 //   - tests, lint or verify piped into tail, head or grep without pipefail,
-//     which reports the filter's exit status instead of the checks';
+//     which reports the filter's exit status instead of the checks', skipped
+//     when pipefail is already enabled in the shell;
 //   - a full verify (npm run verify, verifika or vfk --all, the session's
 //     verifyCommand) run by hand inside an ibni worktree instead of ibni verify;
+//   - a while or until loop running pgrep -f without a [...] bracket trick,
+//     which matches its own shell command line and hangs until timeout;
 //   - on Claude Code's Bash in the foreground only, a while or until loop that
 //     sleeps (Monitor, a background call and the other hosts are left alone).
 // A host the guard cannot name (no --host) gets only the host-neutral ones.
@@ -100,6 +100,30 @@
 // half-finished checkout or a bad edit would otherwise wave every call through.
 // Hence no static imports beyond Node's own.
 
+const argv = process.argv.slice(2);
+const antigravity = (() => {
+  const at = argv.findIndex((arg) => arg === "--host" || arg.startsWith("--host="));
+  if (at === -1) return false;
+  const value = argv[at].includes("=") ? argv[at].slice(argv[at].indexOf("=") + 1) : argv[at + 1];
+  return value === "antigravity";
+})();
+
+function deny(reason) {
+  if (antigravity) {
+    process.stdout.write(`${JSON.stringify({ decision: "deny", reason })}\n`);
+    process.exit(0);
+  }
+  process.stderr.write(`${reason}\n`);
+  process.exit(2);
+}
+
+function allow() {
+  if (antigravity) {
+    process.stdout.write("{}\n");
+  }
+  process.exit(0);
+}
+
 async function readStdin() {
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
@@ -112,29 +136,37 @@ let refusalMessage;
 try {
   ({ guardToolCall, hostFrom, refusalMessage } = await import("./guard-rules.mjs"));
 } catch (error) {
-  process.stderr.write(`mexxi guard could not load; refusing: ${error.message}\n`);
-  process.exit(2);
+  deny(`mexxi guard could not load; refusing: ${error.message}`);
 }
 
-let input;
+let rawInput;
 try {
-  input = JSON.parse(await readStdin());
+  rawInput = JSON.parse(await readStdin());
 } catch (error) {
   // A hook that cannot read its input fails closed rather than waving the
   // call through.
-  process.stderr.write(`mexxi guard: could not read the tool call (${error.message}); refusing it\n`);
-  process.exit(2);
+  deny(`mexxi guard: could not read the tool call (${error.message}); refusing it`);
 }
+
+const host = hostFrom(argv);
+const input = host === "antigravity"
+  ? {
+    tool_name: rawInput?.toolCall?.name,
+    tool_input: { command: rawInput?.toolCall?.args?.CommandLine },
+    cwd: rawInput?.cwd,
+    session_id: rawInput?.conversationId,
+  }
+  : rawInput;
+
 let verdict;
 try {
-  verdict = await guardToolCall(input, { host: hostFrom(process.argv.slice(2)) });
+  verdict = await guardToolCall(input, { host });
 } catch (error) {
   // Nor does one that breaks while checking (an unreadable config.json, a
   // bug): an error must never wave the call through.
-  process.stderr.write(`mexxi guard error; refusing: ${error.message}\n`);
-  process.exit(2);
+  deny(`mexxi guard error; refusing: ${error.message}`);
 }
 if (verdict) {
-  process.stderr.write(`${refusalMessage(verdict)}\n`);
-  process.exit(2);
+  deny(refusalMessage(verdict));
 }
+allow();

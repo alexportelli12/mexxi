@@ -1,7 +1,8 @@
 ---
 name: workflow-for-alex
-description: Design and evolve Alex's global coding-agent workflow configuration. Use when auditing or changing AGENTS.md, agents, commands, skills, implementation orchestration, validation ownership, or workflow governance.
+description: Design and evolve Alex's global coding-agent workflow configuration. Use when auditing or changing rules/AGENTS.md, AGENTS.md, agents, commands, skills, implementation orchestration, validation ownership, or workflow governance.
 metadata:
+  install: false
   optional: "Changing the workflow itself with /sewwi."
   why: "A change to one part of the workflow can quietly contradict another."
   group: mexxi
@@ -34,14 +35,13 @@ Use this hierarchy when deciding where information or responsibility belongs:
 
 | Owner | Responsibility |
 | --- | --- |
-| `AGENTS.md` | Durable cross-project engineering judgement and the default Git delivery policy |
-| Repository code, config, and docs | Repository-specific truth |
-| `repo-context` | Observational repository evidence |
+| `rules/AGENTS.md` | Durable cross-project engineering judgement and the default Git delivery policy |
+| Repository `AGENTS.md`, code, config, and docs | Repository-specific truth and direct observational evidence |
 | Deterministic tooling and `verify` | Mechanical invariants, including implementation workspace and Git lifecycle safety |
 | Tests | Executable behavioural specifications |
-| Skills | Specialist expertise |
-| Agents | Specialist roles |
-| Commands | Workflow orchestration |
+| Skills | Specialist expertise (with `install: false` keeping mexxi-only skills out of global host installs) |
+| Agents | Specialist roles (`code-reviewer` is the sole shared agent) |
+| Commands | Workflow orchestration (two global commands: `/wettaq` and `/lesti`, plus repo-local `/sewwi` in `.claude/commands/sewwi.md`) |
 | Active session | Temporary task requirements, decisions, and acceptance criteria |
 | Human | Product intent, unresolved trade-offs, pull-request review, final product validation, and merge decisions |
 
@@ -51,18 +51,19 @@ severity semantics. The target is not zero duplicated words; it is zero
 ambiguous ownership.
 
 The workflow skill is the architectural and governance source of truth for this
-configuration. It does not replace `AGENTS.md`, specialist expertise, reviewer
-protocols, repository validation, or task contracts.
+configuration. It does not replace `rules/AGENTS.md`, specialist expertise,
+reviewer protocols, repository validation, or task contracts.
 
-The workflow is shared across coding-agent hosts. Commands and skills stay
-canonical; agent behaviour lives in `agent/`, with host-specific definitions
-generated or configured by adapters. Anything two reasonable users would set
-differently, such as models and paths, belongs in `config.json` with a default
-and description in `config.schema.json`; permissions, hooks, MCP, environment
-setup and rules for one host's own tools (such as `claude/overlay.md`) belong
-to the host adapters, which the installer renders from that config.
-`npm run verify` checks that boundary and the rendered definitions. Do not fork
-workflow semantics to accommodate a host.
+The workflow is shared across four coding-agent hosts: Claude Code, Codex,
+OpenCode, and Antigravity. Global rules (`rules/AGENTS.md`), commands, and
+skills stay canonical; agent behaviour lives in `agent/`, with host-specific
+definitions generated or configured by adapters. Anything two reasonable users
+would set differently, such as models and paths, belongs in `config.json` with
+a default and description in `config.schema.json`; permissions, hooks, MCP,
+environment setup and rules for one host's own tools (such as
+`claude/overlay.md`) belong to the host adapters, which the installer renders
+from that config. `npm run verify` checks that boundary and the rendered
+definitions. Do not fork workflow semantics to accommodate a host.
 
 ## Decision ladder
 
@@ -89,8 +90,9 @@ mechanism and remove the weaker duplicate where practical.
 
 Context is a resource. Every persistent instruction must materially improve a
 decision. Prefer progressive disclosure, specialist skills loaded only when
-relevant, repository inspection over copied facts, concise role definitions,
-active session task contracts, and fresh evidence at decision boundaries.
+relevant, direct repository inspection over copied facts, concise role
+definitions, active session task contracts, and fresh evidence at decision
+boundaries.
 
 Avoid giant universal files, framework tutorials for capable models, duplicated
 validation instructions, permanent planning artifacts, stale repository
@@ -111,9 +113,9 @@ local approach. Resolve decisions using this precedence:
 5. specialist expertise;
 6. generic preference.
 
-`repo-context` reports observations with evidence and uncertainty; it does not
-make architecture decisions. A newer API or fashionable pattern is not an
-improvement merely because it is newer.
+Inspect the repository directly (`package.json`, CI workflows, lockfiles,
+nearby modules, and tool configs) rather than assuming defaults. A newer API or
+fashionable pattern is not an improvement merely because it is newer.
 
 ## Deterministic quality contract
 
@@ -176,9 +178,9 @@ targeted checks while implementing; they do not duplicate the full gauntlet.
 The orchestrator owns final verification. Independent reviewers run only when
 the change warrants them, and remediation loops remain bounded.
 
-`AGENTS.md` owns the general Git delivery policy: agents deliver completed,
-green work as pull requests by default and never merge. For successful
-`/wettaq` execution, the orchestrator owns that delivery through the
+`rules/AGENTS.md` owns the general Git delivery policy: agents deliver
+completed, green work as pull requests by default and never merge. For
+successful `/wettaq` execution, the orchestrator owns that delivery through the
 stricter isolated-worktree lifecycle below rather than the general policy.
 The human reviews the completed pull request, performs final product
 validation, requests further changes when needed, and decides whether and when

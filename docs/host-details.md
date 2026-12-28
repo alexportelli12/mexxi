@@ -2,25 +2,25 @@
 sources:
   - scripts/install.mjs
   - scripts/lib/claude-settings.mjs
-  - scripts/lib/claude-mods.mjs
   - scripts/lib/browser.mjs
   - scripts/lib/host-hooks.mjs
   - scripts/hooks/guard-rules.mjs
   - config.schema.json
-reviewed: 2026-12-23
+reviewed: 2026-12-28
 ---
 
 # Host details
 
-mexxi works with the coding agent you already use, so you need not switch tools to get it. The installer sets up Claude Code, Codex and OpenCode from the same shared files, so a change to the workflow reaches all three. What differs is what each one adds, how it takes its settings, and the step or two you take after installing.
+mexxi works with the coding agent you already use, so you need not switch tools. The installer sets up Claude Code, Codex, OpenCode and Antigravity from the same shared files. What differs is how each agent loads its settings and MCP servers, and how it runs hooks (Codex skips hooks until trusted in `/hooks`).
 
-- **OpenCode** reads the shared commands, skills and agents. Its config is rendered from yours.
-- **Claude Code** adds a pane beside the chat that shows where the run stands.
+- **Claude Code** merges owned settings and hooks into `~/.claude/settings.json`.
 - **Codex** runs commands as `$mexxi-…` skills, with a reviewer that can only read.
+- **OpenCode** reads the shared commands, skills and agents, with a rendered `opencode.json`.
+- **Antigravity** reads rules, skills and hooks from `~/.gemini/config/`.
 
 ## Claude Code
 
-The installer merges only the keys it owns into your `settings.json`: `permissions.deny`, `env.BASH_MAX_TIMEOUT_MS` and the hook entries. It records what it added, so changing `config.json` later removes only those entries. It also installs the [mods](glossary.md#mod) that `config.json` names from this clone. Open sessions pick up changes with `/reload-plugins`.
+The installer merges only the keys it owns into your `settings.json`: `permissions.deny`, `env.BASH_MAX_TIMEOUT_MS`, `cleanupPeriodDays` and the hook entries. It records what it added, so changing `config.json` later removes only those entries.
 
 ## Codex
 
@@ -30,27 +30,27 @@ Start a new session after installing. Codex skips new hooks until you approve th
 
 Its `opencode.json` is rendered, including the Playwright server and the guard plugin.
 
+## Antigravity
+
+The installer links global rules to `~/.gemini/config/AGENTS.md`, links shared and command skills into `~/.gemini/config/skills/`, and merges a `"mexxi-guard"` entry into `~/.gemini/config/hooks.json`. Any other hooks you keep in `hooks.json` stay untouched. Register Playwright MCP in `~/.gemini/config/mcp_config.json` using the snippet the installer prints.
+
 ## Playwright MCP
 
-The pin, browser path and output directory come from the `browser` group in `config.json`. Every agent session with the server registered starts it, so it runs with `node` from a copy the installer keeps in `~/.local/share/mexxi/playwright-mcp/<version>`, never through `npx`. That saves about 100 MiB per session, which `npx`'s npm wrapper would hold. Claude Code and Codex keep MCP servers in files that are yours, so the installer prints the registration lines and never runs them:
+The pin, browser path and output directory come from the `browser` group in `config.json`. Every session with the server registered starts it with `node` from `~/.local/share/mexxi/playwright-mcp/<version>`, never through `npx`. That saves about 100 MiB per session. Claude Code, Codex and Antigravity keep MCP servers in user-owned files, so the installer prints the registration steps and never edits those files:
 
 ```bash
 claude mcp add --scope user playwright -- node ~/.local/share/mexxi/playwright-mcp/0.0.86/node_modules/@playwright/mcp/cli.js --headless --isolated --browser=chromium --output-dir=<worktree root>
 codex mcp add playwright -- node ~/.local/share/mexxi/playwright-mcp/0.0.86/node_modules/@playwright/mcp/cli.js --headless --isolated --browser=chromium --output-dir=<worktree root>
 ```
 
-The printed lines spell out your home directory. They use Playwright's own Chromium: install it once with `npx -y @playwright/mcp@0.0.86 install-browser chromium`. With `browser.executablePath` set, they pass `--executable-path` instead. `install --check` fails when the pinned copy is missing. It also fails when a registered server is missing, runs through `npx`, or has another version, browser, output directory or `--allow-unrestricted-file-access`. To change the pin, edit `config.json` and rerun the installer, which fetches the new version. Then remove the old server and register it again with the new lines; the next installer run removes the old version once no host runs it.
+The printed lines spell out your home directory. They use Playwright's own Chromium: install it once with `npx -y @playwright/mcp@0.0.86 install-browser chromium`. With `browser.executablePath` set, they pass `--executable-path` instead. `install --check` fails when the pinned copy is missing or when a registered server drifts.
 
-The output directory stays the worktree root, not a folder inside it. The server writes only inside its output directory or its working directory. Rendered QA saves screenshots to each task's evidence directory, which sits beside its worktree.
+The output directory stays the worktree root so rendered QA can write into each task's evidence directory beside its worktree. `ibni cleanup` sweeps stale loose Playwright dump files left in that root.
 
 ## The guard
 
-Claude Code and Codex run `scripts/hooks/guard.mjs` before every shell command, and OpenCode runs the same code through a plugin. Codex runs it only once you trust it in `/hooks`. The rules in `AGENTS.md` are what bind the agent; the guard is a backup for some of them, not a substitute. A command it lets through is not thereby allowed. A refusal reaches the agent as the tool's error, with the reason.
+Claude Code, Codex and Antigravity run `scripts/hooks/guard.mjs` before shell commands, and OpenCode runs the same code through a plugin. Codex runs it only once you trust it in `/hooks`. The rules in `rules/AGENTS.md` bind the agent; the guard is a backup for some of them, not a substitute. A command it lets through is not thereby allowed.
 
-The guard also backs up the everyday shell rules. A command that would fail or mislead for an avoidable reason comes back with the corrected command, and the guard never rewrites one itself. [Decision 0021](decisions/0021-hooks-refuse-with-the-fix.md) explains why. The installer names the host in the guard's command, `--host claude` or `--host codex`, and OpenCode's plugin passes `opencode`.
+The guard also backs up everyday shell rules without rewriting commands ([decision 0021](decisions/0021-hooks-refuse-with-the-fix.md)). It skips unquoted-glob and `pipefail` refusals when the host shell already enables `nonomatch` or `pipefail`, and catches self-matching `pgrep -f` wait loops ([decision 0032](decisions/0032-trim-workflow-retire-hares-and-add-antigravity.md)).
 
-Claude Code can run a wait loop in the background, so the guard backs up that rule only there. Plain shell reads can run. Before editing, Claude Code still requires you to open the file with its Read tool. [Decision 0030](decisions/0030-delivery-reuses-its-checks.md) explains the change.
-
-The hosts also run the guard before their file edit tools. It refuses an edit only in review mode, when a session works in a review worktree that `ibni review` made for [`/irrevedi`](commands/irrevedi.md). There the session's only write is one comment review on that pull request ([decision 0029](decisions/0029-agent-review-is-comment-only.md)). Outside review mode, an edit passes straight through.
-
-A second hook, `post-tool.mjs`, runs after each tool call. Its [loop breaker](glossary.md#loop-breaker) tells the agent to re-diagnose when the same shell command fails a third time. The first time a session edits a test file, it tells the agent to load `test-design`, because runs often skipped it ([decision 0025](decisions/0025-test-design-loads-on-first-test-edit.md)).
+A second hook, `post-tool.mjs`, runs the [loop breaker](glossary.md#loop-breaker). When the same shell command fails a third time with no edit in between, it tells the agent to stop retrying and re-diagnose.

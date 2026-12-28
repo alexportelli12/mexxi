@@ -71,17 +71,19 @@ export async function recordGate({ cwd = process.cwd(), sessionId, verify, revie
     throw new WorkspaceError(`--open${acceptedCount === undefined ? "" : " and --accepted together"} cannot exceed the pass's finding count`);
   }
   const severity = isPass ? severityCounts(kind, findings, grades) : undefined;
-  const headSha = kind === "review" ? await reviewedCommit(cwd, sessionId) : undefined;
+  const { entry } = await sessionWorkspace(cwd, sessionId);
+  const resolvedSessionId = entry.metadata.sessionId;
+  const headSha = kind === "review" ? await reviewedCommit(cwd, resolvedSessionId) : undefined;
   const record = {
     kind,
     at: new Date().toISOString(),
-    sessionId,
+    sessionId: resolvedSessionId,
     ...(isPass ? { findings } : { outcome: value }),
     ...(acceptedCount === undefined ? {} : { accepted: acceptedCount }),
     ...(severity === undefined ? {} : { severity }),
     ...(openCount === undefined ? {} : { open: openCount }),
     ...(headSha === undefined ? {} : { headSha }),
   };
-  await appendHistory(cwd, sessionId, "records", record);
+  await appendHistory(cwd, resolvedSessionId, "records", record);
   return { operation: "record", ...record };
 }

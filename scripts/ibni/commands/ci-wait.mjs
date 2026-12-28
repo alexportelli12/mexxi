@@ -45,8 +45,9 @@ export async function waitForCi({ cwd = process.cwd(), sessionId, timeoutMinutes
   const startedAt = Date.now();
   const deadline = startedAt + timeoutMs;
   const { repository, metadata } = await ownedSession(cwd, sessionId);
+  const resolvedSessionId = metadata.sessionId;
   const { prUrl } = metadata;
-  if (!prUrl) throw new WorkspaceError("ci-wait needs the session's pull request", `Run ibni mark-pr --session ${sessionId} --url <pull-request-url> first.`);
+  if (!prUrl) throw new WorkspaceError("ci-wait needs the session's pull request", `Run ibni mark-pr --session ${resolvedSessionId} --url <pull-request-url> first.`);
   const root = repository.root;
   const forge = await pullRequestForge(root, metadata, prUrl, "ci-wait");
 
@@ -56,15 +57,15 @@ export async function waitForCi({ cwd = process.cwd(), sessionId, timeoutMinutes
   }
   const head = cleanOutput(await git(root, ["rev-parse", "HEAD"]));
   const finish = async (fields) => {
-    const result = { operation: "ci-wait", sessionId, prUrl, headSha: request.headSha, durationMs: Date.now() - startedAt, failed: [], ...fields };
-    await appendHistory(cwd, sessionId, "records", {
-      kind: "ci", at: new Date().toISOString(), sessionId, state: result.state, headSha: result.headSha, failed: result.failed.length, durationMs: result.durationMs,
+    const result = { operation: "ci-wait", sessionId: resolvedSessionId, prUrl, headSha: request.headSha, durationMs: Date.now() - startedAt, failed: [], ...fields };
+    await appendHistory(cwd, resolvedSessionId, "records", {
+      kind: "ci", at: new Date().toISOString(), sessionId: resolvedSessionId, state: result.state, headSha: result.headSha, failed: result.failed.length, durationMs: result.durationMs,
     }).catch(() => {});
     // A finished round goes to the run log too, which outlives the workspace.
     // Best effort: the wait's result is what the caller needs.
     if (CI_OUTCOMES[result.state]) {
       try {
-        const { entry } = await sessionWorkspace(cwd, sessionId);
+        const { entry } = await sessionWorkspace(cwd, resolvedSessionId);
         const config = await workspaceConfig();
         await appendRunLog(config.paths.worktreeRoot, runLogEntry(entry.metadata, { event: "ci", outcome: CI_OUTCOMES[result.state] }));
       } catch {
@@ -73,7 +74,7 @@ export async function waitForCi({ cwd = process.cwd(), sessionId, timeoutMinutes
     }
     return result;
   };
-  const stale = staleness({ request, remoteSha: await remoteBranchSha(root, metadata.pushUrl, metadata.branch), head, publishedSha: metadata.publishedSha, sessionId });
+  const stale = staleness({ request, remoteSha: await remoteBranchSha(root, metadata.pushUrl, metadata.branch), head, publishedSha: metadata.publishedSha, sessionId: resolvedSessionId });
   if (stale) return finish({ state: "stale", ...stale });
 
   const pause = (until) => new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.min(POLL_MS, until - Date.now()))));

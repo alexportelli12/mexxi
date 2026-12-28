@@ -1,13 +1,14 @@
-// The hook entries mexxi owns in Claude Code's settings.json and Codex's
-// hooks.json: the shared guard before every shell command, and after shell
-// commands and edits the post-tool entry (the loop breaker and the
-// test-design nudge). Both files belong to the user (and to other tools, such
-// as herdr), so entries are merged by ownership, the way claude-settings.mjs
-// merges deny rules: a state file records the exact groups mexxi added, a
-// later install removes only those, and `install --check` reports one that
-// went missing.
+// The hook entries mexxi owns in Claude Code's settings.json, Codex's
+// hooks.json and Antigravity's hooks.json: the shared guard before shell
+// commands, and after shell commands and edits the post-tool loop breaker.
+// All three files belong to the user (and to other tools), so entries are
+// merged by ownership, the way claude-settings.mjs merges deny rules: a state
+// file records the exact groups mexxi added, a later install removes only
+// those, and `install --check` reports one that went missing.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+
+export const ANTIGRAVITY_HOOK_NAME = "mexxi-guard";
 
 function shellQuote(value) {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
@@ -18,63 +19,35 @@ function command(checkout, script, args = []) {
 }
 
 // Claude Code: PreToolUse covers Bash and Monitor (a monitor's script is a
-// shell command), and the edit tools, which the guard refuses only in review
-// mode (decision 0029). A failed command raises PostToolUseFailure, a successful
-// one or an edit PostToolUse, so the post-tool entry listens to both. The guard
-// is told its host, since some of its help refusals depend on the host's
-// tools. A changed command string is a new group, so an install replaces the
-// old mexxi-owned one rather than keeping both.
+// shell command). A failed command raises PostToolUseFailure, a successful one
+// or an edit raises PostToolUse, so the loop breaker listens to both.
 export function claudeHooks(config) {
   const { checkout } = config.paths;
-  const hooks = {
-    PreToolUse: [{ matcher: "Bash|Monitor|Edit|Write|MultiEdit|NotebookEdit", hooks: [command(checkout, "guard.mjs", ["--host", "claude"])] }],
+  return {
+    PreToolUse: [{ matcher: "Bash|Monitor", hooks: [command(checkout, "guard.mjs", ["--host", "claude"])] }],
     PostToolUse: [{ matcher: "Bash|Edit|Write|MultiEdit|NotebookEdit", hooks: [command(checkout, "post-tool.mjs")] }],
     PostToolUseFailure: [{ matcher: "Bash", hooks: [command(checkout, "post-tool.mjs")] }],
   };
-  if (config.hares?.enabled) {
-    for (const [event, groups] of Object.entries(haresHookGroups(checkout))) hooks[event] = [...(hooks[event] ?? []), ...groups];
-  }
-  return hooks;
 }
 
-// The ħares hook (scripts/hares/hook.mjs) only records what is pending in a
-// session: a question, a plan, a permission prompt. It never decides. The groups
-// go through the same ownership merge as the guard's, so turning hares off
-// removes exactly these and leaves herdr's own SessionStart group, and anything
-// else the user added, alone. Stop and UserPromptSubmit take no matcher.
-// PostToolUse listens only to the three tools that leave a record: "*" would
-// start node after every tool call in every session. A permission record has
-// no Post hook of its own (a denied one never gets one), so the server drops it
-// when herdr says the session is no longer blocked (gate 1 finding F7).
-export function haresHookGroups(checkout) {
-  const hook = { type: "command", command: ["node", path.join(checkout, "scripts/hares/hook.mjs")].map(shellQuote).join(" "), timeout: 5 };
-  const group = (matcher) => ({ ...(matcher ? { matcher } : {}), hooks: [hook] });
-  return {
-    PreToolUse: [group("AskUserQuestion|ExitPlanMode|REPL")],
-    PermissionRequest: [group("*")],
-    Notification: [group("permission_prompt|idle_prompt|elicitation_dialog")],
-    PostToolUse: [group("AskUserQuestion|ExitPlanMode|REPL")],
-    PostToolUseFailure: [group("AskUserQuestion|ExitPlanMode|REPL")],
-    UserPromptSubmit: [group()],
-    Stop: [group()],
-    SessionEnd: [group()],
-  };
-}
-
-// A settings file holding only the ħares hooks, for `claude --settings <file>`:
-// live proofs load the hook without editing the real ~/.claude/settings.json.
-export async function writeHaresSettingsFile(file, checkout) {
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, `${JSON.stringify({ hooks: haresHookGroups(checkout) }, null, 2)}\n`);
-}
-
-// Codex: shell commands match as Bash and edits as apply_patch, which the
-// guard refuses only in review mode; PostToolUse fires for failures too.
+// Codex: shell commands match as Bash; PostToolUse fires for failures too and
+// listens to edits so edits reset the loop breaker.
 export function codexHooks(config) {
   const { checkout } = config.paths;
   return {
-    PreToolUse: [{ matcher: "Bash|apply_patch", hooks: [command(checkout, "guard.mjs", ["--host", "codex"])] }],
+    PreToolUse: [{ matcher: "Bash", hooks: [command(checkout, "guard.mjs", ["--host", "codex"])] }],
     PostToolUse: [{ matcher: "Bash|apply_patch", hooks: [command(checkout, "post-tool.mjs")] }],
+  };
+}
+
+// Antigravity: shell commands match as run_command and edits as
+// edit_file/write_file. Installed as the top-level "mexxi-guard" named hook in
+// ~/.gemini/config/hooks.json.
+export function antigravityHooks(config) {
+  const { checkout } = config.paths;
+  return {
+    PreToolUse: [{ matcher: "run_command", hooks: [command(checkout, "guard.mjs", ["--host", "antigravity"])] }],
+    PostToolUse: [{ matcher: "run_command|edit_file|write_file", hooks: [command(checkout, "post-tool.mjs", ["--host", "antigravity"])] }],
   };
 }
 
@@ -158,6 +131,41 @@ export async function planCodexHooks({ hooksFile, stateFile, desired }) {
 }
 
 export async function writeCodexHooks({ hooksFile, stateFile }, plan) {
+  if (plan.file) {
+    await mkdir(path.dirname(hooksFile), { recursive: true });
+    await writeFile(hooksFile, `${JSON.stringify(plan.file, null, 2)}\n`);
+  }
+  if (plan.stateChanged) {
+    await mkdir(path.dirname(stateFile), { recursive: true });
+    await writeFile(stateFile, `${JSON.stringify(plan.owned, null, 2)}\n`);
+  }
+}
+
+// Antigravity keeps named hooks at the top level of ~/.gemini/config/hooks.json.
+// mexxi owns only ANTIGRAVITY_HOOK_NAME ("mexxi-guard") and preserves every
+// other named hook the user or another tool added.
+export async function planAntigravityHooks({ hooksFile, stateFile, desired }) {
+  const current = await readJson(hooksFile, "hooks.json");
+  const state = await readJson(stateFile, "its state file");
+  const merged = mergeOwnedHooks({
+    current: current?.[ANTIGRAVITY_HOOK_NAME],
+    previous: state?.hooks ?? {},
+    desired,
+    file: hooksFile,
+  });
+  const file = { ...(current ?? {}) };
+  if (Object.keys(merged.hooks ?? {}).length) file[ANTIGRAVITY_HOOK_NAME] = merged.hooks;
+  else delete file[ANTIGRAVITY_HOOK_NAME];
+  return {
+    drift: merged.drift,
+    conflicts: merged.conflicts,
+    owned: { hooks: merged.owned },
+    file: JSON.stringify(file) === JSON.stringify(current ?? {}) ? null : file,
+    stateChanged: JSON.stringify(merged.owned) !== JSON.stringify(state?.hooks ?? {}),
+  };
+}
+
+export async function writeAntigravityHooks({ hooksFile, stateFile }, plan) {
   if (plan.file) {
     await mkdir(path.dirname(hooksFile), { recursive: true });
     await writeFile(hooksFile, `${JSON.stringify(plan.file, null, 2)}\n`);

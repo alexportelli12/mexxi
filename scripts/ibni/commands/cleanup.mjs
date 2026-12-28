@@ -1,4 +1,5 @@
-import { rm } from "node:fs/promises";
+import { readdir, rm, stat } from "node:fs/promises";
+import path from "node:path";
 import { canonicalPath } from "../lib/fs.mjs";
 import { workspaceConfig } from "../lib/config.mjs";
 import { changeRequestForge, detectForge } from "../lib/forge.mjs";
@@ -10,9 +11,36 @@ import { appendRunLog, runLogEntry } from "../lib/run-log.mjs";
 import { unmanagedFolders } from "../lib/session.mjs";
 
 const DAY_MS = 86_400_000;
+const LOOSE_MEDIA_GRACE_DAYS = 2;
+const PLAYWRIGHT_DUMP = /^(?:page-\d{4}-.+\.(?:yml|png)|console-\d{4}-.+\.log)$/;
 // ibni locks every worktree it makes with this reason; any other lock was
 // set by a person, and cleanup leaves that worktree alone.
 const IBNI_LOCK_REASON = "Coding agent implementation";
+
+// Scans top-level stray Playwright dump files directly inside worktreeRoot
+// older than LOOSE_MEDIA_GRACE_DAYS (or pruneAfterDays when shorter).
+async function sweepLooseMedia(worktreeRoot, { dryRun, graceDays, now = Date.now() }) {
+  const entries = await readdir(worktreeRoot, { withFileTypes: true }).catch(() => []);
+  const cutoffMs = Math.min(LOOSE_MEDIA_GRACE_DAYS, graceDays) * DAY_MS;
+  const paths = [];
+  let removed = 0;
+  for (const entry of entries) {
+    if (!entry.isFile() || !PLAYWRIGHT_DUMP.test(entry.name)) continue;
+    const filePath = path.join(worktreeRoot, entry.name);
+    try {
+      const info = await stat(filePath);
+      if (now - info.mtimeMs < cutoffMs) continue;
+      paths.push(filePath);
+      if (!dryRun) {
+        await rm(filePath, { force: true });
+        removed += 1;
+      }
+    } catch {
+      // Ignore files that disappeared or cannot be inspected.
+    }
+  }
+  return { count: paths.length, removed, paths: paths.sort() };
+}
 
 // Days since anything happened in the workspace: its last lifecycle change,
 // step or record. NaN when the metadata holds no readable time.
@@ -281,7 +309,8 @@ export async function cleanupWorkspaces({ cwd = process.cwd(), dryRun = true }) 
   return withRepositoryLock(repository.commonDirectory, async () => {
     const { gitDirectory: activeGitDirectory } = await currentInvocationWorktree();
     const result = await cleanupUnlocked(repository, { dryRun, activeGitDirectory, config });
-    return { ...result, unmanaged: await unmanagedFolders(config.paths.worktreeRoot) };
+    const looseMedia = await sweepLooseMedia(config.paths.worktreeRoot, { dryRun, graceDays: config.workflow.pruneAfterDays });
+    return { ...result, unmanaged: await unmanagedFolders(config.paths.worktreeRoot), looseMedia };
   });
 }
 

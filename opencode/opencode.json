@@ -1,13 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "agent": {
-    "ui-designer": {
-      "description": "Design and implement repository-grounded UI with practical targeted rendered validation",
-      "mode": "subagent",
-      "permission": {
-        "skill": "allow"
-      }
-    },
     "code-reviewer": {
       "description": "Independently review completed changes, including UI/UX when relevant",
       "mode": "subagent",

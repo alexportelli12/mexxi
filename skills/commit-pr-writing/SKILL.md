@@ -131,6 +131,24 @@ The visual choices adapt [Matt Pocock's `pr`](https://github.com/mattpocock/skil
 [Dex Horthy's `show-me`](https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md)
 and [TanStack AI's guidance](https://github.com/TanStack/ai/blob/main/.agents/skills/pr-description/SKILL.md).
 
+## Public Site Launch Check
+
+For pull requests that launch or materially ship a public web app or site, also
+check and record the relevant launch hygiene before delivering:
+
+- **Performance & SEO:** run a Lighthouse or PageSpeed pass on the key public
+  routes and resolve regressions in performance, accessibility, best practices,
+  or SEO.
+- **Social & OG previews:** confirm Open Graph / social preview images, titles,
+  and descriptions render cleanly with absolute URLs and valid assets.
+- **Dependencies:** confirm `npm audit` reports 0 vulnerabilities (or record
+  any unavoidable upstream advisory under **Left for later**).
+- **Structured metadata & AI discoverability:** check semantic HTML, canonical
+  URLs, structured data (JSON-LD where relevant), `robots.txt`, sitemap, and
+  `llms.txt` when the site benefits from machine-readable summaries.
+- **Clean up obsolete docs:** delete superseded planning docs, old PRPs, or
+  scratch specs so the repository ships clean.
+
 ## Final Check
 
 Before posting, read the title and first screen as a busy reviewer: can you

@@ -1,6 +1,6 @@
 ---
 name: rendered-qa
-description: Exercise a running UI hands-on and capture evidence — viewports, motion, hydration, scrolling, interaction, keyboard, touch targets, console — then report findings with a severity. Use for /wettaq's rendered pass, before-shots, the /ittestja command, or when a reviewer must close a named rendered-evidence gap. Do not use to design UI or to edit code.
+description: Exercise a running UI hands-on and capture evidence — viewports, motion, hydration, scrolling, interaction, keyboard, touch targets, console — then report findings with a severity. Use for /wettaq's rendered pass, before-shots, or when a reviewer must close a named rendered-evidence gap. Do not use to design UI or to edit code.
 metadata:
   why: "Code and stylesheets cannot show what a page actually looks like; a real browser and screenshots can."
   group: run
@@ -21,6 +21,10 @@ and keeps the browser to itself. A separate before-shot is optional. Screenshots
 evidence file paths, never images, so the run's own context stays small. The
 orchestrator opens a screenshot only to choose what the pull request shows.
 
+If the host provides a built-in shared browser (such as T3 Code's `preview_*`
+tools), prefer it for interactive inspection and use `sweep.mjs` for automated
+multi-viewport screenshots and axe audits.
+
 ## Scope The Pass
 
 Cover the routes, states and flows the change affects, plus their immediate
@@ -38,6 +42,11 @@ unchanged afterwards. In a workspace, export `portEnv` and serve on `port`
 through the repository's own port setting, with a second server on another
 port of the block. Wait until it serves, and stop every server you started when
 finished. If the app cannot start, that is the result; never guess from source.
+
+When running on a VPS or remote host and sharing a live preview with the user,
+always give them a reachable preview or Tailscale URL (never a bare
+`localhost` address they cannot open) and tear down any temporary preview link
+or tunnel once inspection is done.
 
 ## Readiness Rules
 
@@ -76,13 +85,19 @@ affected route and each state the change adds.
   with `recordVideo` pointed at a system temporary directory, close it, then
   `video.saveAs()` into `evidenceDir`. Otherwise sample frames about every
   100ms. Look for jank, content that never arrives or stays mid-transition.
-- **Hydration and layout shift:** for server-rendered apps, compare the earliest
-  capture with the settled one, and measure `layout-shift` entries with a
-  `PerformanceObserver`.
+- **Hydration and loading-state CLS / flicker:** for server-rendered and async
+  views alike, compare the earliest capture with the settled one, measure
+  `layout-shift` entries with a `PerformanceObserver`, and check loading or
+  skeleton states for flicker, flash, or layout jumping when real content
+  arrives.
 - **Reduced motion:** emulate `prefers-reduced-motion: reduce` and reload;
   content left at `opacity: 0` or off-screen is a defect.
-- **Scrolling:** sticky elements cover nothing, anchors land below sticky
-  headers, back and forward restore position.
+- **Scrolling and mobile virtual keyboard (390px):** sticky elements cover
+  nothing, anchors land below sticky headers, and back/forward restore
+  position. At 390px, focus inputs and forms to verify virtual-keyboard and
+  input scroll visibility: focused inputs and primary submit actions stay
+  visible and scrollable into view rather than trapped behind sticky headers,
+  footers, or the software keyboard.
 - **Interaction:** hover, click and focus each element the change touches, in
   every state it has; then the keyboard only: tab order, visible focus,
   Enter/Space, Escape, focus return.
@@ -102,8 +117,7 @@ ffmpeg -y -t 8 -i after-home-motion.webm \
   after-home-motion.gif
 ```
 
-Publish chosen screenshots or GIFs with `ibni publish-media --session
-"<sessionId>" --files "<names in evidenceDir>"`, after checking each file for
+Publish chosen screenshots or GIFs with `ibni publish-media --files "<names in evidenceDir>"` (passing `--session` only outside the worktree), after checking each file for
 secrets, tokens, personal data and internal hostnames: the branch may be
 public, and cleanup does not erase history.
 

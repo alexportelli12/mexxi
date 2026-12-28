@@ -1,14 +1,14 @@
 ---
 name: ui-designer
-description: Practical UI design reasoning for creating, implementing, improving, or refactoring application interfaces and flows. Use whenever UI implementation requires decisions about usability, hierarchy, layout, spacing, colour, typography, copy, actions, forms, accessibility, responsive behaviour, interaction states, or rendered validation. Apply alongside framework-specific skills. Do not use for defining product-level UX principles or for purely aesthetic art direction without an interface task.
+description: Practical UI design reasoning and visual craft for creating, implementing, improving, or reshaping application interfaces and flows. Use whenever UI implementation requires decisions about usability, hierarchy, visual direction, layout, spacing, colour, typography, copy, actions, forms, motion, accessibility, responsive behaviour, interaction states, or rendered validation. Apply alongside framework-specific skills.
 metadata:
-  why: "Interface code written without design judgement works, but is hard to use."
+  why: "Interface code written without design judgement works, but looks generic or is hard to use."
   group: ui
 ---
 
 # UI Designer
 
-Make interface decisions that improve a user's ability to understand and complete their task. Every meaningful design choice needs a reason grounded in usability, hierarchy, clarity, consistency, accessibility, interaction cost, or intentional brand expression. Taste alone is not enough.
+Make interface decisions that improve a user's ability to understand and complete their task while holding a high bar for visual craft. Every meaningful design choice needs a reason grounded in usability, hierarchy, clarity, consistency, accessibility, interaction cost, or intentional brand expression. Taste alone is not enough.
 
 Use this skill as practical UI judgement, not as permission to redesign a working product or mechanically apply a checklist.
 
@@ -19,14 +19,12 @@ Resolve design decisions in this order:
 1. Explicit task requirements
 2. Project-specific UX principles
 3. Existing design system, component library, and established repository patterns
-4. This skill's general UI guidance
+4. This skill's general UI and visual-craft guidance
 5. General aesthetic preference
 
-Project UX principles define the intended experience. The design system defines its established expression. This skill helps make sound implementation decisions inside those constraints.
+Project UX principles define the intended experience. The design system defines its established expression. This skill helps make sound implementation decisions inside those constraints, and supplies distinctive visual direction when building a new screen or reshaping an existing one.
 
 Call out a material conflict rather than silently overriding higher-precedence guidance. Follow the product intent unless it creates a serious accessibility or usability problem.
-
-Use `ux-principles` when the task is to define or refine product-level UX principles. Use `frontend-design` as well when a new or reshaped interface needs distinctive aesthetic direction. This skill remains responsible for usability, hierarchy, states, and implementation quality.
 
 ## Apply Core Judgement
 
@@ -41,6 +39,16 @@ Use `ux-principles` when the task is to define or refine product-level UX princi
 - Focus effort on the primary journeys and highest-impact risks. Keep the change as small and coherent as the task allows.
 
 Read [references/fundamentals.md](references/fundamentals.md) when making cross-cutting UI decisions or when the correct trade-off is unclear.
+
+## Visual Craft & Anti-Slop Bar
+
+When building new UI or reshaping an existing surface (where the repository's existing design system does not already fix every choice), hold an explicit bar against generic templated output:
+
+- **Intentional palette, type, and signature element.** Choose a deliberate colour palette, a purposeful display/body typeface pairing, and one memorable signature element grounded in the subject and brief. Do not reach by default for templated AI clichés (boilerplate warm-cream/terracotta, dark-slate/neon-acid accents, or unmotivated hero stat strips) unless the brief specifically calls for them.
+- **Zero decorative clutter.** Ban decorative mini-icons tucked into card corners, gratuitous status or feature badges, unmotivated numbered markers (`01` / `02` / `03` on non-sequential items), and inconsistent spacing rhythm. Every icon, badge, divider, and spacing step must carry real meaning and follow one disciplined rhythm.
+- **Uniform transitions across every entry point.** Keep navigation and view transitions consistent across every way a user can enter or move through the interface — hero CTAs, top or mobile nav menus, cards, and deep links. Never animate one path while leaving another abrupt or jarring.
+- **Readable motion and zero loading flicker.** Give any animated text, cycling copy, or staged reveal enough dwell time to read comfortably, and respect `prefers-reduced-motion`. Reserve space for async data, images, and skeletons so loading states produce zero layout flicker or jumping.
+- **Self-Roast Pass before handoff.** Before presenting new or reshaped UI to the user, inspect the actual rendered result with a harsh, fresh product-designer eye: ask what looks generic, cramped, misaligned, inconsistent, or over-decorated, and fix at least one concrete round of spacing, hierarchy, or polish defects before finishing.
 
 ## Work From Context
 
@@ -79,7 +87,8 @@ and desktop widths:
   grouped;
 - relevant states and realistic, long, or missing content do not break the
   task;
-- copy is clear, contrast is sufficient, and focus is visible.
+- copy is clear, contrast is sufficient, transitions are uniform, and focus is
+  visible.
 
 This supports implementation; it does not replace the orchestrator's rendered
 QA pass, final verification, or independent review. Run targeted tests or

@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import { ConfigError, configPath, loadConfig, minimalConfig, resolveConfig } from "./lib/config.mjs";
 
 const home = path.join(path.sep, "home", "someone");
@@ -28,11 +26,13 @@ test("a missing config.json means every default, with ~ expanded", async (t) => 
   assert.equal(config.paths.checkout, path.join(home, "workspace/mexxi"));
   assert.equal(config.paths.worktreeRoot, path.join(home, ".local/share/mexxi/worktrees"));
   assert.equal(config.browser.outputDir, config.paths.worktreeRoot);
-  assert.deepEqual(config.hosts, { opencode: true, claude: true, codex: true });
+  assert.deepEqual(config.hosts, { opencode: true, claude: true, codex: true, antigravity: true });
   // Portable defaults: every role inherits the host's model, Playwright picks
   // its own browser, and only publishing, merges and force pushes are denied.
-  assert.deepEqual(config.models.opencode, { general: null, explore: null, uiDesigner: null, reviewer: null });
-  assert.equal(config.models.claude.reviewer, null);
+  assert.deepEqual(config.models.opencode, { general: null, explore: null, reviewer: null });
+  assert.deepEqual(config.models.claude, { reviewer: null });
+  assert.deepEqual(config.models.codex, { reviewer: null });
+  assert.deepEqual(config.models.antigravity, { reviewer: null });
   assert.equal(config.browser.executablePath, null);
   assert.equal(config.review.tool, "ocr");
   assert.deepEqual(config.guard.deny, ["npm publish", "gh pr merge", "gh release create", "git push --force", "git push -f"]);
@@ -40,21 +40,24 @@ test("a missing config.json means every default, with ~ expanded", async (t) => 
   assert.deepEqual(config.workflow.viewports, [1440, 768, 390]);
   // Catches: prepare pruning abandoned workspaces after another age, or never.
   assert.equal(config.workflow.pruneAfterDays, 14);
-  assert.deepEqual(config.mods, ["run-pane"]);
+  assert.deepEqual(config.claude, { bashMaxTimeoutMs: 900000 });
 });
 
 test("a user sets only what differs: objects merge, arrays and null replace", async () => {
   const config = await resolveConfig({
     paths: { worktreeRoot: "/srv/worktrees" },
-    models: { opencode: { explore: "openai/gpt-5.6-luna" } },
+    hosts: { antigravity: false },
+    models: { opencode: { explore: "openai/gpt-5.6-luna" }, antigravity: { reviewer: "pro" } },
     workflow: { viewports: [1280] },
     browser: { outputDir: "~/evidence", executablePath: "~/bin/chromium" },
     review: { tool: "none" },
   }, { home });
   assert.equal(config.paths.checkout, path.join(home, "workspace/mexxi"));
   assert.equal(config.paths.worktreeRoot, "/srv/worktrees");
+  assert.deepEqual(config.hosts, { opencode: true, claude: true, codex: true, antigravity: false });
   assert.equal(config.models.opencode.explore, "openai/gpt-5.6-luna");
   assert.equal(config.models.opencode.general, null);
+  assert.equal(config.models.antigravity.reviewer, "pro");
   assert.equal(config.browser.executablePath, path.join(home, "bin/chromium"));
   assert.equal(config.review.tool, "none");
   assert.deepEqual(config.workflow.viewports, [1280]);
@@ -65,10 +68,9 @@ test("a user sets only what differs: objects merge, arrays and null replace", as
 test("validation names every invalid key", async () => {
   await assert.rejects(resolveConfig({
     paths: { worktreeRoot: "relative" },
-    hosts: { opencode: "yes" },
-    models: { claude: { explore: "haiku" } },
+    hosts: { opencode: "yes", antigravity: 1 },
+    models: { claude: { explore: "haiku" }, antigravity: { reviewer: 42 } },
     workflow: { branchPrefix: "agent", viewports: [100], ports: { last: 70000, blockSize: 1.5 }, pruneAfterDays: 0 },
-    mods: ["unknown"],
     review: { tool: "codex" },
     browser: { executablePath: "chromium" },
     extra: true,
@@ -78,13 +80,14 @@ test("validation names every invalid key", async () => {
       /^test config is invalid/,
       /config\.paths\.worktreeRoot: does not match/,
       /config\.hosts\.opencode: expected boolean, got string/,
+      /config\.hosts\.antigravity: expected boolean, got integer/,
       /config\.models\.claude\.explore: unknown key/,
+      /config\.models\.antigravity\.reviewer: expected string or null, got integer/,
       /config\.workflow\.branchPrefix: does not match/,
       /config\.workflow\.viewports\[0\]: below 200/,
       /config\.workflow\.ports\.last: above 65535/,
       /config\.workflow\.ports\.blockSize: expected integer, got number/,
       /config\.workflow\.pruneAfterDays: below 1/,
-      /config\.mods\[0\]: expected one of run-pane$/m,
       /config\.review\.tool: expected one of ocr, none/,
       /config\.browser\.executablePath: does not match/,
       /config\.extra: unknown key/,
@@ -138,47 +141,45 @@ test("forge.hosts maps any hostname to github or gitlab, and nothing else", asyn
   await assert.rejects(resolveConfig({ forge: { hosts: { "git.example.com": 1 } } }, { home }), /config\.forge\.hosts\.git\.example\.com: expected string, got integer/);
 });
 
-// Break caught: an upgrade that makes a config with retired keys (decisions 0021
-// and 0022) fail to load, or drops them without naming each one to delete.
-test("a config with keys retired by 0021 and 0022 still loads, ignores them and names each one", async (t) => {
+// Break caught: an upgrade that makes an existing config.json carrying retired
+// keys (hares, segwi, mods, claude.contextNudgePercent, models.*.uiDesigner,
+// jev, guard.blockUnquotedGlobs, models.*.crossFamilyReviewer) fail to load,
+// or drops them without naming each one to delete.
+test("a config with retired keys still loads, ignores them and names each one to remove", async (t) => {
   const file = await temporaryFile(t, JSON.stringify({
-    jev: { enabled: true },
-    models: { claude: { reviewer: "opus", crossFamilyReviewer: "gpt" }, opencode: { crossFamilyReviewer: "x/y" } },
-    guard: { blockUnquotedGlobs: true, deny: ["npm publish"] },
+    hares: { enabled: true, bind: { port: 4280 } },
+    segwi: { enabled: false },
     mods: ["run-pane", "command-fixer"],
+    jev: { enabled: true },
+    claude: { bashMaxTimeoutMs: 600000, contextNudgePercent: 70 },
+    models: {
+      claude: { reviewer: "opus", uiDesigner: "sonnet", crossFamilyReviewer: "gpt" },
+      opencode: { uiDesigner: "x/y", crossFamilyReviewer: "a/b" },
+      codex: { uiDesigner: "gpt-5" },
+    },
+    guard: { blockUnquotedGlobs: true, deny: ["npm publish"] },
   }));
   const { config, retired } = await loadConfig({ file, home });
-  assert.deepEqual(retired.sort(), ["guard.blockUnquotedGlobs", "jev", "models.claude.crossFamilyReviewer", "models.opencode.crossFamilyReviewer", 'mods: "command-fixer"'].sort());
+  assert.deepEqual(retired.sort(), [
+    "claude.contextNudgePercent",
+    "guard.blockUnquotedGlobs",
+    "hares",
+    "jev",
+    "models.claude.crossFamilyReviewer",
+    "models.claude.uiDesigner",
+    "models.codex.uiDesigner",
+    "models.opencode.crossFamilyReviewer",
+    "models.opencode.uiDesigner",
+    "mods",
+    "segwi",
+  ]);
+  assert.equal(config.claude.bashMaxTimeoutMs, 600000);
+  assert.equal("contextNudgePercent" in config.claude, false);
   assert.equal(config.models.claude.reviewer, "opus");
+  assert.equal("uiDesigner" in config.models.claude, false);
   assert.deepEqual(config.guard.deny, ["npm publish"]);
-  assert.deepEqual(config.mods, ["run-pane"]);
+  assert.equal("hares" in config, false);
+  assert.equal("segwi" in config, false);
+  assert.equal("mods" in config, false);
   assert.equal("jev" in config, false);
-});
-
-// Break caught: the rename of segwi to hares locking out configs that still use the old key, or
-// a notice that repeats on every load, or both keys quietly picking one.
-const configModule = fileURLToPath(new URL("./lib/config.mjs", import.meta.url));
-const loadTwice = (file) => spawnSync(process.execPath, ["--input-type=module", "-e",
-  `import { loadConfig } from ${JSON.stringify(configModule)};
-   const a = await loadConfig({ file: process.argv[1] }); await loadConfig({ file: process.argv[1] });
-   console.log(JSON.stringify(a.config.hares.bind.port));`, file], { encoding: "utf8" });
-
-test("a config with only the old segwi key loads as hares and prints one rename notice per process", async (t) => {
-  const file = await temporaryFile(t, JSON.stringify({ segwi: { bind: { port: 4999 } } }));
-  const run = loadTwice(file);
-  assert.equal(run.status, 0, run.stderr);
-  assert.equal(run.stdout.trim(), "4999");
-  assert.equal(run.stderr.match(/rename the segwi key in config\.json to hares/gi)?.length, 1, run.stderr);
-});
-
-test("a config with the hares key loads without a notice", async (t) => {
-  const file = await temporaryFile(t, JSON.stringify({ hares: { bind: { port: 4998 } } }));
-  const run = loadTwice(file);
-  assert.equal(run.status, 0, run.stderr);
-  assert.equal(run.stdout.trim(), "4998");
-  assert.equal(run.stderr, "");
-});
-
-test("a config that sets both hares and segwi is an error naming the key to delete", async () => {
-  await assert.rejects(resolveConfig({ hares: {}, segwi: {} }, { home }), (error) => error instanceof ConfigError && /and both are set; delete the segwi key/.test(error.message));
 });

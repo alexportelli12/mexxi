@@ -31,8 +31,9 @@ For meaningful Angular work:
    existing component, forms, data, state, dependency-injection, template,
    and test approaches rather than inferring policy from framework age alone.
 3. Distinguish an intentional local pattern from a repository-wide majority,
-   and both from accidental legacy code. Use `repo-context` when a repository-
-   wide map is needed, then verify its observations locally.
+   and both from accidental legacy code. Inspect neighboring modules and
+   workspace configuration when a repository-wide picture is needed, then
+   verify locally.
 4. Define ownership before selecting an API: who owns the state, request,
    validation, side effect, or public contract, and what lifecycle should it
    have?

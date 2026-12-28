@@ -1,7 +1,7 @@
 ---
 sources:
   - scripts/install.mjs
-reviewed: 2026-12-23
+reviewed: 2026-12-28
 ---
 
 # Migrating from coding-agent-config
@@ -35,10 +35,9 @@ The two `cp` lines carry over the old clone's synced skills and their lock file,
 
 ## Roll back
 
-To roll back a completed move, first set `"hosts": {"opencode": false, "claude": false, "codex": false}` in `config.json` and run `node scripts/install.mjs` from the new clone. A host that is off keeps nothing mexxi gave it: the installer removes its links, the entries it added to `settings.json` and Codex's `hooks.json`, and, for Claude Code, the mods. Then remove what is shared, put the old clone back and run its own installer:
+To roll back a completed move, first set `"hosts": {"opencode": false, "claude": false, "codex": false, "antigravity": false}` in `config.json` and run `node scripts/install.mjs` from the new clone. A host that is off keeps nothing mexxi gave it: the installer removes its links and the entries it added to `settings.json`, Codex's `hooks.json` and Antigravity's `hooks.json`. Then remove what is shared, put the old clone back and run its own installer:
 
 ```bash
-claude plugin marketplace remove mexxi
 rm ~/.local/bin/ibni ~/.local/bin/implementation-workspace
 mv ~/.config/opencode ~/.config/opencode.mexxi
 mv ~/.config/opencode.pre-move ~/.config/opencode

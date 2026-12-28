@@ -1,5 +1,5 @@
 ---
-status: Accepted; amended by 0028, which allows GitHub writes from the web app only
+status: Superseded by 0032
 date: 2026-11-20
 ---
 
